@@ -10,6 +10,8 @@ import (
 )
 
 type combatControl struct {
+	earlyRocketSpacing                 bool
+	earlyRocketState                   earlyRocketSpacingState
 	grenadeReleaseProbeFrame           int
 	rocketAimProbeFrame                int
 	rocketAimProbePoint                *quake.Vec3
@@ -196,6 +198,11 @@ func (c *Client) combatCommand(o policy.Observation, now time.Time) (quake.UserC
 		var probeChanges []policy.Intervention
 		guarded, probeChanges = diagnosticRocketSurfaceAim(o, c.planner.World.Snapshot, c.planner.World.Geometry, guarded, *b.rocketAimProbePoint)
 		changes = append(changes, probeChanges...)
+	}
+	if b.earlyRocketSpacing && b.mode == "learned" {
+		var spacingChanges []policy.Intervention
+		guarded, spacingChanges = c.guardEarlyRocketSpacing(o, guarded)
+		changes = append(changes, spacingChanges...)
 	}
 	if math.Abs(converted.PitchDelta-a.PitchDelta) > .01 {
 		changes = append(changes, policy.Intervention{Component: "pitch", Reason: "protocol_pitch_limit"})

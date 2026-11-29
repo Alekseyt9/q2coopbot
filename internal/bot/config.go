@@ -74,6 +74,7 @@ type ConfigFile struct {
 		GrenadeReleaseProbeFrame           int                   `json:"grenade_release_probe_frame,omitempty"`
 		RocketAimProbeFrame                int                   `json:"rocket_aim_probe_frame,omitempty"`
 		RocketAimProbePoint                string                `json:"rocket_aim_probe_point,omitempty"`
+		EarlyRocketSpacing                 bool                  `json:"early_rocket_spacing,omitempty"`
 		ForcedDuckProbeFrame               int                   `json:"forced_duck_probe_frame,omitempty"`
 		CheckedGroundRequestProbeFrame     int                   `json:"checked_ground_request_probe_frame,omitempty"`
 		CheckedGroundRequestProbeAllFrames bool                  `json:"checked_ground_request_probe_all_frames,omitempty"`
@@ -274,6 +275,7 @@ func LoadConfig(path string) (Config, error) {
 	cfg.TestProjectileComparison = file.Test.ProjectileComparison
 	cfg.TestCombatBarrier = file.Test.CombatBarrier
 	cfg.TestSynchronous = file.Test.Synchronous
+	cfg.TestEarlyRocketSpacing = file.Test.EarlyRocketSpacing
 	cfg.TestCombatOnly = file.Test.CombatOnly
 	cfg.TestStoppedCrouchProbeFrame = file.Test.StoppedCrouchProbeFrame
 	cfg.TestForcedDuckProbeFrame = file.Test.ForcedDuckProbeFrame

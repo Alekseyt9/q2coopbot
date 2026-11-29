@@ -55,6 +55,7 @@ type Config struct {
 	TestGrenadeReleaseProbeFrame           int
 	TestRocketAimProbeFrame                int
 	TestRocketAimProbePoint                string
+	TestEarlyRocketSpacing                 bool
 	TestForcedDuckProbeFrame               int
 	TestCheckedGroundRequestProbeFrame     int
 	TestCheckedGroundRequestProbeAllFrames bool
@@ -166,6 +167,9 @@ func Run(ctx context.Context, cfg Config) (runErr error) {
 		return contractErr
 	}
 	cfg.CombatExecutionContract = contract
+	if err := validateEarlyRocketSpacing(cfg, contract); err != nil {
+		return err
+	}
 	rocketPoint, rocketErr := validateRocketAimProbe(cfg, contract)
 	if rocketErr != nil {
 		return rocketErr
@@ -546,7 +550,7 @@ func Run(ctx context.Context, cfg Config) (runErr error) {
 	}
 	defer conn.Close()
 	client := &Client{
-		combatControl:      combatControl{rocketAimProbeFrame: cfg.TestRocketAimProbeFrame, rocketAimProbePoint: rocketPoint, grenadeReleaseProbeFrame: cfg.TestGrenadeReleaseProbeFrame, forcedDuckProbeFrame: cfg.TestForcedDuckProbeFrame, executionContract: contract, mode: cfg.CombatMode, provider: combatProvider, campaignEvaluation: naturalCombat, actionQualityGuard: cfg.CombatActionQualityGuard, checkedWallSlide: cfg.CombatCheckedWallSlide, diagnosticNominalAim: cfg.CombatDiagnosticNominalAim, stoppedCrouchProbeFrame: cfg.TestStoppedCrouchProbeFrame, checkedGroundRequestProbeFrame: cfg.TestCheckedGroundRequestProbeFrame, checkedGroundRequestProbeAllFrames: cfg.TestCheckedGroundRequestProbeAllFrames, stoppedCrouchProbeAllFrames: cfg.TestStoppedCrouchProbeAllFrames},
+		combatControl:      combatControl{earlyRocketSpacing: cfg.TestEarlyRocketSpacing, rocketAimProbeFrame: cfg.TestRocketAimProbeFrame, rocketAimProbePoint: rocketPoint, grenadeReleaseProbeFrame: cfg.TestGrenadeReleaseProbeFrame, forcedDuckProbeFrame: cfg.TestForcedDuckProbeFrame, executionContract: contract, mode: cfg.CombatMode, provider: combatProvider, campaignEvaluation: naturalCombat, actionQualityGuard: cfg.CombatActionQualityGuard, checkedWallSlide: cfg.CombatCheckedWallSlide, diagnosticNominalAim: cfg.CombatDiagnosticNominalAim, stoppedCrouchProbeFrame: cfg.TestStoppedCrouchProbeFrame, checkedGroundRequestProbeFrame: cfg.TestCheckedGroundRequestProbeFrame, checkedGroundRequestProbeAllFrames: cfg.TestCheckedGroundRequestProbeAllFrames, stoppedCrouchProbeAllFrames: cfg.TestStoppedCrouchProbeAllFrames},
 		combatCapture:      cfg.CombatCapture,
 		scenarioResultPath: cfg.TestScenarioResult, scenarioTailFrames: cfg.TestScenarioTailFrames,
 		scenario:                scenario,
