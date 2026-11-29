@@ -908,7 +908,8 @@ func (d *Decoder) Snapshot(f Frame) Snapshot {
 	}
 	for _, entity := range f.Entities {
 		if entity.RenderFX&128 != 0 && entity.Model != 0 {
-			s.Beams = append(s.Beams, BeamObservation{ID: entity.Number, Origin: entity.Origin, End: entity.OldOrigin, Frame: entity.Frame})
+			// RF_BEAM uses the entity frame field for beam diameter.
+			s.Beams = append(s.Beams, BeamObservation{ID: entity.Number, Origin: entity.Origin, End: entity.OldOrigin, Frame: f.Number})
 		}
 		if entity.Number > 0 && entity.Number <= maxclients && entity.Number != d.PlayerNumber && entity.Model == 255 {
 			p := entity.Origin

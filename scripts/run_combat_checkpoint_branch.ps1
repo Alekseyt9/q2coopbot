@@ -1,7 +1,8 @@
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$SourceRoot,[Parameter(Mandatory)][string]$OutputRoot,[Parameter(Mandatory)][string]$Client,[Parameter(Mandatory)][string]$CheckpointTool,[int]$Port=31172,[ValidateRange(2,500)][int]$Frames=30,[Nullable[int]]$SamplingStream,[ValidateSet('','fire_only_v1','root_fire_only_v1','root_joint_only_v1')][string]$SamplingScope='')
+param([Parameter(Mandatory)][string]$SourceRoot,[Parameter(Mandatory)][string]$OutputRoot,[Parameter(Mandatory)][string]$Client,[Parameter(Mandatory)][string]$CheckpointTool,[int]$Port=31172,[ValidateRange(2,500)][int]$Frames=30,[Nullable[int]]$SamplingStream,[ValidateSet('','fire_only_v1','root_fire_only_v1','root_joint_only_v1')][string]$SamplingScope='',[ValidateRange(2,499)][int]$SecondCaptureFrame)
 $ErrorActionPreference='Stop'
 if($SamplingScope -and $null -eq $SamplingStream){throw 'Sampling scope requires an explicit stream'}
+if($SecondCaptureFrame -ge $Frames){throw 'Second capture must leave at least one continuation frame'}
 $SourceRoot=(Resolve-Path -LiteralPath $SourceRoot).Path
 $Client=(Resolve-Path -LiteralPath $Client).Path
 $CheckpointTool=(Resolve-Path -LiteralPath $CheckpointTool).Path
@@ -49,10 +50,13 @@ Add-Content -LiteralPath (Join-Path $runtime 'baseq2/learning-test.cfg') -Value 
 $env:Q2COOPBOT_TEST_RCON=[guid]::NewGuid().ToString('N')
 $report=@{accepted=$false;reason='not_run';loaded_combat_continuation=$false;source_checkpoint=$checkpointDir}
 $server=$null;$bot=$null
-function Invoke-BranchOperation([string]$Action,$Release=$null){
-    $operation=@{version=1;action=$Action;server="127.0.0.1:$Port";instance=$instance;runtime_root=$runtime;checkpoint_dir=$checkpointDir;timeout_ms=15000}
+function Invoke-BranchOperation([string]$Action,$Release=$null,$Barrier=$null){
+    $package=$checkpointDir
+    if($Barrier){$package=Join-Path $OutputRoot 'combat-checkpoint'}
+    $operation=@{version=1;action=$Action;server="127.0.0.1:$Port";instance=$instance;runtime_root=$runtime;checkpoint_dir=$package;timeout_ms=15000}
     if($Action -eq 'load'){$operation.bind_participants=$true;$operation.hold_after_load=$true}
     if($Release){$operation.release=$Release}
+    if($Barrier){$operation.barrier=$Barrier}
     $path=Join-Path $OutputRoot "$Action-config.json"
     $operation|ConvertTo-Json -Depth 8|Set-Content -LiteralPath $path -Encoding utf8NoBOM
     & $CheckpointTool --config $path 2> (Join-Path $OutputRoot "$Action.err") | Set-Content -LiteralPath (Join-Path $OutputRoot "$Action-result.json") -Encoding utf8NoBOM
@@ -61,6 +65,7 @@ function Invoke-BranchOperation([string]$Action,$Release=$null){
 }
 try{
     $seed=(Get-Content -LiteralPath (Join-Path $SourceRoot 'report.json') -Raw|ConvertFrom-Json).seed
+    $report.seed=$seed
     $args="-portable +set ip 127.0.0.1 +set noipx 1 +set dedicated 1 +set coop 1 +set deathmatch 0 +set cheats 1 +set maxclients 4 +set port $Port +set timescale 2 +set rcon_password $env:Q2COOPBOT_TEST_RCON +set sv_test_unlimited_loopback 1 +set g_test_damage 1 +set g_test_seed $seed +exec learning-test.cfg +set sv_harness_instance $instance +map $($manifest.map)"
     $server=Start-Process (Join-Path $runtime 'q2ded.exe') -ArgumentList $args -WorkingDirectory $runtime -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $OutputRoot 'server.log') -RedirectStandardError (Join-Path $OutputRoot 'server.err')
     # A read-only UDP challenge confirms this process is accepting requests.
@@ -94,7 +99,23 @@ try{
     }
     $release=$loaded.load_anchor
     $release.controls=@($control)
+    if($SecondCaptureFrame){
+        # The client stops before issuing the command for this frame. Publish
+        # while the original load is held so even a fast branch cannot miss it.
+        $next=@{version=1;boundary=$release.boundary;id=[guid]::NewGuid().ToString('N');map=$release.map;frame=$SecondCaptureFrame;generation=$release.generation}
+        $next|ConvertTo-Json|Set-Content -LiteralPath ($control+'.pending') -Encoding utf8NoBOM
+        Move-Item -LiteralPath ($control+'.pending') -Destination $control
+        $barrier=$next.Clone()
+        $barrier.Remove('version')
+        $barrier.controls=@($control)
+    }
     $null=Invoke-BranchOperation 'release' $release
+    if($SecondCaptureFrame){
+        $saved=Invoke-BranchOperation -Action 'save' -Barrier $barrier
+        if($saved.state -ne 'saved' -or !$saved.barrier_verified){throw 'Second capture lacks native barrier proof'}
+        $report.second_capture_frame=$SecondCaptureFrame
+        $report.second_checkpoint=$saved.checkpoint_dir
+    }
     if(!$bot.WaitForExit(120000) -or $bot.ExitCode){throw 'Restored combat client failed'}
     $report.accepted=$true;$report.reason='combat_branch_collected';$report.native_rng_restored=$true;$report.native_phase_restored=$true
     $report.scope='Collected restored native combat continuation; equality must be checked against source observations and effects separately'

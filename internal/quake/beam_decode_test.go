@@ -21,9 +21,11 @@ func TestBeamRenderFXAndEndpointDecode(t *testing.T) {
 		t.Fatalf("beam fields lost: %+v", entity)
 	}
 	d := NewDecoder()
-	s := d.Snapshot(Frame{Number: 10, Entities: map[int]Entity{174: entity}})
-	if len(s.Beams) != 1 || s.Beams[0].ID != 174 || s.Beams[0].End != entity.OldOrigin {
-		t.Fatalf("beam omitted from snapshot: %+v", s.Beams)
+	for _, frame := range []int{4, 10, 120} {
+		s := d.Snapshot(Frame{Number: frame, Entities: map[int]Entity{174: entity}})
+		if len(s.Beams) != 1 || s.Beams[0].ID != 174 || s.Beams[0].End != entity.OldOrigin || s.Beams[0].Frame != frame {
+			t.Fatalf("beam snapshot %d retained the wire diameter as its timestamp: %+v", frame, s.Beams)
+		}
 	}
 }
 
