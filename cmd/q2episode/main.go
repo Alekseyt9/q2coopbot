@@ -22,6 +22,7 @@ func run() error {
 	list := flag.Bool("list", false, "validate and list available/planned episodes")
 	verify := flag.String("verify-plan", "", "recompute and verify a frozen generated execution plan")
 	assess := flag.String("assess-plan", "", "assess existing encounter inventory/roster difficulty without gameplay; requires out")
+	localRosters := flag.Bool("campaign-local-rosters", false, "survey original normal-skill campaign rosters and export checked local encounter templates")
 	difficulty := flag.String("difficulty", "all", "initial-condition selection: all or beginner (estimated resource/time/pressure limits)")
 	difficultyReport := flag.String("difficulty-report", "", "optional pre-outcome assessment report for all generated candidates")
 	inventoryProfile := flag.String("inventory-profile", "standard", "initial generated inventory: standard (bullet packs of 50), rocket-practice, ammo-boundary (evaluation only), or legacy")
@@ -56,6 +57,16 @@ func run() error {
 	}
 	if *difficulty != "all" && *difficulty != "beginner" {
 		return fmt.Errorf("difficulty must be all or beginner")
+	}
+	if *localRosters {
+		if *out == "" || *assess != "" || *verify != "" || *list || *campaign != 0 || *allMapSites != 0 || *ids != "" {
+			return fmt.Errorf("campaign-local-rosters requires out and is a separate survey mode")
+		}
+		catalog, err := trainingepisodes.SurveyCampaignLocalRosters(*root)
+		if err != nil {
+			return err
+		}
+		return writeFreshJSON(*out, catalog)
 	}
 	if *assess != "" {
 		if *out == "" {

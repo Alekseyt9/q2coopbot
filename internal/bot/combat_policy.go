@@ -328,6 +328,12 @@ func (p *Planner) guardDirectCombatEnvironment(s quake.Snapshot, cmd quake.UserC
 		// the pilot permits new acceleration there; existing momentum is real.
 		stopMove("unsupported_motion_guard")
 	}
+	if cmd.Forward == 0 && cmd.Side == 0 && cmd.Up == 0 {
+		if escape, ok := p.recoverLaserMovement(s, cmd); ok {
+			cmd = escape
+			changes = append(changes, policy.Intervention{Component: "movement", Reason: "static_laser_escape"})
+		}
+	}
 	if cmd.Buttons&1 != 0 {
 		if stockWeapons && stockWeaponNeedsSolo(s.Weapon) && (s.Teammate != nil || s.LastTeammate != nil) {
 			// New projectile firing is admitted only in isolated solo training.

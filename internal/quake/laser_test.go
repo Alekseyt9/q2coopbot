@@ -18,3 +18,18 @@ func TestLaserEntityAndPlayerHullHazard(t *testing.T) {
 		t.Fatal("beam at another height blocked movement")
 	}
 }
+func TestLaserEscapeProgressOnlyReducesOverlap(t *testing.T) {
+	world := MapInfo{laserBeams: []laserBeam{
+		{start: Vec3{0, 0, 0}, end: Vec3{100, 0, 0}},
+		{start: Vec3{0, 40, 0}, end: Vec3{100, 40, 0}},
+	}}
+	start := Vec3{50, 10, 0}
+	if gain, ok := world.laserEscapeProgress(start, Vec3{50, 17, 0}, nil); !ok || gain != 7 {
+		t.Fatalf("escape gain = %v, allowed = %v", gain, ok)
+	}
+	for _, end := range []Vec3{{50, 0, 0}, {50, 26, 0}, {75, 10, 0}} {
+		if _, ok := world.laserEscapeProgress(start, end, nil); ok {
+			t.Fatalf("non-escaping path accepted: %v to %v", start, end)
+		}
+	}
+}

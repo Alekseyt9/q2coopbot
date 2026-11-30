@@ -99,3 +99,44 @@ func (m *MapInfo) LaserMoveHazardExcept(from, to Vec3, off []Vec3) bool {
 	}
 	return false
 }
+
+func laserOverlapDepth(p Vec3, beam laserBeam) float64 {
+	dx, dy := beam.end[0]-beam.start[0], beam.end[1]-beam.start[1]
+	den := dx*dx + dy*dy
+	if den < 1 {
+		return 0
+	}
+	u := math.Max(0, math.Min(1, ((p[0]-beam.start[0])*dx+(p[1]-beam.start[1])*dy)/den))
+	x, y, z := beam.start[0]+u*dx, beam.start[1]+u*dy, beam.start[2]+u*(beam.end[2]-beam.start[2])
+	return max(0, min(22-math.Abs(p[0]-x), 22-math.Abs(p[1]-y), z-p[2]+28, p[2]+36-z))
+}
+
+func (m *MapInfo) laserEscapeProgress(from, to Vec3, off []Vec3) (float64, bool) {
+	steps := max(1, int(math.Ceil(Distance(from, to))))
+	gain := 0.0
+	for _, beam := range m.laserBeams {
+		inactive := false
+		for _, origin := range off {
+			if Distance(beam.start, origin) < 1 {
+				inactive = true
+				break
+			}
+		}
+		if inactive {
+			continue
+		}
+		start := laserOverlapDepth(from, beam)
+		last := start
+		for i := 1; i <= steps; i++ {
+			fraction := float64(i) / float64(steps)
+			point := Vec3{from[0] + fraction*(to[0]-from[0]), from[1] + fraction*(to[1]-from[1]), from[2] + fraction*(to[2]-from[2])}
+			depth := laserOverlapDepth(point, beam)
+			if depth > last+1e-6 {
+				return 0, false
+			}
+			last = depth
+		}
+		gain += start - last
+	}
+	return gain, gain > 0
+}

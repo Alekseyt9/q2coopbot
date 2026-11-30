@@ -5,6 +5,19 @@ import "math"
 // MotionPathHazard checks a bounded hull sweep and sampled static support.
 // It is not a proof against sub-sample gaps or moving/unobserved entities.
 func (m *MapInfo) MotionPathHazard(from, to Vec3, ducked bool) string {
+	return m.motionPathHazard(from, to, ducked, true)
+}
+
+// LaserEscapePath validates a grounded segment that reduces current laser
+// overlap without entering another beam. In all other cases the laser remains a barrier.
+func (m *MapInfo) LaserEscapePath(from, to Vec3, off []Vec3) (float64, bool) {
+	if m.motionPathHazard(from, to, false, false) != "" {
+		return 0, false
+	}
+	return m.laserEscapeProgress(from, to, off)
+}
+
+func (m *MapInfo) motionPathHazard(from, to Vec3, ducked, lasers bool) string {
 	if !m.MovementComplete() {
 		return "unknown_geometry"
 	}
@@ -24,7 +37,7 @@ func (m *MapInfo) MotionPathHazard(from, to Vec3, ducked bool) string {
 	if !clear {
 		return "static_hull_blocked"
 	}
-	if m.LaserMoveHazard(from, to) {
+	if lasers && m.LaserMoveHazard(from, to) {
 		return "static_laser_hazard"
 	}
 	steps := max(1, int(math.Ceil(distance)))
