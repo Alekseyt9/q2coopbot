@@ -22,6 +22,8 @@ import (
 )
 
 type Client struct {
+	exitWall                                campaignWallRecovery
+	quietTravel                             campaignQuietTravel
 	combatControl                           combatControl
 	combatCapture                           bool
 	planChat                                planChat
@@ -1086,6 +1088,24 @@ func (c *Client) run(ctx context.Context) error {
 						cmd = braked
 						c.planner.World.Command.MoveSource = "door_coast_brake"
 					}
+				}
+			}
+			if !safetyStop && !holdPosition && !c.idle && c.combatControl.campaignEvaluation &&
+				os.Getenv("Q2_BASE2_SHUTTLE_WALL_RECOVERY") == "1" {
+				cmd = c.recoverBase2ShuttleWall(cmd)
+			}
+			if !safetyStop && !holdPosition && !c.idle && c.combatControl.campaignEvaluation &&
+				os.Getenv("Q2_BASE3_EXIT_FACING") == "1" {
+				if facing, ok := c.planner.faceBase3Exit(cmd); ok {
+					cmd = facing
+					c.planner.World.Command.AimSource = "campaign_exit_facing"
+				}
+			}
+			if !safetyStop && !holdPosition && !c.idle && c.combatControl.campaignEvaluation &&
+				os.Getenv("Q2_BASE2_AVOID_RETURN_BUTTON") == "1" {
+				if move, ok := c.planner.avoidBase2ReturnButton(cmd); ok {
+					cmd = move
+					c.planner.World.Command.MoveSource = "campaign_avoid_return_button"
 				}
 			}
 			if cmd.Buttons&1 != 0 {

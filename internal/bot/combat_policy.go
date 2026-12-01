@@ -3,6 +3,7 @@ package bot
 import (
 	"fmt"
 	"math"
+	"os"
 	"time"
 
 	"q2coopbot/internal/policy"
@@ -158,6 +159,12 @@ func (c *Client) combatCommand(o policy.Observation, now time.Time) (quake.UserC
 	}
 	if err != nil {
 		sel.Fallback = "invalid_provider: " + err.Error()
+		sel.ElapsedUS = time.Since(start).Microseconds()
+		return rules()
+	}
+	if b.campaignEvaluation && b.mode == "learned" && os.Getenv("Q2_CAMPAIGN_QUIET_TRAVEL") == "1" &&
+		c.quietTravel.ready(c.planner.World, o.Identity.Life) {
+		sel.Fallback = "quiet_campaign_navigation"
 		sel.ElapsedUS = time.Since(start).Microseconds()
 		return rules()
 	}
