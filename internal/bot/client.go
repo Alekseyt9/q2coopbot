@@ -1059,7 +1059,10 @@ func (c *Client) run(ctx context.Context) error {
 				}
 			}
 			if c.framePaced {
-				cmd.Msec = 100
+				jump := c.planner.jump
+				if safetyStop || jump == nil || jump.phase != 2 || jump.motionMsec == 0 || c.planner.World.Command.MoveSource != "gap_jump" {
+					cmd.Msec = 100
+				}
 				if safetyStop {
 					log.Printf("safety stop: no fresh observation for %s after frame=%d", now.Sub(c.planner.World.Updated).Truncate(time.Millisecond), frame)
 				} else if c.firstMoveFrame < 0 {

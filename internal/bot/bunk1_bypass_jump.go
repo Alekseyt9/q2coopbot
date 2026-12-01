@@ -1,0 +1,159 @@
+package bot
+
+import (
+	"math"
+
+	"q2coopbot/internal/quake"
+)
+
+func (p *Planner) bunk1BypassJump(route []quake.Waypoint) bool {
+	return p.bunk1AvoidLift && p.World.Goal == "reach_level_exit" &&
+		len(route) >= 2 && route[0].Kind == 5 && route[1].Kind == 5 && route[0].ToArea == route[1].ToArea
+}
+
+// An AAS jump reach starts with a walking approach to its takeoff point.
+// Commit to the jump only after reaching that point and checking the arc.
+func (p *Planner) bunk1BypassJumpCommand(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	route := p.World.Route
+	if !p.bunk1BypassJump(route) || !s.OnGround {
+		return cmd, false
+	}
+	start, landing := route[0].Position, route[1]
+	if landing.ToArea == 3070 {
+		start = quake.Vec3{-1205, 523, 24}
+	}
+	p.World.Command.MoveSource = "none"
+	p.World.Command.LimitReason = "bunk1_jump_approach_blocked"
+	if distance := quake.Horizontal(s.Self, start); distance <= 8 && math.Abs(s.Self[2]-start[2]) <= 8 {
+		if p.planBunk1DeckJump(s, landing.ToArea) {
+			return p.jumpCommand(cmd)
+		}
+		runupDistance, doorProbeStep := 48.0, 40.0
+		if landing.ToArea == 3908 && landing.Position == (quake.Vec3{-737, 200, 24}) {
+			// The AAS endpoint overhangs the deck. Use a supported point in
+			// the same area and the shorter run-up available on this ledge.
+			landing.Position = quake.Vec3{-769, 224, 24}
+			runupDistance, doorProbeStep = 28, 28.0/6
+		}
+		// The exit trigger itself may be outside AAS. Use the last reachable
+		// waypoint on the route as the navigation check for the landing.
+		goal := route[len(route)-1].Position
+		if p.planJumpAlongRoute(16, []quake.Waypoint{landing}, goal, runupDistance, doorProbeStep) {
+			return p.jumpCommand(cmd)
+		}
+		p.World.Command.LimitReason = "bunk1_jump_landing_unverified"
+		return cmd, true
+	}
+	if landing.ToArea == 3070 && s.Self[0] < -1208 {
+		// Move onto the narrow strip before advancing along it.
+		start[1] = s.Self[1]
+	}
+	dx, dy := start[0]-s.Self[0], start[1]-s.Self[1]
+	move := worldMove(cmd, s, dx, dy, min(120, math.Hypot(dx, dy)*8), false)
+	move.Up = 0
+	step := predictCombatGroundStep(s, move)
+	if step == nil {
+		return cmd, true
+	}
+	dx, dy = step.Displacement[0], step.Displacement[1]
+	dist := math.Hypot(dx, dy)
+	g := p.World.Geometry
+	to := quake.Vec3{s.Self[0] + dx, s.Self[1] + dy, s.Self[2]}
+	trace := g.TracePlayerWithEntities(s.Self, to, false, s.Movers, s.CollisionBodies)
+	if !trace.Valid || trace.StartSolid || trace.Fraction < 1 ||
+		g.GroundMoveHazardStep(p.Nav, s.Self, dx, dy, dist) != "" ||
+		g.LaserMoveHazard(s.Self, to) || g.PlayerTouchesHazard(to) {
+		return cmd, true
+	}
+	p.World.Command.MoveSource = "route"
+	p.World.Command.LimitReason = "bunk1_jump_approach"
+	return move, true
+}
+
+func (p *Planner) planBunk1DeckJump(s quake.Snapshot, area int) bool {
+	var landing quake.Vec3
+	var runup, radius, minDistance, maxDistance float64
+	var motionMsec byte
+	switch area {
+	case 2241:
+		// The closed bridge provides a landing just before the vertical lip.
+		landing = quake.Vec3{-559, 429, 16.125}
+		runup, radius = 60, 9
+		minDistance, maxDistance = 170, 194
+	case 2992:
+		if p.campaignDependency == nil || p.campaignDependency.DoorModel != 93 {
+			return false
+		}
+		// The rising jump toward the button needs a finer gravity step.
+		landing = quake.Vec3{-1200, 467, 24.125}
+		runup, radius, motionMsec = 54, 14, 25
+		minDistance, maxDistance = 154, 194
+	case 3070:
+		landing = quake.Vec3{-1205, 600, 24.125}
+		runup, radius = 30, 8
+		minDistance, maxDistance = 64, 90
+	case 3029:
+		landing = quake.Vec3{-1322, 795, 24.125}
+		runup, radius, motionMsec = 30, 14, 25
+		minDistance, maxDistance = 115, 138
+	default:
+		return false
+	}
+	g := p.World.Geometry
+	dx, dy := landing[0]-s.Self[0], landing[1]-s.Self[1]
+	distance := math.Hypot(dx, dy)
+	if distance < minDistance || distance > maxDistance {
+		return false
+	}
+	trace := func(from, to quake.Vec3) quake.PlayerTrace {
+		return g.TracePlayerWithEntities(from, to, false, s.Movers, s.CollisionBodies)
+	}
+	supported := func(at quake.Vec3) bool {
+		down := at
+		down[2] -= 2
+		tr := trace(at, down)
+		return tr.Valid && !tr.StartSolid && tr.Fraction < 1 && tr.Normal[2] >= .7
+	}
+	if !supported(landing) {
+		return false
+	}
+	if area == 2241 {
+		step, ok := g.StepSlidePlayerWithEntities(landing, quake.Vec3{0, 110, -80}, .1, false, s.Movers, s.CollisionBodies)
+		if !ok || p.Nav.AreaFor(step.Position) != area || !supported(step.Position) {
+			return false
+		}
+	}
+	back := s.Self
+	for traveled := 6.0; traveled <= runup; traveled += 6 {
+		at := quake.Vec3{s.Self[0] - dx/distance*traveled, s.Self[1] - dy/distance*traveled, s.Self[2]}
+		tr := trace(back, at)
+		if !tr.Valid || tr.StartSolid || tr.Fraction < 1 || !supported(at) {
+			return false
+		}
+		back = at
+	}
+	for _, impulse := range []float64{230, 270} {
+		duration := (impulse + math.Sqrt(impulse*impulse-1600*(landing[2]-s.Self[2]))) / 800
+		prev := s.Self
+		for i := 1; i <= 24; i++ {
+			u := float64(i) / 24
+			t := duration * u
+			at := quake.Vec3{s.Self[0] + dx*u, s.Self[1] + dy*u, s.Self[2] + impulse*t - 400*t*t}
+			tr := trace(prev, at)
+			if !tr.Valid || tr.StartSolid || tr.Fraction < 1 {
+				return false
+			}
+			prev = at
+		}
+	}
+	speed := 320.0
+	switch area {
+	case 3070:
+		// Use the flight time under 100 ms gravity steps and allow for takeoff tolerance.
+		speed = (distance + radius) / .575
+	case 3029:
+		speed = 240
+	}
+	p.jump = &jumpFlight{from: s.Self, landing: landing, frame: s.Frame, speed: speed, runup: back, takeoffRadius: radius, steerVelocity: true, motionMsec: motionMsec}
+	return true
+}

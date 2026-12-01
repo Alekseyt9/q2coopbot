@@ -58,6 +58,8 @@ type Planner struct {
 	CampaignUnitMaps          []string
 	campaignRouteIndex        int
 	campaignDependency        *CampaignDependency
+	bunk1AvoidLift            bool
+	bunk1ExplosiveCleared     bool
 	testCampaignGoals         []quake.Vec3
 	testCampaignGoalIndex     int
 	campaignOpenedDoors       map[int]quake.Mover
@@ -245,6 +247,8 @@ func (p *Planner) setMap(name, root string) {
 	p.healthActive = false
 	p.exitPreparation = nil
 	p.campaignDependency = nil
+	p.bunk1AvoidLift = false
+	p.bunk1ExplosiveCleared = false
 	p.campaignOpenedDoors = nil
 	p.campaignDependencyRetry = 0
 	p.campaignExitOverride, p.campaignExitBlock = 0, nil
@@ -636,6 +640,9 @@ func (p *Planner) update(s quake.Snapshot, root string) {
 	}
 	if p.routeOK {
 		for p.routeIndex < len(p.route) && p.route[p.routeIndex].Kind != 11 && quake.Horizontal(s.Self, p.route[p.routeIndex].Position) <= 10 {
+			if p.bunk1BypassJump(p.route[p.routeIndex:]) {
+				break
+			}
 			// Keep the walk-off entry/landing pair until the descent happens.
 			// Consuming the entry by XY alone prevents the drop skill from
 			// validating its landing and leaves a lone lower waypoint.
@@ -925,6 +932,9 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 		p.World.Command = CommandDecision{MoveSource: "elevator", AimSource: "elevator", Skill: "elevator", LimitReason: p.World.Elevator}
 		return cmd
 	}
+	if move, ok := p.bunk1BypassJumpCommand(s, cmd); ok {
+		return move
+	}
 	target := p.goalPoint
 	jump := false
 	for _, wp := range p.World.Route {
@@ -1107,6 +1117,13 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 		}
 	}
 	if s.OnGround {
+		if p.bunk1ExplosiveBlock(s, dx, dy) != 0 {
+			p.discoverCampaignDependency(s, dx, dy)
+			cmd.Up = 0
+			p.World.Command.MoveSource = "none"
+			p.World.Command.LimitReason = "campaign_explosive_wall"
+			return cmd
+		}
 		doorMovers := p.campaignDoorMovers(s)
 		hazard := p.World.Geometry.DoorMoveHazard(doorMovers, s.Self, dx, dy)
 		if contactButton {

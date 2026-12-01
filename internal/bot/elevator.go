@@ -109,6 +109,7 @@ func (p *Planner) elevatorCommand(cmd quake.UserCmd, board quake.Waypoint) quake
 	}
 	if ride.stage == "wait_bottom" {
 		if !bottom {
+			p.resolveBunk1LiftWait(s, *mover)
 			return cmd
 		}
 		setStage("board")

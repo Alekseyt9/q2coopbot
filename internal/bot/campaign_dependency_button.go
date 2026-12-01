@@ -7,7 +7,7 @@ import (
 	"q2coopbot/internal/quake"
 )
 
-func (p *Planner) bunk1DoorButton(s quake.Snapshot, model int, mover quake.Mover) *CampaignDependency {
+func (p *Planner) bunk1ButtonDependency(s quake.Snapshot, model int, mover quake.Mover) *CampaignDependency {
 	if s.Map != "bunk1" || p.Nav == nil || os.Getenv("Q2_BUNK1_WARE1_BUTTON") != "1" {
 		return nil
 	}
@@ -41,6 +41,17 @@ func (p *Planner) bunk1DoorButton(s quake.Snapshot, model int, mover quake.Mover
 				!g.PlayerMoveClear(goal, goal) || !g.MoverHullClear(mover, goal, goal) {
 				continue
 			}
+			if model == 93 {
+				// Model 94 sits behind side walls. Require a clear approach
+				// to actual hull contact before choosing the shortest route.
+				contact := goal
+				for axis := 0; axis < 2; axis++ {
+					contact[axis] = max(bounds.Min[axis]-15, min(bounds.Max[axis]+15, goal[axis]))
+				}
+				if !g.PlayerMoveClear(goal, contact) {
+					continue
+				}
+			}
 			if route, reachable := nav.Route(s.Self, goal); reachable {
 				if cost := routeLength(s.Self, route, goal); cost < best {
 					best, d.Goal = cost, goal
@@ -56,6 +67,34 @@ func (p *Planner) bunk1DoorButton(s quake.Snapshot, model int, mover quake.Mover
 
 func bunk1ButtonActivation(g *quake.MapInfo, model int) (quake.Activation, bool) {
 	switch model {
+	case 93:
+		var wall, button, relay quake.MapEntity
+		for _, entity := range g.Entities {
+			switch {
+			case entity.Model == model && entity.Class == "func_explosive":
+				wall = entity
+			case entity.Model == 94 && entity.Class == "func_button" && entity.Health == 0 && entity.TargetName == "":
+				button = entity
+			case entity.Class == "trigger_relay" && entity.TargetName == "t99" && entity.Target == "t19":
+				relay = entity
+			}
+		}
+		if button.Model != 0 && wall.Model != 0 && relay.TargetName != "" && relay.TargetName == button.Target && wall.TargetName == relay.Target {
+			return quake.Activation{Trigger: button, Chain: []quake.MapEntity{button, relay, wall}}, true
+		}
+	case 100:
+		var platform, button quake.MapEntity
+		for _, entity := range g.Entities {
+			switch {
+			case entity.Model == model && entity.Class == "func_plat":
+				platform = entity
+			case entity.Model == 104 && entity.Class == "func_button" && entity.Health == 0 && entity.TargetName == "":
+				button = entity
+			}
+		}
+		if platform.TargetName != "" && platform.TargetName == button.Target {
+			return quake.Activation{Trigger: button, Chain: []quake.MapEntity{button, platform}}, true
+		}
 	case 125, 135:
 		button, action, ok := g.ButtonForDoor(model)
 		if ok && action == "touch" && button.Model == 126 {
@@ -82,6 +121,136 @@ func bunk1ButtonActivation(g *quake.MapInfo, model int) (quake.Activation, bool)
 		}
 	}
 	return quake.Activation{}, false
+}
+
+func (p *Planner) bunk1ExplosiveBlock(s quake.Snapshot, dx, dy float64) int {
+	if s.Map != "bunk1" || p.campaignDestination != "ware1" || p.World.Geometry == nil || os.Getenv("Q2_BUNK1_WARE1_BUTTON") != "1" {
+		return 0
+	}
+	distance := math.Hypot(dx, dy)
+	if distance < 1 {
+		return 0
+	}
+	to := quake.Vec3{s.Self[0] + dx/distance*40, s.Self[1] + dy/distance*40, s.Self[2]}
+	for _, mover := range s.Movers {
+		if mover.Model == 93 && (!mover.SolidKnown || mover.Solid != 0) && !p.World.Geometry.MoverHullClear(mover, s.Self, to) {
+			return mover.Model
+		}
+	}
+	return 0
+}
+
+func confirmBunk1Explosive(s quake.Snapshot, d *CampaignDependency) bool {
+	if s.Map != "bunk1" || d.DoorModel != 93 || !d.ButtonMoved {
+		return false
+	}
+	for _, mover := range s.Movers {
+		if mover.Model == d.DoorModel {
+			at := s.Self
+			d.explosiveSeenAt = &at
+			return mover.SolidKnown && mover.Solid == 0
+		}
+	}
+	// A missing brush can simply be outside PVS. Verify its removal from
+	// the original probe or from the same observation point after activation.
+	return quake.Distance(s.Self, d.ProbeFrom) <= 24 ||
+		d.explosiveSeenAt != nil && quake.Distance(s.Self, *d.explosiveSeenAt) <= 2
+}
+
+func (p *Planner) resolveBunk1LiftWait(s quake.Snapshot, platform quake.Mover) bool {
+	if platform.Model != 100 || p.campaignDestination != "ware1" || !p.campaignActive(s) ||
+		p.World.Goal != "reach_level_exit" || !s.OnGround ||
+		p.campaignDependency != nil || s.Frame < p.campaignDependencyRetry ||
+		os.Getenv("Q2_BUNK1_WARE1_BUTTON") != "1" {
+		return false
+	}
+	if os.Getenv("Q2_BUNK1_LIFT_BYPASS") == "1" {
+		if _, ok := p.bunk1RouteWithoutLift(s, p.goalPoint); ok {
+			p.bunk1AvoidLift = true
+			p.elevator = nil
+			p.routeKnown = false
+			p.World.Elevator = "route_around_unavailable_lift"
+			return true
+		}
+	}
+	d := p.bunk1ButtonDependency(s, platform.Model, platform)
+	if d == nil {
+		return false
+	}
+	if _, ok := p.Nav.Route(d.Goal, s.Self); !ok {
+		return false
+	}
+	// Any confirmed platform motion releases the button objective, unlike a
+	// door opening which also needs a passable path. The elevator controller
+	// then waits for the platform to reach the lower stop before boarding.
+	d.ProbeFrom, d.ProbeTo = s.Self, s.Self
+	p.campaignDependency = d
+	p.elevator = nil
+	p.routeKnown = false
+	return true
+}
+
+func (p *Planner) bunk1RouteWithoutLift(s quake.Snapshot, goal quake.Vec3) ([]quake.Waypoint, bool) {
+	if s.Map != "bunk1" || p.Nav == nil {
+		return nil, false
+	}
+	nav := *p.Nav
+	nav.Edges = make([][]quake.Edge, len(p.Nav.Edges))
+	g := p.World.Geometry
+	var walls []quake.Mover
+	var hatch quake.Mover
+	if p.bunk1ExplosiveCleared && g != nil {
+		for _, entity := range g.Entities {
+			// These permanent campaign walls are absent from this AAS graph.
+			if (entity.Model == 8 || entity.Model == 9) && entity.Class == "func_wall" && entity.TargetName == "" && entity.SpawnFlags&7 == 0 {
+				walls = append(walls, quake.Mover{Model: entity.Model, Origin: entity.Origin, Angles: entity.Angles})
+			}
+			if entity.Model == 27 && entity.Class == "func_door_rotating" && entity.TargetName == "t161" {
+				hatch = quake.Mover{Model: entity.Model, Origin: entity.Origin, Angles: entity.Angles}
+			}
+		}
+		for _, mover := range s.Movers {
+			if hatch.Model != 0 && mover.Model == hatch.Model {
+				hatch = mover
+				break
+			}
+		}
+	}
+	for i, edges := range p.Nav.Edges {
+		for _, edge := range edges {
+			if edge.Model == 100 || !bunk1PermanentWallsClear(g, walls, edge) {
+				continue
+			}
+			if hatch.Model != 0 && !bunk1LadderHatchClear(g, hatch, nav.Areas[i].Min[2], edge) {
+				continue
+			}
+			nav.Edges[i] = append(nav.Edges[i], edge)
+		}
+	}
+	return nav.Route(s.Self, goal)
+}
+
+func bunk1LadderHatchClear(g *quake.MapInfo, hatch quake.Mover, areaFloor float64, edge quake.Edge) bool {
+	if !g.MoverHullClear(hatch, edge.Start, edge.End) {
+		return false
+	}
+	if edge.Kind != 6 {
+		return true
+	}
+	// A ladder area can span several floors. Also sweep the unlisted climb
+	// from its bottom to the start of the actual AAS reach.
+	bottom := edge.Start
+	bottom[2] = min(bottom[2], areaFloor+.125)
+	return g.MoverHullClear(hatch, bottom, edge.Start)
+}
+
+func bunk1PermanentWallsClear(g *quake.MapInfo, walls []quake.Mover, edge quake.Edge) bool {
+	for _, wall := range walls {
+		if !g.MoverHullClear(wall, edge.Start, edge.End) {
+			return false
+		}
+	}
+	return true
 }
 
 func (p *Planner) campaignButtonVerificationPoint(s quake.Snapshot, d *CampaignDependency) quake.Vec3 {

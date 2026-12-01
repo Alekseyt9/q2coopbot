@@ -6,17 +6,18 @@ import (
 )
 
 type CampaignDependency struct {
-	Parent         *CampaignDependency   `json:"parent,omitempty"`
-	State          string                `json:"state"`
-	DoorModel      int                   `json:"door_model"`
-	Activation     quake.Activation      `json:"activation"`
-	Goal           quake.Vec3            `json:"goal"`
-	UnitConditions []quake.UnitCondition `json:"unit_conditions,omitempty"`
-	ProbeFrom      quake.Vec3            `json:"probe_from"`
-	ProbeTo        quake.Vec3            `json:"probe_to"`
-	ButtonMoved    bool                  `json:"button_moved,omitempty"`
-	initial        quake.Vec3
-	started        int
+	Parent          *CampaignDependency   `json:"parent,omitempty"`
+	State           string                `json:"state"`
+	DoorModel       int                   `json:"door_model"`
+	Activation      quake.Activation      `json:"activation"`
+	Goal            quake.Vec3            `json:"goal"`
+	UnitConditions  []quake.UnitCondition `json:"unit_conditions,omitempty"`
+	ProbeFrom       quake.Vec3            `json:"probe_from"`
+	ProbeTo         quake.Vec3            `json:"probe_to"`
+	ButtonMoved     bool                  `json:"button_moved,omitempty"`
+	initial         quake.Vec3
+	started         int
+	explosiveSeenAt *quake.Vec3
 }
 
 // Discover goals only after an observed named door actually blocks movement.
@@ -27,7 +28,10 @@ func (p *Planner) discoverCampaignDependency(s quake.Snapshot, dx, dy float64) {
 	g := p.World.Geometry
 	model, reason := g.DoorMoveBlock(s.Movers, s.Self, dx, dy)
 	if reason != "dynamic_door_blocked" {
-		return
+		model = p.bunk1ExplosiveBlock(s, dx, dy)
+		if model == 0 {
+			return
+		}
 	}
 	depth := 0
 	for d := p.campaignDependency; d != nil; d = d.Parent {
@@ -70,7 +74,7 @@ func (p *Planner) discoverCampaignDependency(s quake.Snapshot, dx, dy float64) {
 		}
 	}
 	if selected == nil && parent == nil {
-		selected = p.bunk1DoorButton(s, model, *live)
+		selected = p.bunk1ButtonDependency(s, model, *live)
 	}
 	if selected == nil && len(conditions) > 0 && parent == nil {
 		selected = &CampaignDependency{State: "unit_activation_required", DoorModel: model, UnitConditions: conditions, initial: live.Origin, started: s.Frame}
@@ -93,7 +97,9 @@ func (p *Planner) campaignDependencyGoal(s quake.Snapshot) (quake.Vec3, bool, bo
 	if d == nil {
 		return quake.Vec3{}, false, false
 	}
-	if p.confirmBunk1DoorPair(s, d) {
+	explosiveCleared := confirmBunk1Explosive(s, d)
+	if p.confirmBunk1DoorPair(s, d) || explosiveCleared {
+		p.bunk1ExplosiveCleared = p.bunk1ExplosiveCleared || explosiveCleared
 		p.campaignDependency = nil
 		p.routeKnown = false
 		return quake.Vec3{}, false, false

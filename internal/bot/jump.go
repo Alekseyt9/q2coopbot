@@ -14,6 +14,8 @@ type jumpFlight struct {
 	airborne       bool
 	speed          float64
 	runup          quake.Vec3
+	takeoffRadius  float64
+	motionMsec     byte // optional integration step during flight
 	phase          int  // 0: retreat; 1: accelerate; 2: flight; 3: brake; 4: grounded alignment
 	drop           bool // verified walk-off reach; never apply a jump impulse
 	steerVelocity  bool // measured short ramp needs correction of approach inertia
@@ -45,13 +47,16 @@ func (p *Planner) planRampJump() bool {
 }
 
 func (p *Planner) planVerifiedJump(maxRise float64) bool {
+	return p.planJumpAlongRoute(maxRise, p.World.Route, p.goalPoint, 48, 40)
+}
+
+func (p *Planner) planJumpAlongRoute(maxRise float64, route []quake.Waypoint, goal quake.Vec3, runupDistance, doorProbeStep float64) bool {
 	s := p.World.Snapshot
 	if (p.World.Goal != "follow_teammate" && p.World.Goal != "regroup_after_respawn" && p.World.Goal != "reach_level_exit") || !s.OnGround || s.Health <= 0 || p.button != nil || p.elevator != nil {
 		return false
 	}
 	// Prefer the nearest supported point along the remaining route, rather
 	// than the endpoint of a walk-off reach, which may still be over a gap.
-	route := p.World.Route
 	for i, wp := range route {
 		if wp.Kind == 11 {
 			route = route[:i]
@@ -163,7 +168,7 @@ func (p *Planner) planVerifiedJump(maxRise float64) bool {
 		if p.Nav == nil {
 			continue
 		}
-		if _, ok := p.Nav.Route(landing, p.goalPoint); !ok {
+		if _, ok := p.Nav.Route(landing, goal); !ok {
 			continue
 		}
 		// Standard Quake II jump: vertical impulse 270, gravity 800.
@@ -279,14 +284,15 @@ func (p *Planner) planVerifiedJump(maxRise float64) bool {
 			}
 		}
 		back := s.Self
-		back[0] -= (landing[0] - s.Self[0]) / d * 48
-		back[1] -= (landing[1] - s.Self[1]) / d * 48
+		back[0] -= (landing[0] - s.Self[0]) / d * runupDistance
+		back[1] -= (landing[1] - s.Self[1]) / d * runupDistance
 		prev = s.Self
 		for i := 1; i <= 6; i++ {
 			at := s.Self
 			at[0] += (back[0] - s.Self[0]) * float64(i) / 6
 			at[1] += (back[1] - s.Self[1]) * float64(i) / 6
-			if g.GroundMoveHazardStep(p.Nav, prev, at[0]-prev[0], at[1]-prev[1], 8) != "" || g.DoorMoveHazard(s.Movers, prev, at[0]-prev[0], at[1]-prev[1]) != "" {
+			_, doorBlock := g.DoorMoveBlockStep(s.Movers, prev, at[0]-prev[0], at[1]-prev[1], doorProbeStep)
+			if g.GroundMoveHazardStep(p.Nav, prev, at[0]-prev[0], at[1]-prev[1], runupDistance/6) != "" || doorBlock != "" {
 				clear = false
 				break
 			}
@@ -391,6 +397,9 @@ func (p *Planner) jumpCommand(cmd quake.UserCmd) (quake.UserCmd, bool) {
 		if j.speed < 200 || j.landing[2] < j.from[2]-16 {
 			takeoffRadius = 8
 		}
+		if j.takeoffRadius > 0 {
+			takeoffRadius = j.takeoffRadius
+		}
 		if j.phase == 1 && quake.Horizontal(s.Self, j.from) <= takeoffRadius {
 			j.phase = 2
 		}
@@ -432,6 +441,13 @@ func (p *Planner) jumpCommand(cmd quake.UserCmd) (quake.UserCmd, bool) {
 		vz := s.SelfVelocity[2]
 		if !j.airborne {
 			vz = 230 // lower envelope of the first 100 ms gravity step
+			if j.motionMsec != 0 {
+				vz = 270
+			}
+		}
+		if j.motionMsec != 0 {
+			// Semi-implicit gravity reduces the effective impulse by half a step.
+			vz -= .4 * float64(j.motionMsec)
 		}
 		disc := vz*vz - 1600*(j.landing[2]-s.Self[2])
 		remaining := .15
@@ -440,6 +456,9 @@ func (p *Planner) jumpCommand(cmd quake.UserCmd) (quake.UserCmd, bool) {
 		}
 		ex, ey := dx/remaining-s.SelfVelocity[0], dy/remaining-s.SelfVelocity[1]
 		cmd = worldMove(cmd, s, ex, ey, math.Min(400, math.Hypot(ex, ey)*10), false)
+	}
+	if j.motionMsec != 0 {
+		cmd.Msec = j.motionMsec
 	}
 	phase := prefix + "_flight"
 	if !j.airborne && !j.drop {
