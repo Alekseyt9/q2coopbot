@@ -133,14 +133,7 @@ func (p *Planner) budgetHealthGoal(s quake.Snapshot, goal quake.Vec3) quake.Vec3
 	if s.Frame-p.healthAt < 25 && s.Frame-p.healthStarted < 100 {
 		return goal
 	}
-	if p.healthBanned == nil {
-		p.healthBanned = map[quake.Vec3]int{}
-	}
-	origin := goal
-	origin[2] -= 9.125
-	p.healthBanned[origin] = s.Frame + 150
-	p.healthActive = false
-	p.routeKnown = false
+	p.abandonHealthGoal(goal, s.Frame)
 	if p.Campaign && p.World.Campaign != nil && p.World.Campaign.Exit != nil {
 		if exit, ok := p.campaignGoal(s); ok {
 			p.World.Goal = "reach_level_exit"
@@ -152,4 +145,15 @@ func (p *Planner) budgetHealthGoal(s quake.Snapshot, goal quake.Vec3) quake.Vec3
 		return *s.Teammate
 	}
 	return goal
+}
+
+func (p *Planner) abandonHealthGoal(goal quake.Vec3, frame int) {
+	if p.healthBanned == nil {
+		p.healthBanned = map[quake.Vec3]int{}
+	}
+	origin := goal
+	origin[2] -= 9.125
+	p.healthBanned[origin] = frame + 150
+	p.healthActive = false
+	p.routeKnown = false
 }

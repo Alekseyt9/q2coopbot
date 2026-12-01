@@ -61,6 +61,40 @@ func (m *MapInfo) TraceProjectile(from, to Vec3) PointTrace {
 	return m.collision.traceProjectile(from, to)
 }
 
+// TraceProjectileWithObservedMovers also traces solid brush entities at their
+// observed poses. The returned entity is zero when the static world wins.
+func (m *MapInfo) TraceProjectileWithObservedMovers(from, to Vec3, movers []Mover) (PointTrace, int) {
+	result := m.TraceProjectile(from, to)
+	if !result.Valid || result.StartSolid {
+		return result, 0
+	}
+	entity := 0
+	for _, mover := range movers {
+		if !mover.SolidKnown || mover.Solid != 31 {
+			continue
+		}
+		model, ok := m.moverCollision(mover)
+		if !ok {
+			continue
+		}
+		a, b := from, to
+		for axis, offset := range mover.Origin {
+			a[axis] -= offset
+			b[axis] -= offset
+		}
+		hit := model.traceProjectile(a, b)
+		if !hit.Valid || hit.Fraction >= result.Fraction {
+			continue
+		}
+		for axis := range hit.End {
+			hit.End[axis] += mover.Origin[axis]
+		}
+		hit.Sky = false
+		result, entity = hit, mover.ID
+	}
+	return result, entity
+}
+
 func (c *CollisionMap) traceProjectile(from, to Vec3) PointTrace {
 	tr := PointTrace{Fraction: 1, End: to, Valid: true}
 	for _, p := range []Vec3{from, to} {

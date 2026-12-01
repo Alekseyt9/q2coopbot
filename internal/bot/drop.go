@@ -91,7 +91,9 @@ func (p *Planner) planWalkOff() bool {
 
 func (p *Planner) planWalkOffRoute(r []quake.Waypoint) bool {
 	s, g := p.World.Snapshot, p.World.Geometry
-	if (p.World.Goal != "follow_teammate" && p.World.Goal != "regroup_after_respawn" && p.World.Goal != "reach_level_exit") || !s.OnGround || s.Health <= 0 || p.Nav == nil || !g.HasCollision() || p.elevator != nil || p.button != nil {
+	bridgeHealth := p.bunk1BridgeHealthDropRoute(s, r)
+	if (p.World.Goal != "follow_teammate" && p.World.Goal != "regroup_after_respawn" && p.World.Goal != "reach_level_exit" && !bridgeHealth) ||
+		!s.OnGround || s.Health <= 0 || p.Nav == nil || !g.HasCollision() || p.elevator != nil || p.button != nil {
 		return false
 	}
 	for len(r) > 2 && r[0].Kind == 2 && quake.Horizontal(s.Self, r[0].Position) <= 64 {
@@ -160,7 +162,8 @@ func (p *Planner) planWalkOffRoute(r []quake.Waypoint) bool {
 			}
 		}
 		damage := estimatedDropDamage(s.Self[2]-landing[2], s.SelfVelocity[2], s.Gravity)
-		if s.Self[2]-landing[2] < 24 || s.Self[2]-landing[2] > 320 || !affordableDrop(s.Health, damage) {
+		if s.Self[2]-landing[2] < 24 || s.Self[2]-landing[2] > 320 ||
+			(!affordableDrop(s.Health, damage) && !p.affordableBunk1BridgeDrop(s, r, landing, damage)) {
 			continue
 		}
 		if s.Map == "base1" && r[1].ToArea == 1898 && len(r) > 2 {

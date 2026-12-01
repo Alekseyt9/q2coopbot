@@ -2,9 +2,293 @@ package bot
 
 import (
 	"math"
+	"os"
 
 	"q2coopbot/internal/quake"
 )
+
+func (p *Planner) bunk1ForcefieldGapCombatMove(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	if os.Getenv("Q2_BUNK1_FORCEFIELD_JUMP") != "1" || !bunk1ReturnEnabled() ||
+		s.Map != "bunk1" || p.campaignDestination != "ware1" || p.World.Geometry == nil {
+		return cmd, false
+	}
+	input := quake.UserCmd{Msec: cmd.Msec}
+	decision := p.World.Command
+	var move quake.UserCmd
+	var active bool
+	if p.jump != nil {
+		if p.jump.forcefieldStage == 0 {
+			return cmd, false
+		}
+		move, active = p.jumpCommand(input)
+	} else {
+		d := p.campaignDependency
+		route := p.World.Route
+		if d == nil || d.DoorModel != 93 || d.ButtonMoved {
+			return cmd, false
+		}
+		if move, onDeck := p.bunk1ForcefieldDeckWalk(s, cmd, route); onDeck {
+			return move, true
+		}
+		if !p.bunk1BypassJump(route) {
+			return cmd, false
+		}
+		stage := 0
+		switch route[0].ToArea {
+		case 2992, 3029:
+			stage = 1
+			if route[0].ToArea == 3029 {
+				stage = 3
+			}
+			start := route[0].Position
+			distance := quake.Horizontal(s.Self, start)
+			if s.OnGround && distance <= 36 && math.Abs(start[2]-s.Self[2]) <= 8 {
+				if math.Hypot(s.SelfVelocity[0], s.SelfVelocity[1]) > 75 {
+					cmd.Forward, cmd.Side, cmd.Up = 0, 0, 0
+					p.World.Command.MoveSource = "bunk1_forcefield_combat_jump"
+					p.World.Command.MoveLimitReason = "jump_edge_braking"
+					return cmd, true
+				}
+				if distance > bunk1JumpArrival(route[0].ToArea) {
+					return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, start, "bunk1_forcefield_combat_jump", 60)
+				}
+			}
+			move, active = p.bunk1BypassJumpCommand(s, input)
+		case 3070:
+			stage = 2
+			move, active = p.bunk1BypassJumpCommand(s, input)
+		default:
+			return cmd, false
+		}
+		if p.jump != nil {
+			p.jump.forcefieldStage = stage
+		}
+	}
+	if !active {
+		p.World.Command = decision
+		return cmd, false
+	}
+	decision.MoveSource = "bunk1_forcefield_combat_jump"
+	decision.MoveLimitReason = p.World.Command.LimitReason
+	decision.Skill = p.World.Command.Skill
+	p.World.Command = decision
+	return copyRouteMovement(cmd, move, s), true
+}
+
+func (p *Planner) bunk1WallButtonFromDeck(s quake.Snapshot) *CampaignDependency {
+	if os.Getenv("Q2_BUNK1_FORCEFIELD_JUMP") != "1" || !bunk1ReturnEnabled() ||
+		s.Map != "bunk1" || p.campaignDestination != "ware1" || p.bunk1ExplosiveCleared ||
+		p.Nav == nil || p.World.Geometry == nil || !s.OnGround || s.Frame < p.campaignDependencyRetry ||
+		math.Abs(s.Self[2]-24.125) > 5 || s.Self[0] < -1350 || s.Self[0] > -1190 ||
+		s.Self[1] < 590 || s.Self[1] > 920 {
+		return nil
+	}
+	switch p.Nav.AreaFor(s.Self) {
+	case 3065, 3066, 3070, 3029, 2963, 2961:
+	default:
+		return nil
+	}
+	for _, mover := range s.Movers {
+		if mover.Model == 93 && (!mover.SolidKnown || mover.Solid != 0) {
+			// A save or an expired request can leave us on the authored
+			// button route. Reacquire it only from the observed solid wall.
+			if d := p.bunk1ButtonDependency(s, 93, mover); d != nil {
+				d.ProbeFrom, d.ProbeTo = s.Self, s.Self
+				return d
+			}
+		}
+	}
+	return nil
+}
+
+// The panel and the explosive wall are separate locks. A panel activated
+// during combat can leave the wall button pending after its route times out.
+func (p *Planner) bunk1WallButtonAfterPanel(s quake.Snapshot) *CampaignDependency {
+	if os.Getenv("Q2_BUNK1_WALL_RETRY_AFTER_PANEL") != "1" || !bunk1ReturnEnabled() ||
+		s.Map != "bunk1" || s.Teammate != nil || p.campaignDestination != "ware1" || p.bunk1ExplosiveCleared ||
+		p.Nav == nil || p.World.Geometry == nil || !s.OnGround || s.Health <= 0 ||
+		s.Frame < p.campaignDependencyRetry || s.Self[0] < -1270 || s.Self[0] > -660 ||
+		s.Self[1] < 420 || s.Self[1] > 1080 || s.Self[2] < -48 || s.Self[2] > 30 {
+		return nil
+	}
+	var wall *quake.Mover
+	panelPressed := false
+	for i := range s.Movers {
+		mover := &s.Movers[i]
+		switch mover.Model {
+		case 93:
+			if mover.SolidKnown && mover.Solid != 0 {
+				wall = mover
+			}
+		case 139:
+			if !mover.SolidKnown || mover.Solid != 0 {
+				return nil
+			}
+		case 149:
+			panelPressed = mover.Origin[1] >= 10
+		}
+	}
+	if wall == nil || !panelPressed {
+		return nil
+	}
+	d := p.bunk1ButtonDependency(s, 93, *wall)
+	if d != nil {
+		d.ProbeFrom, d.ProbeTo = s.Self, s.Self
+	}
+	return d
+}
+
+func (p *Planner) bunk1ButtonEffectWait(s quake.Snapshot) string {
+	d := p.campaignDependency
+	if os.Getenv("Q2_BUNK1_FORCEFIELD_JUMP") != "1" || s.Map != "bunk1" || !s.OnGround || s.Health <= 15 ||
+		d == nil || !d.ButtonMoved || d.buttonMovedAt <= 0 || s.Frame < d.buttonMovedAt ||
+		quake.Horizontal(s.Self, d.Goal) > 68 || math.Abs(s.Self[2]-d.Goal[2]) > 4 {
+		return ""
+	}
+	// Remain at the last observation point during the brief native effects
+	// so disappearance is distinguishable from leaving PVS.
+	age := s.Frame - d.buttonMovedAt
+	if d.DoorModel == 93 && age < 16 {
+		return "bunk1_wall_wait_for_explosion"
+	}
+	if d.DoorModel == 139 && age < 10 {
+		return "bunk1_forcefield_wait_for_open"
+	}
+	return ""
+}
+
+// On the narrow landing decks between the jumps, keep the same checked
+// route ownership after touching down. An ordinary combat strafe can step off.
+func (p *Planner) bunk1ForcefieldDeckWalk(s quake.Snapshot, cmd quake.UserCmd, route []quake.Waypoint) (quake.UserCmd, bool) {
+	if p.World.Goal != "reach_level_exit" || !s.OnGround || math.Abs(s.Self[2]-24.125) > 5 ||
+		s.Self[0] < -1360 || s.Self[0] > -1197 || s.Self[1] < 454 || s.Self[1] > 887 ||
+		len(route) == 0 || route[0].Kind != 2 {
+		return cmd, false
+	}
+	target := route[0].Position
+	if math.Abs(target[2]-s.Self[2]) > 10 || target[1] < s.Self[1]-12 ||
+		quake.Horizontal(s.Self, target) > 105 {
+		return cmd, false
+	}
+	const source = "bunk1_forcefield_combat_deck"
+	if move, ok := p.bunk1SupportedCombatMove(s, cmd, target, source); ok {
+		return move, true
+	}
+	cmd.Forward, cmd.Side, cmd.Up = 0, 0, 0
+	p.World.Command.MoveSource = source
+	p.World.Command.MoveLimitReason = "deck_wait_for_support"
+	return cmd, true
+}
+
+func (p *Planner) bunk1ForcefieldCombatApproach(s quake.Snapshot, cmd quake.UserCmd, fallingBack, deferObjective bool) (quake.UserCmd, bool) {
+	if os.Getenv("Q2_BUNK1_FORCEFIELD_TRAVEL") != "1" || !bunk1ReturnEnabled() ||
+		s.Map != "bunk1" || p.campaignDestination != "ware1" || p.World.Goal != "reach_level_exit" ||
+		!s.OnGround || p.World.Geometry == nil || p.jump != nil || p.elevator != nil || p.button != nil ||
+		p.bunk1ForcefieldCrossed || s.Self[0] < -1380 || s.Self[0] > -460 ||
+		s.Self[1] < 390 || s.Self[1] > 1115 || s.Self[2] < -48 || s.Self[2] > 36 {
+		return cmd, false
+	}
+	if s.Self[1] < 500 && (s.Self[0] < -1135 || s.Self[0] > -900) {
+		return cmd, false
+	}
+	if d := p.campaignDependency; d != nil && d.DoorModel != 93 && d.DoorModel != 139 {
+		return cmd, false
+	}
+	if move, ok := p.bunk1WallCorridorMove(s, cmd); ok {
+		return move, true
+	}
+	if d := p.campaignDependency; !deferObjective && d != nil && d.DoorModel == 139 && !d.ButtonMoved &&
+		math.Abs(d.Goal[2]-s.Self[2]) <= 4 {
+		distance := quake.Horizontal(s.Self, d.Goal)
+		if distance > 8 && distance <= 64 {
+			// The panel's firing stance and the bot can share one AAS area.
+			return p.bunk1SupportedCombatMove(s, cmd, d.Goal, "bunk1_forcefield_panel_approach")
+		}
+	}
+	if len(p.World.Route) == 0 {
+		return cmd, false
+	}
+	reason := p.World.Command.MoveLimitReason
+	needsDirection := fallingBack || reason == "static_hull_blocked" || reason == "no_ground_support" ||
+		reason == "unsupported_motion_guard"
+	if d := p.campaignDependency; d != nil && d.DoorModel == 93 && !d.ButtonMoved &&
+		s.Self[0] >= -1035 && s.Self[0] <= -915 && s.Self[1] >= 395 && s.Self[1] <= 465 {
+		needsDirection = true
+	}
+	if !needsDirection {
+		for _, enemy := range s.Enemies {
+			if enemy.Class == "monster_berserk" && enemy.ClearShot != nil && *enemy.ClearShot &&
+				enemy.Origin[1] < s.Self[1] && quake.Distance(s.Self, enemy.Origin) <= 235 {
+				needsDirection = true
+				break
+			}
+		}
+	}
+	w := p.World.Route[0]
+	if w.Kind == 2 && p.campaignDependency == nil {
+		dx, dy := w.Position[0]-s.Self[0], w.Position[1]-s.Self[1]
+		if p.bunk1ExplosiveBlock(s, dx, dy) != 0 {
+			p.discoverCampaignDependency(s, dx, dy)
+			if p.campaignDependency != nil {
+				cmd.Forward, cmd.Side, cmd.Up = 0, 0, 0
+				p.World.Command.MoveSource = "bunk1_forcefield_wait_for_route"
+				return cmd, true
+			}
+		}
+	}
+	if deferObjective && !fallingBack || !needsDirection || w.Kind != 2 || math.Abs(w.Position[2]-s.Self[2]) > 64 ||
+		!bunk1MoveMaintainsEnemyDistance(s, w.Position) {
+		return cmd, false
+	}
+	return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, w.Position, "bunk1_forcefield_combat_approach", 230)
+}
+
+// The north ramp has a shallow descending BSP plane that the ordinary
+// look-ahead can miss. Verify each step with the standing hull and floor.
+func (p *Planner) bunk1NorthRampStep(s quake.Snapshot, cmd quake.UserCmd, target quake.Vec3) (quake.UserCmd, bool) {
+	if os.Getenv("Q2_BUNK1_NORTH_RAMP_STEP") != "1" || !bunk1ReturnEnabled() ||
+		s.Map != "bunk1" || s.Teammate != nil || p.campaignDestination != "ware1" ||
+		(p.World.Goal != "reach_level_exit" && p.World.Goal != "recover_health") ||
+		p.World.Geometry == nil || !s.OnGround || s.Ducked || p.campaignDependency != nil ||
+		p.jump != nil || p.elevator != nil || p.button != nil ||
+		s.Self[0] < -950 || s.Self[0] > -790 || s.Self[1] < 1037 || s.Self[1] > 1066 ||
+		s.Self[2] < -35 || s.Self[2] > 7 ||
+		target[0] > s.Self[0]-18 || target[0] < -1120 || target[1] < 1035 || target[1] > 1070 ||
+		len(p.World.Route) == 0 || p.World.Route[0].Kind != 2 {
+		return cmd, false
+	}
+	decision := p.World.Command
+	move, _ := p.bunk1SupportedRouteMoveAtSpeed(s, cmd, target, "bunk1_north_ramp_step", false, 150)
+	if move.Forward == 0 && move.Side == 0 {
+		p.World.Command = decision
+		return cmd, false
+	}
+	return move, true
+}
+
+// On the east side of the still-closed field, the wall-button route turns
+// south through the lower corridor. This move creates distance from threats
+// while keeping the combat policy's aim and fire.
+func (p *Planner) bunk1WallCorridorMove(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	if os.Getenv("Q2_BUNK1_WALL_CORRIDOR") != "1" || p.bunk1ExplosiveCleared || p.campaignDependency != nil {
+		return cmd, false
+	}
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if x < -1140 || x > -924 || y < 865 || y > 1066 || z < -44 || z > -26 {
+		return cmd, false
+	}
+	for _, field := range s.Movers {
+		if field.Model != 139 || !field.SolidKnown || field.Solid == 0 {
+			continue
+		}
+		target := quake.Vec3{-1072, 842, -39.875}
+		if bunk1MoveMaintainsEnemyDistance(s, target) {
+			return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, "bunk1_wall_corridor", 195)
+		}
+		break
+	}
+	return cmd, false
+}
 
 func (p *Planner) bunk1ForcefieldDependency(s quake.Snapshot) *CampaignDependency {
 	if !bunk1ReturnEnabled() || s.Map != "bunk1" || p.campaignDestination != "ware1" ||
@@ -29,12 +313,22 @@ func (p *Planner) bunk1ForcefieldDependency(s quake.Snapshot) *CampaignDependenc
 	if field.Model == 0 || button.Model == 0 || field.TargetName != button.Target {
 		return nil
 	}
+	var pressed bool
 	for _, live := range s.Movers {
 		if live.Model == field.Model && (!live.SolidKnown || live.Solid != 0) {
 			return &CampaignDependency{State: "approach_activation", DoorModel: field.Model,
 				Activation: quake.Activation{Trigger: button, Chain: []quake.MapEntity{button, field}},
 				Goal:       stand, ProbeFrom: s.Self, ProbeTo: stand, initial: live.Origin, started: s.Frame}
 		}
+		if live.Model == button.Model && live.Origin[1]-button.Origin[1] >= 10 {
+			pressed = true
+		}
+	}
+	// This one-shot panel fires t21 at the end of its ten-unit stroke.
+	// It can already be there when the previous wall objective finishes.
+	if pressed {
+		p.bunk1ForcefieldCleared = true
+		p.routeKnown = false
 	}
 	return nil
 }
@@ -54,6 +348,23 @@ func (p *Planner) bunk1ForcefieldButton(s quake.Snapshot) *buttonTask {
 		}
 	}
 	return nil
+}
+
+func (p *Planner) bunk1ForcefieldCombatShot(s quake.Snapshot, prev, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	d := p.campaignDependency
+	if os.Getenv("Q2_BUNK1_FORCEFIELD_JUMP") != "1" || s.Map != "bunk1" || s.Health <= 15 ||
+		d == nil || d.DoorModel != 139 || d.ButtonMoved || !s.OnGround ||
+		quake.Horizontal(s.Self, d.Goal) > 10 || math.Abs(s.Self[2]-d.Goal[2]) > 4 {
+		return cmd, false
+	}
+	if p.button == nil {
+		p.button = p.bunk1ForcefieldButton(s)
+	}
+	if p.button == nil || p.button.doorModel != 139 || p.button.buttonModel != 149 {
+		return cmd, false
+	}
+	p.applyButtonTask(s)
+	return p.buttonShotCommand(s, prev, cmd)
 }
 
 func (p *Planner) bunk1ForcefieldApproach(s quake.Snapshot) ([]quake.Waypoint, bool) {
@@ -79,6 +390,37 @@ func (p *Planner) bunk1ForcefieldCross(s quake.Snapshot, cmd quake.UserCmd) (qua
 		return cmd, true
 	}
 	return p.bunk1SupportedRouteMove(s, cmd, quake.Vec3{-1080, 1008, -39.875}, "bunk1_forcefield_cross")
+}
+
+// Move off the ramp into the first corridor before handing movement back.
+// The combat policy can still track and fire while this short move runs.
+func (p *Planner) bunk1ForcefieldEgress(s quake.Snapshot, cmd quake.UserCmd, fighting bool) (quake.UserCmd, bool) {
+	if os.Getenv("Q2_BUNK1_FORCEFIELD_EGRESS") != "1" || !bunk1ReturnEnabled() ||
+		s.Map != "bunk1" || p.campaignDestination != "ware1" || !p.bunk1ForcefieldCleared ||
+		p.bunk1ForcefieldEgressed || p.campaignDependency != nil || p.World.Goal != "reach_level_exit" ||
+		p.World.Geometry == nil || p.jump != nil || !s.OnGround {
+		return cmd, false
+	}
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	descended := x >= -1084 && x <= -1036 && math.Abs(z+39.875) <= 4
+	if descended && y >= 820 && y <= 865 {
+		p.bunk1ForcefieldCrossed = true
+		p.bunk1ForcefieldEgressed = true
+		p.routeKnown = false
+		p.World.Command.MoveLimitReason = "bunk1_forcefield_egress_complete"
+		return cmd, true
+	}
+	if descended && y > 865 && y <= 1056 {
+		if !p.bunk1ForcefieldCrossed {
+			p.bunk1ForcefieldCrossed = true
+			p.routeKnown = false
+		}
+		return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, quake.Vec3{-1072, 842, -39.875}, "bunk1_forcefield_egress", 195)
+	}
+	if x >= -1240 && x < -1084 && y >= 975 && y <= 1037 && z >= -44 && z <= 28 && (!fighting || x >= -1190) {
+		return p.bunk1SupportedCombatMove(s, cmd, quake.Vec3{-1080, 1008, -39.875}, "bunk1_forcefield_ramp")
+	}
+	return cmd, false
 }
 
 var (

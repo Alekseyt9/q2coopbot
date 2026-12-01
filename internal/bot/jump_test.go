@@ -1,10 +1,44 @@
 package bot
 
 import (
-	"q2coopbot/internal/quake"
 	"testing"
 	"time"
+
+	"q2coopbot/internal/quake"
 )
+
+func TestCopyRouteMovementKeepsAimAndPreciseJumpStep(t *testing.T) {
+	s := quake.Snapshot{DeltaAngles: [3]int16{1200, -2300, 0}}
+	// The jump moves along world X while the combat controller aims along Y.
+	route := quake.UserCmd{Pitch: -1200, Yaw: 2300, Forward: 240, Up: 200, Msec: 25}
+	aim := quake.UserCmd{Pitch: 4250, Yaw: 16384 + 2300, Buttons: 1, Msec: 100}
+	got := copyRouteMovement(aim, route, s)
+	if got.Forward != 0 || got.Side != 240 || got.Up != 200 || got.Msec != 25 ||
+		got.Pitch != aim.Pitch || got.Yaw != aim.Yaw || got.Buttons != aim.Buttons {
+		t.Fatalf("jump arbitration changed movement or aim: %+v", got)
+	}
+}
+
+func TestBunk1CombatLandingRefreshesDependencyOncePerDeck(t *testing.T) {
+	t.Setenv("Q2_BUNK1_LIFT_RETURN", "1")
+	t.Setenv("Q2_BUNK1_FORCEFIELD_JUMP", "1")
+	dependency := &CampaignDependency{DoorModel: 93, started: 100}
+	p := &Planner{campaignDestination: "ware1", campaignDependency: dependency,
+		World: World{Geometry: &quake.MapInfo{}}}
+	for _, step := range []struct{ frame, stage, want int }{{380, 1, 380}, {400, 1, 380}, {440, 2, 440}} {
+		p.World.Snapshot = quake.Snapshot{Map: "bunk1", Frame: step.frame, Health: 100, OnGround: true}
+		p.jump = &jumpFlight{frame: step.frame - 1, phase: 2, airborne: true, forcefieldStage: step.stage}
+		var active bool
+		if step.stage == 2 {
+			_, active = p.jumpCommand(quake.UserCmd{})
+		} else {
+			_, active = p.bunk1ForcefieldGapCombatMove(p.World.Snapshot, quake.UserCmd{})
+		}
+		if !active || p.jump != nil || dependency.started != step.want {
+			t.Fatalf("stage %d: dependency started at %d, want %d", step.stage, dependency.started, step.want)
+		}
+	}
+}
 
 func TestGapJumpKeepsControlWithoutAirborneRoute(t *testing.T) {
 	p := &Planner{jump: &jumpFlight{from: quake.Vec3{}, landing: quake.Vec3{120, 0, 0}, frame: 40, speed: 200, phase: 2}, World: World{Map: "test", Updated: time.Now(), GeometryStatus: "ready", Navigation: "unreachable", Snapshot: quake.Snapshot{Frame: 41, Self: quake.Vec3{20, 0, 24}, Health: 100}}}

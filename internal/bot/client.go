@@ -24,6 +24,7 @@ import (
 type Client struct {
 	exitWall                                campaignWallRecovery
 	quietTravel                             campaignQuietTravel
+	combatPressure                          campaignCombatPressure
 	combatControl                           combatControl
 	combatCapture                           bool
 	planChat                                planChat
@@ -876,6 +877,14 @@ func (c *Client) run(ctx context.Context) error {
 				if directCombat && combatSelection.Candidate.Weapon != "" {
 					weaponRequest = "use " + combatSelection.Candidate.Weapon
 				}
+				if c.combatControl.campaignEvaluation {
+					var holdFire bool
+					weaponRequest, holdFire = c.planner.bunk1SupershotgunRequest(c.planner.World.Snapshot, weaponRequest)
+					if holdFire {
+						cmd.Buttons &^= 1
+						c.planner.World.Command.LimitReason = "bunk1_supershotgun_reserve"
+					}
+				}
 				// Equipment is a frozen reset condition until native release. A
 				// rules weapon preference must not prevent a Blaster fixture from
 				// becoming ready when its primary enemy is Soldier or Infantry.
@@ -1120,17 +1129,49 @@ func (c *Client) run(ctx context.Context) error {
 				}
 			}
 			if !safetyStop && !holdPosition && !c.idle && c.combatControl.campaignEvaluation {
-				if directCombat {
-					if move, ok := c.planner.bunk1SpawnLiftCombatMove(cmd); ok {
+				snapshot := c.planner.World.Snapshot
+				fighting := bunk1CombatFirstFighting(snapshot)
+				fallingBack := c.combatPressure.fallBack(snapshot, c.combatControl.life, fighting)
+				deferObjective := fighting && os.Getenv("Q2_BUNK1_DEFER_OBJECTIVE_IN_COMBAT") == "1"
+				if move, ok := c.planner.bunk1ForcefieldEgress(snapshot, cmd, fighting); ok {
+					cmd = move
+				} else if directCombat {
+					if move, ok := c.planner.bunk1BridgeHealthDropAndFire(snapshot, cmd); ok {
 						cmd = move
-					} else if move, ok := c.planner.bunk1MainLiftCombatApproach(cmd); ok {
+					} else if move, ok := c.planner.bunk1BridgeUpperApproachAndFire(snapshot, cmd); ok {
 						cmd = move
+					} else if move, ok := c.planner.bunk1ForcefieldGapCombatMove(snapshot, cmd); ok {
+						cmd = move
+					} else if move, ok := c.planner.bunk1BridgeCombatMove(snapshot, cmd); ok {
+						cmd = move
+					} else if move, ok := c.planner.bunk1ForcefieldCombatApproach(snapshot, cmd, fallingBack, deferObjective); ok {
+						cmd = move
+					} else if move, ok := c.planner.bunk1SpawnLiftCombatMove(cmd); ok {
+						cmd = move
+					} else if move, ok := c.planner.bunk1MainLiftCombatApproach(cmd, fighting && !fallingBack, fallingBack); ok {
+						cmd = move
+						if fallingBack && c.planner.World.Command.MoveLimitReason == "" {
+							c.planner.World.Command.MoveLimitReason = "bunk1_combat_pressure"
+						}
 					}
 				}
-				if move, ok := c.planner.campaignDependencyButtonCommand(cmd); ok {
-					cmd = move
-					c.planner.World.Command.MoveSource = "campaign_dependency_button"
+				if waiting := c.planner.bunk1ButtonEffectWait(snapshot); waiting != "" {
+					cmd.Forward, cmd.Side, cmd.Up = 0, 0, 0
+					c.planner.World.Command.MoveSource = waiting
+				} else if !deferObjective {
+					if shot, ok := c.planner.bunk1ForcefieldCombatShot(snapshot, c.previous, cmd); ok {
+						cmd = shot
+					} else if !directCombat || !fighting || fallingBack {
+						if move, ok := c.planner.campaignDependencyButtonCommand(cmd); ok {
+							cmd = move
+							c.planner.World.Command.MoveSource = "campaign_dependency_button"
+						}
+					}
 				}
+			}
+			if c.combatControl.campaignEvaluation {
+				cmd = c.planner.guardBunk1ExplosiveShot(c.planner.World.Snapshot, cmd)
+				cmd = c.planner.guardBunk1DelayedBarrelShot(c.planner.World.Snapshot, cmd)
 			}
 			if cmd.Buttons&1 != 0 {
 				c.attacks++

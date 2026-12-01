@@ -9,18 +9,20 @@ import (
 // A short jump owns movement until landing; airborne AAS areas need not have
 // outgoing walking reaches. All timings use server frames (10 Hz).
 type jumpFlight struct {
-	from, landing  quake.Vec3
-	frame          int
-	airborne       bool
-	speed          float64
-	runup          quake.Vec3
-	takeoffRadius  float64
-	motionMsec     byte // optional integration step during flight
-	preciseTakeoff bool // split the last run-up command at the planned edge
-	phase          int  // 0: retreat; 1: accelerate; 2: flight; 3: brake; 4: grounded alignment
-	drop           bool // verified walk-off reach; never apply a jump impulse
-	steerVelocity  bool // measured short ramp needs correction of approach inertia
-	expectedDamage int  // conservative dry falling-damage estimate for walk-off
+	from, landing   quake.Vec3
+	frame           int
+	airborne        bool
+	speed           float64
+	retreatSpeed    float64 // optional speed cap while backing up to the run-up point
+	runup           quake.Vec3
+	takeoffRadius   float64
+	motionMsec      byte // optional integration step during flight
+	preciseTakeoff  bool // split the last run-up command at the planned edge
+	phase           int  // 0: retreat; 1: accelerate; 2: flight; 3: brake; 4: grounded alignment
+	drop            bool // verified walk-off reach; never apply a jump impulse
+	forcefieldStage int  // bunk1 button-route landing order, from one to three
+	steerVelocity   bool // measured short ramp needs correction of approach inertia
+	expectedDamage  int  // conservative dry falling-damage estimate for walk-off
 }
 
 type JumpTrace struct {
@@ -414,6 +416,9 @@ func (p *Planner) jumpCommand(cmd quake.UserCmd) (quake.UserCmd, bool) {
 			speed := j.speed
 			if j.phase == 0 {
 				speed = math.Min(speed, quake.Horizontal(s.Self, target)*10)
+				if j.retreatSpeed > 0 {
+					speed = math.Min(speed, j.retreatSpeed)
+				}
 			}
 			cmd = worldMove(cmd, s, target[0]-s.Self[0], target[1]-s.Self[1], speed, false)
 			if j.preciseTakeoff && j.phase == 1 {
@@ -433,6 +438,9 @@ func (p *Planner) jumpCommand(cmd quake.UserCmd) (quake.UserCmd, bool) {
 		reason := prefix + "_landed"
 		if !p.jumpLandingOK(s.Self, j.landing) {
 			reason = prefix + "_missed"
+		} else if d := p.campaignDependency; d != nil && d.DoorModel == 93 && j.forcefieldStage > d.bunk1DeckStage {
+			// A repeated landing cannot renew the wall's activation timer.
+			d.bunk1DeckStage, d.started = j.forcefieldStage, s.Frame
 		}
 		p.jump = nil
 		p.routeKnown = false

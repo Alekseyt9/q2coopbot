@@ -20,6 +20,8 @@ type CampaignDependency struct {
 	initial        quake.Vec3
 	started        int
 	lastSolidAt    *quake.Vec3
+	bunk1DeckStage int
+	buttonMovedAt  int
 }
 
 // Discover goals only after an observed named door actually blocks movement.
@@ -99,6 +101,12 @@ func (p *Planner) campaignDependencyGoal(s quake.Snapshot) (quake.Vec3, bool, bo
 	if d == nil {
 		d = p.bunk1ReturnDependency(s)
 		if d == nil {
+			d = p.bunk1WallButtonFromDeck(s)
+		}
+		if d == nil {
+			d = p.bunk1WallButtonAfterPanel(s)
+		}
+		if d == nil {
 			d = p.bunk1ForcefieldDependency(s)
 		}
 		if d == nil {
@@ -175,11 +183,17 @@ func (p *Planner) campaignDependencyGoal(s quake.Snapshot) (quake.Vec3, bool, bo
 		button := d.Activation.Trigger
 		for _, mover := range s.Movers {
 			if mover.Model == button.Model && quake.Distance(mover.Origin, button.Origin) > 1 {
+				if !d.ButtonMoved {
+					d.buttonMovedAt = s.Frame
+				}
 				d.ButtonMoved = true
 				break
 			}
 		}
 		if d.ButtonMoved {
+			if p.bunk1ButtonEffectWait(s) != "" {
+				return s.Self, true, true
+			}
 			if poolLift {
 				return bunk1PoolLiftDock, true, true
 			}

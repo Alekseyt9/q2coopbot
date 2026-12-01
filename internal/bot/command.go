@@ -56,6 +56,23 @@ func worldMove(cmd quake.UserCmd, s quake.Snapshot, dx, dy, speed float64, keepA
 	return cmd
 }
 
+// Keep aim and buttons while copying another controller's world-space movement.
+func copyRouteMovement(cmd, route quake.UserCmd, s quake.Snapshot) quake.UserCmd {
+	cmd.Forward, cmd.Side, cmd.Up = 0, 0, route.Up
+	if route.Msec != 0 {
+		cmd.Msec = route.Msec
+	}
+	if route.Forward == 0 && route.Side == 0 {
+		return cmd
+	}
+	yaw := float64(int16(uint16(route.Yaw)+uint16(s.DeltaAngles[1]))) * 2 * math.Pi / 65536
+	pitch := float64(int16(uint16(route.Pitch)+uint16(s.DeltaAngles[0]))) * 2 * math.Pi / 65536
+	pitch = math.Max(-89*math.Pi/180, math.Min(89*math.Pi/180, pitch)) / 3
+	forward, side := float64(route.Forward)*math.Cos(pitch), float64(route.Side)
+	dx, dy := forward*math.Cos(yaw)+side*math.Sin(yaw), forward*math.Sin(yaw)-side*math.Cos(yaw)
+	return worldMove(cmd, s, dx, dy, math.Hypot(dx, dy), true)
+}
+
 // teammateBlocksShot conservatively tests the visible player's body against
 // the intended shot segment. Static BSP ClearShot cannot see players.
 func teammateBlocksShot(from, target, teammate quake.Vec3) bool {

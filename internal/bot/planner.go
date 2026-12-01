@@ -62,6 +62,7 @@ type Planner struct {
 	bunk1ExplosiveCleared     bool
 	bunk1ForcefieldCleared    bool
 	bunk1ForcefieldCrossed    bool
+	bunk1ForcefieldEgressed   bool
 	bunk1CrateRoomReached     bool
 	bunk1CrateLiftOpened      bool
 	bunk1DescentDoorOpened    bool
@@ -260,6 +261,7 @@ func (p *Planner) setMap(name, root string) {
 	p.bunk1ExplosiveCleared = false
 	p.bunk1ForcefieldCleared = false
 	p.bunk1ForcefieldCrossed = false
+	p.bunk1ForcefieldEgressed = false
 	p.bunk1CrateRoomReached = false
 	p.bunk1CrateLiftOpened = false
 	p.bunk1DescentDoorOpened = false
@@ -556,6 +558,9 @@ func (p *Planner) update(s quake.Snapshot, root string) {
 		}
 	}
 	goal = p.budgetHealthGoal(s, goal)
+	if point, ok := p.bunk1PitExitGoal(s, goal); ok {
+		goal = point
+	}
 	if item, ok := p.pickupGoal(s); ok {
 		goal = item
 		p.World.Goal = "collect_item"
@@ -571,6 +576,9 @@ func (p *Planner) update(s quake.Snapshot, root string) {
 		p.lastSelf = s.Self
 		p.detourUntil = time.Time{}
 		p.failures = 0
+	}
+	if point, ok := p.bunk1SupershotgunGoal(s); ok {
+		goal = point
 	}
 	if point, ok := p.bunk1CrateRoomGoal(s); ok {
 		goal = point
@@ -790,7 +798,13 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 		p.World.Command.MoveLimitReason = p.World.Command.LimitReason
 		return cmd
 	}
+	if move, active := p.bunk1HealthLedgeRejoin(s, cmd); active {
+		return move
+	}
 	if move, active := p.bunk1ReturnLiftCommand(s, cmd); active {
+		return move
+	}
+	if move, active := p.bunk1MainLiftRejoin(s, cmd, false); active {
 		return move
 	}
 	if move, active := p.bunk1BridgeEntryCommand(s, cmd); active {
@@ -1076,6 +1090,9 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 			return flight
 		}
 		if hazard == "no_ground_support" {
+			if move, ok := p.bunk1NorthRampStep(s, cmd, target); ok {
+				return move
+			}
 			p.World.Command.MoveLimitReason = "no_verified_landing"
 			p.World.Command.LimitReason = "no_verified_landing"
 			return cmd

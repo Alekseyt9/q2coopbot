@@ -196,7 +196,9 @@ func confirmBunk1SolidGone(s quake.Snapshot, d *CampaignDependency) bool {
 }
 
 func (p *Planner) resolveBunk1LiftWait(s quake.Snapshot, platform quake.Mover) bool {
-	spawnLift := platform.Model == 143 && bunk1ReturnEnabled() && math.Abs(s.Self[2]+103.875) < 6
+	// The pit floor is eight units lower under the raised spawn lift than
+	// on the adjacent landing by its call button.
+	spawnLift := platform.Model == 143 && bunk1ReturnEnabled() && math.Abs(s.Self[2]+103.875) <= 9
 	if platform.Model != 100 && !spawnLift || p.campaignDestination != "ware1" || !p.campaignActive(s) ||
 		p.World.Goal != "reach_level_exit" || !s.OnGround ||
 		p.campaignDependency != nil || s.Frame < p.campaignDependencyRetry ||
@@ -319,7 +321,7 @@ func (p *Planner) campaignButtonVerificationPoint(s quake.Snapshot, d *CampaignD
 func (p *Planner) campaignDependencyButtonCommand(cmd quake.UserCmd) (quake.UserCmd, bool) {
 	d := p.campaignDependency
 	s := p.World.Snapshot
-	if d == nil || d.ButtonMoved || d.Activation.Trigger.Class != "func_button" ||
+	if d == nil || d.ButtonMoved || d.Activation.Trigger.Class != "func_button" || d.Activation.Trigger.Health > 0 ||
 		p.World.Goal != "reach_level_exit" || !s.OnGround || s.Health <= 0 ||
 		p.jump != nil || p.elevator != nil || quake.Horizontal(s.Self, d.Goal) > 30 ||
 		math.Abs(s.Self[2]-d.Goal[2]) > 4 {

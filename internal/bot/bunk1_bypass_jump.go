@@ -14,6 +14,18 @@ func (p *Planner) bunk1BypassJump(route []quake.Waypoint) bool {
 		(p.bunk1AvoidLift || toExplosiveButton || p.bunk1LavaBridgeCrossed && route[0].ToArea == 848)
 }
 
+func bunk1JumpArrival(area int) float64 {
+	switch area {
+	case 3029:
+		// The south deck meets a narrow brush used for the last takeoff.
+		return 2
+	case 848:
+		return 4
+	default:
+		return 8
+	}
+}
+
 // An AAS jump reach starts with a walking approach to its takeoff point.
 // Commit to the jump only after reaching that point and checking the arc.
 func (p *Planner) bunk1BypassJumpCommand(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
@@ -22,14 +34,20 @@ func (p *Planner) bunk1BypassJumpCommand(s quake.Snapshot, cmd quake.UserCmd) (q
 		return cmd, false
 	}
 	start, landing := route[0].Position, route[1]
-	arrival := 8.0
+	arrival := bunk1JumpArrival(landing.ToArea)
 	approachSpeed := 120.0
 	if landing.ToArea == 3070 {
 		start = quake.Vec3{-1205, 523, 24}
+		// The jump can be within arrival range while its run-up would
+		// leave the narrow strip. Finish lateral alignment before testing it.
+		if math.Abs(s.Self[0]-start[0]) > 2 {
+			line := quake.Vec3{start[0], s.Self[1], s.Self[2]}
+			return p.bunk1SupportedRouteMoveAtSpeed(s, cmd, line, "bunk1_second_gap_align", false, 35)
+		}
 	}
 	if landing.ToArea == 848 {
 		start = quake.Vec3{-1102, 1521, 88.125}
-		arrival, approachSpeed = 4, 80
+		approachSpeed = 80
 	}
 	p.World.Command.MoveSource = "none"
 	p.World.Command.LimitReason = "bunk1_jump_approach_blocked"
@@ -56,10 +74,6 @@ func (p *Planner) bunk1BypassJumpCommand(s quake.Snapshot, cmd quake.UserCmd) (q
 		}
 		p.World.Command.LimitReason = "bunk1_jump_landing_unverified"
 		return cmd, true
-	}
-	if landing.ToArea == 3070 && s.Self[0] < -1208 {
-		// Move onto the narrow strip before advancing along it.
-		start[1] = s.Self[1]
 	}
 	dx, dy := start[0]-s.Self[0], start[1]-s.Self[1]
 	move := worldMove(cmd, s, dx, dy, min(approachSpeed, math.Hypot(dx, dy)*8), false)
@@ -177,5 +191,10 @@ func (p *Planner) planBunk1DeckJump(s quake.Snapshot, area int) bool {
 		speed = 240
 	}
 	p.jump = &jumpFlight{from: s.Self, landing: landing, frame: s.Frame, speed: speed, runup: back, takeoffRadius: radius, steerVelocity: true, motionMsec: motionMsec, preciseTakeoff: area == 848}
+	if area == 3029 {
+		// Observations can repeat on consecutive server frames. Two
+		// full-speed retreat commands can overshoot this 30-unit strip.
+		p.jump.retreatSpeed = 80
+	}
 	return true
 }
