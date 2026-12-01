@@ -88,6 +88,7 @@ var (
 	bunk1DescentPlatform      = quake.Vec3{-2368, 1920, 296.125}
 	bunk1LavaBridgeEntry      = quake.Vec3{-2072, 2304, 24.125}
 	bunk1LavaBridgeExit       = quake.Vec3{-1518, 2304, 88.125}
+	bunk1PoolButtonStand      = quake.Vec3{-1320, 1280, 88.125}
 )
 
 func (p *Planner) bunk1CrateRoomGoal(s quake.Snapshot) (quake.Vec3, bool) {
@@ -103,7 +104,13 @@ func (p *Planner) bunk1CrateRoomGoal(s quake.Snapshot) (quake.Vec3, bool) {
 		return quake.Vec3{}, false
 	}
 	if p.bunk1LavaBridgeCrossed {
-		return quake.Vec3{-1320, 1280, 88.125}, true
+		if p.bunk1PoolLiftLanded {
+			return quake.Vec3{}, false
+		}
+		if p.bunk1PoolButtonPressed {
+			return bunk1PoolLiftStand, true
+		}
+		return bunk1PoolButtonStand, true
 	}
 	if p.bunk1DescentLanded {
 		return bunk1LavaBridgeEntry, true
@@ -141,6 +148,28 @@ func (p *Planner) bunk1LavaBridgeCommand(s quake.Snapshot, cmd quake.UserCmd) (q
 	cmd.Forward, cmd.Side, cmd.Up = 0, 0, 0
 	p.World.Command = CommandDecision{MoveSource: "none", AimSource: "none", LimitReason: "bunk1_lava_bridge_wait"}
 	return cmd, true
+}
+
+func (p *Planner) bunk1PoolCrateCommand(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	g := p.World.Geometry
+	if !p.bunk1PoolButtonPressed || s.Map != "bunk1" || p.World.Goal != "reach_level_exit" || p.jump != nil ||
+		g == nil || !s.OnGround || s.Self[0] < -720 || s.Self[0] > -646 || s.Self[1] < 1280 || s.Self[1] > 1344 ||
+		s.Self[2] < -12 || s.Self[2] > 18 {
+		return cmd, false
+	}
+	// The moving crate has no AAS area at its deck height. Use the clear
+	// diagonal into the water reach on its east side.
+	from := s.Self
+	from[2] += 2
+	to := quake.Vec3{-607, 1386, from[2]}
+	trace := g.TracePlayerWithEntities(from, to, false, s.Movers, s.CollisionBodies)
+	if !trace.Valid || trace.StartSolid || trace.Fraction < 1 || g.PlayerTouchesHazard(to) {
+		return cmd, false
+	}
+	move := worldMove(cmd, s, to[0]-s.Self[0], to[1]-s.Self[1], 200, false)
+	move.Up = 0
+	p.World.Command = CommandDecision{MoveSource: "route", AimSource: "route", LimitReason: "bunk1_pool_crate_exit"}
+	return move, true
 }
 
 func (p *Planner) bunk1DescentCommand(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
@@ -184,16 +213,24 @@ func (p *Planner) bunk1DescentCommand(s quake.Snapshot, cmd quake.UserCmd) (quak
 	return cmd, false
 }
 
-func (p *Planner) bunk1CrateLiftDependency(s quake.Snapshot) *CampaignDependency {
+func (p *Planner) bunk1RouteButtonDependency(s quake.Snapshot) *CampaignDependency {
 	g := p.World.Geometry
 	if !bunk1ReturnEnabled() || s.Map != "bunk1" || p.campaignDestination != "ware1" ||
-		!p.bunk1CrateRoomReached || p.bunk1DescentDoorOpened || !s.OnGround || g == nil ||
+		!p.bunk1CrateRoomReached || p.bunk1PoolLiftLanded || !s.OnGround || g == nil ||
 		s.Frame < p.campaignDependencyRetry {
 		return nil
 	}
 	stand, doorModel, buttonModel := bunk1CrateLiftButtonStand, 63, 65
 	from, to := quake.Vec3{-1550, 1920, -103.875}, quake.Vec3{-1466, 1920, -103.875}
-	if p.bunk1CrateLiftOpened {
+	if p.bunk1PoolButtonPressed {
+		stand, doorModel, buttonModel = bunk1PoolLiftStand, 79, 80
+		from, to = stand, stand
+	} else if p.bunk1LavaBridgeCrossed {
+		stand, doorModel, buttonModel = bunk1PoolButtonStand, 107, 106
+		from, to = quake.Vec3{-270, 1344, 88.125}, quake.Vec3{-180, 1344, 88.125}
+	} else if p.bunk1DescentDoorOpened {
+		return nil
+	} else if p.bunk1CrateLiftOpened {
 		stand, doorModel, buttonModel = bunk1DescentButtonStand, 66, 58
 		from, to = quake.Vec3{-2224, 1920, 296.125}, quake.Vec3{-2320, 1920, 296.125}
 	}
@@ -205,24 +242,33 @@ func (p *Planner) bunk1CrateLiftDependency(s quake.Snapshot) *CampaignDependency
 		return nil
 	}
 	for _, mover := range s.Movers {
-		if mover.Model == doorModel && mover.Origin == (quake.Vec3{}) {
-			return &CampaignDependency{State: "approach_activation", DoorModel: mover.Model,
-				Activation: quake.Activation{Trigger: button, Chain: g.ButtonDoorChain(button.Model, mover.Model)},
-				Goal:       stand, ProbeFrom: from, ProbeTo: to,
-				initial: mover.Origin, started: s.Frame}
+		observedModel := doorModel
+		if doorModel == 107 {
+			observedModel = buttonModel
+		}
+		if mover.Model == observedModel && mover.Origin == (quake.Vec3{}) {
+			return &CampaignDependency{State: "approach_activation", DoorModel: doorModel,
+				Activation: quake.Activation{Trigger: button, Chain: g.ButtonDoorChain(button.Model, doorModel)},
+				Goal:       stand, ProbeFrom: from, ProbeTo: to, started: s.Frame}
 		}
 	}
 	return nil
 }
 
-func bunk1CrateLiftDoor(s quake.Snapshot, d *CampaignDependency) bool {
+func bunk1RouteButtonDoor(s quake.Snapshot, d *CampaignDependency) bool {
 	return s.Map == "bunk1" && bunk1ReturnEnabled() &&
-		(d.DoorModel == 63 && d.Activation.Trigger.Model == 65 || d.DoorModel == 66 && d.Activation.Trigger.Model == 58)
+		(d.DoorModel == 63 && d.Activation.Trigger.Model == 65 || d.DoorModel == 66 && d.Activation.Trigger.Model == 58 ||
+			d.DoorModel == 107 && d.Activation.Trigger.Model == 106)
 }
 
-func (p *Planner) bunk1CrateLiftPassable(s quake.Snapshot, d *CampaignDependency) bool {
-	if !bunk1CrateLiftDoor(s, d) || !d.ButtonMoved || p.World.Geometry == nil {
+func (p *Planner) bunk1RouteButtonConfirmed(s quake.Snapshot, d *CampaignDependency) bool {
+	if !bunk1RouteButtonDoor(s, d) || !d.ButtonMoved || p.World.Geometry == nil {
 		return false
+	}
+	if d.DoorModel == 107 {
+		// The door is across the pool and outside the button's PVS. The
+		// movement guard will check the live door hulls near the gate.
+		return true
 	}
 	left, right := false, false
 	for _, mover := range s.Movers {

@@ -9,8 +9,9 @@ import (
 func (p *Planner) bunk1BypassJump(route []quake.Waypoint) bool {
 	toExplosiveButton := bunk1ReturnEnabled() && p.World.Snapshot.Map == "bunk1" &&
 		p.campaignDependency != nil && p.campaignDependency.DoorModel == 93
-	return (p.bunk1AvoidLift || toExplosiveButton) && p.World.Goal == "reach_level_exit" &&
-		len(route) >= 2 && route[0].Kind == 5 && route[1].Kind == 5 && route[0].ToArea == route[1].ToArea
+	return p.World.Goal == "reach_level_exit" && len(route) >= 2 &&
+		route[0].Kind == 5 && route[1].Kind == 5 && route[0].ToArea == route[1].ToArea &&
+		(p.bunk1AvoidLift || toExplosiveButton || p.bunk1LavaBridgeCrossed && route[0].ToArea == 848)
 }
 
 // An AAS jump reach starts with a walking approach to its takeoff point.
@@ -21,14 +22,24 @@ func (p *Planner) bunk1BypassJumpCommand(s quake.Snapshot, cmd quake.UserCmd) (q
 		return cmd, false
 	}
 	start, landing := route[0].Position, route[1]
+	arrival := 8.0
+	approachSpeed := 120.0
 	if landing.ToArea == 3070 {
 		start = quake.Vec3{-1205, 523, 24}
 	}
+	if landing.ToArea == 848 {
+		start = quake.Vec3{-1102, 1521, 88.125}
+		arrival, approachSpeed = 4, 80
+	}
 	p.World.Command.MoveSource = "none"
 	p.World.Command.LimitReason = "bunk1_jump_approach_blocked"
-	if distance := quake.Horizontal(s.Self, start); distance <= 8 && math.Abs(s.Self[2]-start[2]) <= 8 {
+	if distance := quake.Horizontal(s.Self, start); distance <= arrival && math.Abs(s.Self[2]-start[2]) <= 8 {
 		if p.planBunk1DeckJump(s, landing.ToArea) {
 			return p.jumpCommand(cmd)
+		}
+		if landing.ToArea == 848 {
+			p.World.Command.LimitReason = "bunk1_water_jump_unverified"
+			return cmd, true
 		}
 		runupDistance, doorProbeStep := 48.0, 40.0
 		if landing.ToArea == 3908 && landing.Position == (quake.Vec3{-737, 200, 24}) {
@@ -51,7 +62,7 @@ func (p *Planner) bunk1BypassJumpCommand(s quake.Snapshot, cmd quake.UserCmd) (q
 		start[1] = s.Self[1]
 	}
 	dx, dy := start[0]-s.Self[0], start[1]-s.Self[1]
-	move := worldMove(cmd, s, dx, dy, min(120, math.Hypot(dx, dy)*8), false)
+	move := worldMove(cmd, s, dx, dy, min(approachSpeed, math.Hypot(dx, dy)*8), false)
 	move.Up = 0
 	step := predictCombatGroundStep(s, move)
 	if step == nil {
@@ -77,6 +88,15 @@ func (p *Planner) planBunk1DeckJump(s quake.Snapshot, area int) bool {
 	var runup, radius, minDistance, maxDistance float64
 	var motionMsec byte
 	switch area {
+	case 848:
+		if !p.bunk1LavaBridgeCrossed {
+			return false
+		}
+		// The AAS landing intersects the corner brush. Land on the same
+		// ledge a few units farther south, where the full hull clears it.
+		landing = quake.Vec3{-1169, 1325, 88.125}
+		runup, radius, motionMsec = 42, 3, 25
+		minDistance, maxDistance = 203, 214
 	case 2241:
 		// The closed bridge provides a landing just before the vertical lip.
 		landing = quake.Vec3{-559, 429, 16.125}
@@ -156,6 +176,6 @@ func (p *Planner) planBunk1DeckJump(s quake.Snapshot, area int) bool {
 	case 3029:
 		speed = 240
 	}
-	p.jump = &jumpFlight{from: s.Self, landing: landing, frame: s.Frame, speed: speed, runup: back, takeoffRadius: radius, steerVelocity: true, motionMsec: motionMsec}
+	p.jump = &jumpFlight{from: s.Self, landing: landing, frame: s.Frame, speed: speed, runup: back, takeoffRadius: radius, steerVelocity: true, motionMsec: motionMsec, preciseTakeoff: area == 848}
 	return true
 }

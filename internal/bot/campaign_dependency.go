@@ -102,7 +102,7 @@ func (p *Planner) campaignDependencyGoal(s quake.Snapshot) (quake.Vec3, bool, bo
 			d = p.bunk1ForcefieldDependency(s)
 		}
 		if d == nil {
-			d = p.bunk1CrateLiftDependency(s)
+			d = p.bunk1RouteButtonDependency(s)
 		}
 		if d == nil {
 			return quake.Vec3{}, false, false
@@ -112,12 +112,13 @@ func (p *Planner) campaignDependencyGoal(s quake.Snapshot) (quake.Vec3, bool, bo
 	}
 	explosiveCleared := d.DoorModel == 93 && confirmBunk1SolidGone(s, d)
 	forcefieldCleared := d.DoorModel == 139 && bunk1ReturnEnabled() && confirmBunk1SolidGone(s, d)
-	crateLiftOpened := p.bunk1CrateLiftPassable(s, d)
-	if p.confirmBunk1DoorPair(s, d) || explosiveCleared || forcefieldCleared || crateLiftOpened {
+	routeButtonActivated := p.bunk1RouteButtonConfirmed(s, d)
+	if p.confirmBunk1DoorPair(s, d) || explosiveCleared || forcefieldCleared || routeButtonActivated {
 		p.bunk1ExplosiveCleared = p.bunk1ExplosiveCleared || explosiveCleared
-		p.bunk1CrateLiftOpened = p.bunk1CrateLiftOpened || crateLiftOpened && d.DoorModel == 63
-		p.bunk1DescentDoorOpened = p.bunk1DescentDoorOpened || crateLiftOpened && d.DoorModel == 66
-		if crateLiftOpened {
+		p.bunk1CrateLiftOpened = p.bunk1CrateLiftOpened || routeButtonActivated && d.DoorModel == 63
+		p.bunk1DescentDoorOpened = p.bunk1DescentDoorOpened || routeButtonActivated && d.DoorModel == 66
+		p.bunk1PoolButtonPressed = p.bunk1PoolButtonPressed || routeButtonActivated && d.DoorModel == 107
+		if routeButtonActivated {
 			p.button = nil
 			p.buttonCooldown = s.Frame + 30
 		}
@@ -131,12 +132,13 @@ func (p *Planner) campaignDependencyGoal(s quake.Snapshot) (quake.Vec3, bool, bo
 	}
 	bunk1Return := s.Map == "bunk1" && bunk1ReturnEnabled()
 	returnLift := bunk1Return && d.DoorModel == 112
-	crateLift := bunk1CrateLiftDoor(s, d)
+	poolLift := bunk1Return && d.DoorModel == 79 && d.Activation.Trigger.Model == 80
+	routeButton := bunk1RouteButtonDoor(s, d)
 	for _, mover := range s.Movers {
 		if bunk1Return && d.DoorModel == 99 && mover.Model == 99 && mover.Origin[1] > -247 {
 			continue
 		}
-		if !returnLift && !crateLift && mover.Model == d.DoorModel && quake.Distance(mover.Origin, d.initial) > 1 && p.campaignDependencyPassable(s, d, mover) {
+		if !returnLift && !poolLift && !routeButton && mover.Model == d.DoorModel && quake.Distance(mover.Origin, d.initial) > 1 && p.campaignDependencyPassable(s, d, mover) {
 			p.rememberCampaignDoor(mover)
 			p.campaignDependency = d.Parent
 			if d.Parent != nil {
@@ -178,10 +180,13 @@ func (p *Planner) campaignDependencyGoal(s quake.Snapshot) (quake.Vec3, bool, bo
 			}
 		}
 		if d.ButtonMoved {
+			if poolLift {
+				return bunk1PoolLiftDock, true, true
+			}
 			if returnLift {
 				return bunk1ReturnDock, true, true
 			}
-			if crateLift || bunk1Return && d.DoorModel == 139 {
+			if routeButton || bunk1Return && d.DoorModel == 139 {
 				return d.Goal, true, true
 			}
 			return p.campaignButtonVerificationPoint(s, d), true, true

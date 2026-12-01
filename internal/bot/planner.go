@@ -67,6 +67,8 @@ type Planner struct {
 	bunk1DescentDoorOpened    bool
 	bunk1DescentLanded        bool
 	bunk1LavaBridgeCrossed    bool
+	bunk1PoolButtonPressed    bool
+	bunk1PoolLiftLanded       bool
 	testCampaignGoals         []quake.Vec3
 	testCampaignGoalIndex     int
 	campaignOpenedDoors       map[int]quake.Mover
@@ -263,6 +265,8 @@ func (p *Planner) setMap(name, root string) {
 	p.bunk1DescentDoorOpened = false
 	p.bunk1DescentLanded = false
 	p.bunk1LavaBridgeCrossed = false
+	p.bunk1PoolButtonPressed = false
+	p.bunk1PoolLiftLanded = false
 	p.campaignOpenedDoors = nil
 	p.campaignDependencyRetry = 0
 	p.campaignExitOverride, p.campaignExitBlock = 0, nil
@@ -802,6 +806,15 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 		return move
 	}
 	if move, active := p.bunk1LavaBridgeCommand(s, cmd); active {
+		return move
+	}
+	if move, active := p.bunk1PoolCrateCommand(s, cmd); active {
+		return move
+	}
+	if move, active := p.bunk1PoolStepCommand(s, cmd); active {
+		return move
+	}
+	if move, active := p.bunk1PoolLiftCommand(s, cmd); active {
 		return move
 	}
 	if flight, active := p.jumpCommand(cmd); active {

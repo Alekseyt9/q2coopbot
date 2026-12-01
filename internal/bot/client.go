@@ -1060,7 +1060,8 @@ func (c *Client) run(ctx context.Context) error {
 			}
 			if c.framePaced {
 				jump := c.planner.jump
-				if safetyStop || jump == nil || jump.phase != 2 || jump.motionMsec == 0 || c.planner.World.Command.MoveSource != "gap_jump" {
+				shortJumpStep := jump != nil && (jump.phase == 2 && jump.motionMsec != 0 || jump.phase == 1 && jump.preciseTakeoff)
+				if safetyStop || !shortJumpStep || c.planner.World.Command.MoveSource != "gap_jump" {
 					cmd.Msec = 100
 				}
 				if safetyStop {
@@ -1119,6 +1120,13 @@ func (c *Client) run(ctx context.Context) error {
 				}
 			}
 			if !safetyStop && !holdPosition && !c.idle && c.combatControl.campaignEvaluation {
+				if directCombat {
+					if move, ok := c.planner.bunk1SpawnLiftCombatMove(cmd); ok {
+						cmd = move
+					} else if move, ok := c.planner.bunk1MainLiftCombatApproach(cmd); ok {
+						cmd = move
+					}
+				}
 				if move, ok := c.planner.campaignDependencyButtonCommand(cmd); ok {
 					cmd = move
 					c.planner.World.Command.MoveSource = "campaign_dependency_button"

@@ -11,7 +11,7 @@ func (p *Planner) bunk1ButtonDependency(s quake.Snapshot, model int, mover quake
 	if s.Map != "bunk1" || p.Nav == nil || os.Getenv("Q2_BUNK1_WARE1_BUTTON") != "1" {
 		return nil
 	}
-	if (model == 99 || model == 112) && !bunk1ReturnEnabled() {
+	if (model == 99 || model == 112 || model == 143) && !bunk1ReturnEnabled() {
 		return nil
 	}
 	g := p.World.Geometry
@@ -44,7 +44,7 @@ func (p *Planner) bunk1ButtonDependency(s quake.Snapshot, model int, mover quake
 				!g.PlayerMoveClear(goal, goal) || !g.MoverHullClear(mover, goal, goal) {
 				continue
 			}
-			if model == 93 || model == 99 || model == 112 {
+			if model == 93 || model == 99 || model == 112 || model == 143 {
 				// Require a clear approach to actual hull contact before
 				// choosing the shortest route to a recessed button.
 				contact := goal
@@ -113,13 +113,17 @@ func bunk1ButtonActivation(g *quake.MapInfo, model int) (quake.Activation, bool)
 		if button.Model != 0 && wall.Model != 0 && relay.TargetName != "" && relay.TargetName == button.Target && wall.TargetName == relay.Target {
 			return quake.Activation{Trigger: button, Chain: []quake.MapEntity{button, relay, wall}}, true
 		}
-	case 100:
+	case 100, 143:
+		buttonModel := 104
+		if model == 143 {
+			buttonModel = 123
+		}
 		var platform, button quake.MapEntity
 		for _, entity := range g.Entities {
 			switch {
 			case entity.Model == model && entity.Class == "func_plat":
 				platform = entity
-			case entity.Model == 104 && entity.Class == "func_button" && entity.Health == 0 && entity.TargetName == "":
+			case entity.Model == buttonModel && entity.Class == "func_button" && entity.Health == 0 && entity.TargetName == "":
 				button = entity
 			}
 		}
@@ -192,13 +196,14 @@ func confirmBunk1SolidGone(s quake.Snapshot, d *CampaignDependency) bool {
 }
 
 func (p *Planner) resolveBunk1LiftWait(s quake.Snapshot, platform quake.Mover) bool {
-	if platform.Model != 100 || p.campaignDestination != "ware1" || !p.campaignActive(s) ||
+	spawnLift := platform.Model == 143 && bunk1ReturnEnabled() && math.Abs(s.Self[2]+103.875) < 6
+	if platform.Model != 100 && !spawnLift || p.campaignDestination != "ware1" || !p.campaignActive(s) ||
 		p.World.Goal != "reach_level_exit" || !s.OnGround ||
 		p.campaignDependency != nil || s.Frame < p.campaignDependencyRetry ||
 		os.Getenv("Q2_BUNK1_WARE1_BUTTON") != "1" {
 		return false
 	}
-	if os.Getenv("Q2_BUNK1_LIFT_BYPASS") == "1" {
+	if platform.Model == 100 && os.Getenv("Q2_BUNK1_LIFT_BYPASS") == "1" {
 		if _, ok := p.bunk1RouteWithoutLift(s, p.goalPoint); ok {
 			p.bunk1AvoidLift = true
 			p.elevator = nil
@@ -241,7 +246,7 @@ func (p *Planner) bunk1RouteWithoutLift(s quake.Snapshot, goal quake.Vec3) ([]qu
 		for _, entity := range g.Entities {
 			// These permanent campaign walls are absent from this AAS graph.
 			permanentWall := entity.Model == 8 || entity.Model == 9 ||
-				p.bunk1LavaBridgeCrossed && (entity.Model == 5 || entity.Model == 6)
+				p.bunk1LavaBridgeCrossed && (entity.Model == 5 || entity.Model == 6) || p.bunk1PoolButtonPressed
 			if permanentWall && entity.Class == "func_wall" && entity.TargetName == "" && entity.SpawnFlags&7 == 0 {
 				walls = append(walls, quake.Mover{Model: entity.Model, Origin: entity.Origin, Angles: entity.Angles})
 			}

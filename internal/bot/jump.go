@@ -16,6 +16,7 @@ type jumpFlight struct {
 	runup          quake.Vec3
 	takeoffRadius  float64
 	motionMsec     byte // optional integration step during flight
+	preciseTakeoff bool // split the last run-up command at the planned edge
 	phase          int  // 0: retreat; 1: accelerate; 2: flight; 3: brake; 4: grounded alignment
 	drop           bool // verified walk-off reach; never apply a jump impulse
 	steerVelocity  bool // measured short ramp needs correction of approach inertia
@@ -415,6 +416,12 @@ func (p *Planner) jumpCommand(cmd quake.UserCmd) (quake.UserCmd, bool) {
 				speed = math.Min(speed, quake.Horizontal(s.Self, target)*10)
 			}
 			cmd = worldMove(cmd, s, target[0]-s.Self[0], target[1]-s.Self[1], speed, false)
+			if j.preciseTakeoff && j.phase == 1 {
+				remaining := quake.Horizontal(s.Self, j.from)
+				// Use a short command near the edge. A full command can step
+				// completely over the takeoff point between observations.
+				cmd.Msec = byte(max(8, min(100, math.Round(remaining*1000/min(j.speed, 300)))))
+			}
 			p.World.Command = CommandDecision{MoveSource: "gap_jump", AimSource: "route", Skill: "gap_jump", LimitReason: reason}
 			return cmd, true
 		}
