@@ -1108,6 +1108,19 @@ func (c *Client) run(ctx context.Context) error {
 					c.planner.World.Command.MoveSource = "campaign_avoid_return_button"
 				}
 			}
+			if !safetyStop && !holdPosition && !c.idle && c.combatControl.campaignEvaluation &&
+				os.Getenv("Q2_BASE2_LIFT_LANDING") == "1" {
+				if move, ok := c.planner.leaveBase2Lift(cmd); ok {
+					cmd = move
+					c.planner.World.Command.MoveSource = "campaign_lift_landing"
+				}
+			}
+			if !safetyStop && !holdPosition && !c.idle && c.combatControl.campaignEvaluation {
+				if move, ok := c.planner.campaignDependencyButtonCommand(cmd); ok {
+					cmd = move
+					c.planner.World.Command.MoveSource = "campaign_dependency_button"
+				}
+			}
 			if cmd.Buttons&1 != 0 {
 				c.attacks++
 			}

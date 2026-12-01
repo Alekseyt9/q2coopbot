@@ -6,6 +6,8 @@ import (
 	"q2coopbot/internal/quake"
 )
 
+const waypointArrivalRadius = 10
+
 // CommandDecision records which controller supplied each part of a usercmd.
 type CommandDecision struct {
 	proposedCommand quake.UserCmd

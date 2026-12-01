@@ -241,7 +241,7 @@ func (p *Planner) applyButtonTask(s quake.Snapshot) {
 		p.buttonCooldown = s.Frame + 30
 		return
 	}
-	if task.phase == "approach" && quake.Horizontal(s.Self, task.stand) < 8 {
+	if task.phase == "approach" && quake.Horizontal(s.Self, task.stand) < waypointArrivalRadius {
 		task.phase = "touch"
 		if task.action == "shoot" {
 			task.phase = "shoot"

@@ -14,6 +14,7 @@ type CampaignDependency struct {
 	UnitConditions []quake.UnitCondition `json:"unit_conditions,omitempty"`
 	ProbeFrom      quake.Vec3            `json:"probe_from"`
 	ProbeTo        quake.Vec3            `json:"probe_to"`
+	ButtonMoved    bool                  `json:"button_moved,omitempty"`
 	initial        quake.Vec3
 	started        int
 }
@@ -68,6 +69,9 @@ func (p *Planner) discoverCampaignDependency(s quake.Snapshot, dx, dy float64) {
 			selected = &CampaignDependency{Parent: parent, State: "approach_activation", DoorModel: model, Activation: activation, Goal: at, UnitConditions: conditions, initial: live.Origin, started: s.Frame}
 		}
 	}
+	if selected == nil && parent == nil {
+		selected = p.bunk1DoorButton(s, model, *live)
+	}
 	if selected == nil && len(conditions) > 0 && parent == nil {
 		selected = &CampaignDependency{State: "unit_activation_required", DoorModel: model, UnitConditions: conditions, initial: live.Origin, started: s.Frame}
 	}
@@ -87,6 +91,11 @@ func (p *Planner) discoverCampaignDependency(s quake.Snapshot, dx, dy float64) {
 func (p *Planner) campaignDependencyGoal(s quake.Snapshot) (quake.Vec3, bool, bool) {
 	d := p.campaignDependency
 	if d == nil {
+		return quake.Vec3{}, false, false
+	}
+	if p.confirmBunk1DoorPair(s, d) {
+		p.campaignDependency = nil
+		p.routeKnown = false
 		return quake.Vec3{}, false, false
 	}
 	for _, mover := range s.Movers {
@@ -120,6 +129,18 @@ func (p *Planner) campaignDependencyGoal(s quake.Snapshot) (quake.Vec3, bool, bo
 		return quake.Vec3{}, false, true
 	}
 	p.World.Campaign.State = "unlock_exit_route"
+	if d.Activation.Trigger.Class == "func_button" {
+		button := d.Activation.Trigger
+		for _, mover := range s.Movers {
+			if mover.Model == button.Model && quake.Distance(mover.Origin, button.Origin) > 1 {
+				d.ButtonMoved = true
+				break
+			}
+		}
+		if d.ButtonMoved {
+			return p.campaignButtonVerificationPoint(s, d), true, true
+		}
+	}
 	return d.Goal, true, true
 }
 
