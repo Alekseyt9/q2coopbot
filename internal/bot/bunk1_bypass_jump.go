@@ -7,7 +7,9 @@ import (
 )
 
 func (p *Planner) bunk1BypassJump(route []quake.Waypoint) bool {
-	return p.bunk1AvoidLift && p.World.Goal == "reach_level_exit" &&
+	toExplosiveButton := bunk1ReturnEnabled() && p.World.Snapshot.Map == "bunk1" &&
+		p.campaignDependency != nil && p.campaignDependency.DoorModel == 93
+	return (p.bunk1AvoidLift || toExplosiveButton) && p.World.Goal == "reach_level_exit" &&
 		len(route) >= 2 && route[0].Kind == 5 && route[1].Kind == 5 && route[0].ToArea == route[1].ToArea
 }
 

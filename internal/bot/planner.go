@@ -60,6 +60,13 @@ type Planner struct {
 	campaignDependency        *CampaignDependency
 	bunk1AvoidLift            bool
 	bunk1ExplosiveCleared     bool
+	bunk1ForcefieldCleared    bool
+	bunk1ForcefieldCrossed    bool
+	bunk1CrateRoomReached     bool
+	bunk1CrateLiftOpened      bool
+	bunk1DescentDoorOpened    bool
+	bunk1DescentLanded        bool
+	bunk1LavaBridgeCrossed    bool
 	testCampaignGoals         []quake.Vec3
 	testCampaignGoalIndex     int
 	campaignOpenedDoors       map[int]quake.Mover
@@ -249,6 +256,13 @@ func (p *Planner) setMap(name, root string) {
 	p.campaignDependency = nil
 	p.bunk1AvoidLift = false
 	p.bunk1ExplosiveCleared = false
+	p.bunk1ForcefieldCleared = false
+	p.bunk1ForcefieldCrossed = false
+	p.bunk1CrateRoomReached = false
+	p.bunk1CrateLiftOpened = false
+	p.bunk1DescentDoorOpened = false
+	p.bunk1DescentLanded = false
+	p.bunk1LavaBridgeCrossed = false
 	p.campaignOpenedDoors = nil
 	p.campaignDependencyRetry = 0
 	p.campaignExitOverride, p.campaignExitBlock = 0, nil
@@ -554,6 +568,9 @@ func (p *Planner) update(s quake.Snapshot, root string) {
 		p.detourUntil = time.Time{}
 		p.failures = 0
 	}
+	if point, ok := p.bunk1CrateRoomGoal(s); ok {
+		goal = point
+	}
 	p.goalPoint = goal
 	// A button is a subtask of following this player, not an override for a
 	// newly selected health objective or an already restored close contact.
@@ -769,6 +786,24 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 		p.World.Command.MoveLimitReason = p.World.Command.LimitReason
 		return cmd
 	}
+	if move, active := p.bunk1ReturnLiftCommand(s, cmd); active {
+		return move
+	}
+	if move, active := p.bunk1BridgeEntryCommand(s, cmd); active {
+		return move
+	}
+	if move, active := p.bunk1BridgeTraverse(s, cmd); active {
+		return move
+	}
+	if move, active := p.bunk1ForcefieldCross(s, cmd); active {
+		return move
+	}
+	if move, active := p.bunk1DescentCommand(s, cmd); active {
+		return move
+	}
+	if move, active := p.bunk1LavaBridgeCommand(s, cmd); active {
+		return move
+	}
 	if flight, active := p.jumpCommand(cmd); active {
 		return flight
 	}
@@ -797,6 +832,9 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	if tactic == "hold" {
 		p.World.Command.LimitReason = "tactic_hold"
 		return cmd
+	}
+	if p.button == nil {
+		p.button = p.bunk1ForcefieldButton(s)
 	}
 	p.applyButtonTask(s)
 	if shot, active := p.buttonShotCommand(s, prev, cmd); active {

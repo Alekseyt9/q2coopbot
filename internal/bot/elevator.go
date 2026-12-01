@@ -82,6 +82,10 @@ func (p *Planner) elevatorCommand(cmd quake.UserCmd, board quake.Waypoint) quake
 	inside := s.Self[0] > model.Min[0]+mover.Origin[0]+12 && s.Self[0] < model.Max[0]+mover.Origin[0]-12 &&
 		s.Self[1] > model.Min[1]+mover.Origin[1]+12 && s.Self[1] < model.Max[1]+mover.Origin[1]-12
 	bottom := mover.Origin[2] <= model.Origin[2]-float64(board.Rise)+16
+	if p.bunk1MainLiftLanding(s, ride, model, *mover) {
+		p.startBunk1BridgeDependency(s)
+		return p.completeElevator(cmd, ride, s)
+	}
 	// A player can ride alongside the teammate before following activates
 	// an AAS elevator reach. Adopt the observed landing instead of boarding
 	// the same lift again from its upper stop.
@@ -131,6 +135,11 @@ func (p *Planner) elevatorCommand(cmd quake.UserCmd, board quake.Waypoint) quake
 		if !inside {
 			setStage("board")
 			return elevatorMove(cmd, s, center)
+		}
+		// The crate-room lift passes an intermediate floor. Its exit doors
+		// are opened by the touch trigger at the upper stop.
+		if bunk1ReturnEnabled() && s.Map == "bunk1" && ride.model == 62 && mover.Origin[2] < model.Origin[2]-4 {
+			return cmd
 		}
 		// The AAS exit can be below the final platform height. Begin moving
 		// toward it during ascent, before the upper wall blocks a late exit.

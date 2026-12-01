@@ -46,6 +46,17 @@ func (p *Planner) campaignDoorMovers(s quake.Snapshot) []quake.Mover {
 // Replan a short walk through confirmed open doors rather than retain an AAS
 // detour. This is still constrained by full hull, support, movers and hazards.
 func (p *Planner) campaignOpenedRoute(s quake.Snapshot, goal quake.Vec3) ([]quake.Waypoint, bool) {
+	if route, ok := p.bunk1BridgeEntryRoute(s); ok {
+		return route, true
+	}
+	if route, ok := p.bunk1ForcefieldApproach(s); ok {
+		return route, true
+	}
+	if _, active := p.bunk1CrateRoomGoal(s); active {
+		if route, ok := p.bunk1RouteWithoutLift(s, goal); ok {
+			return route, true
+		}
+	}
 	if p.bunk1AvoidLift && s.Map == "bunk1" && p.campaignDestination == "ware1" {
 		if route, ok := p.bunk1RouteWithoutLift(s, goal); ok {
 			return route, true
