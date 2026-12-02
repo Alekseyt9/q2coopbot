@@ -1,0 +1,70 @@
+package bot
+
+import (
+	"os"
+	"testing"
+
+	"q2coopbot/internal/quake"
+)
+
+func TestBase2ReturnLiftBrakePreservesAttack(t *testing.T) {
+	root := "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/base2.aas"); err != nil {
+		t.Skip("requires base2 BSP/AAS")
+	}
+	g, err := quake.LoadMap(root, "base2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nav, err := quake.LoadAAS(root + "/maps/base2.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &Planner{Nav: nav, campaignDestination: "base3", World: World{
+		Geometry: &g, Command: CommandDecision{MoveSource: "policy"},
+	}}
+	s := quake.Snapshot{
+		Map: "base2", Self: quake.Vec3{754.25, 2335.75, -231.875},
+		SelfVelocity: quake.Vec3{137.5, -89.375, 0}, DeltaAngles: [3]int16{0, 30020, 0},
+		Health: 57, OnGround: true,
+	}
+	cmd := quake.UserCmd{Pitch: -5522, Yaw: -1769, Forward: -297, Side: 85, Buttons: 1, Msec: 100}
+	got := p.avoidBase2ReturnLift(s, cmd)
+	step := predictCombatGroundStep(s, got)
+	if p.World.Command.MoveLimitReason != "base2_return_lift" || step == nil || step.Displacement[0] >= 0 {
+		t.Fatalf("expected braking away from base1 lift, got %+v, step %+v", got, step)
+	}
+	if got.Buttons != cmd.Buttons || got.Yaw != cmd.Yaw || got.Pitch != cmd.Pitch {
+		t.Fatalf("lift brake changed attack or aim: %+v", got)
+	}
+	p.campaignDestination = "base1"
+	if got := p.avoidBase2ReturnLift(s, cmd); got != cmd {
+		t.Fatalf("guard affected an intentional return to base1: %+v", got)
+	}
+}
+
+func TestBase2LiftRimRecoveryPreservesAttack(t *testing.T) {
+	root := "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/base2.aas"); os.IsNotExist(err) {
+		t.Skip("requires base2 BSP/AAS")
+	}
+	geometry, err := quake.LoadMap(root, "base2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &Planner{campaignDestination: "base3", World: World{Geometry: &geometry}}
+	s := quake.Snapshot{
+		Map: "base2", Self: quake.Vec3{42.5, 1440.625, 24.125}, Health: 95, OnGround: true,
+		SelfVelocity: quake.Vec3{-234.125, 94.375, 0}, DeltaAngles: [3]int16{0, -32768, 0},
+		Movers: []quake.Mover{{Model: 50, Origin: quake.Vec3{0, 0, -190}}},
+	}
+	cmd := quake.UserCmd{Pitch: -975, Yaw: -18406, Forward: -154, Side: -129, Buttons: 1, Msec: 100}
+	got, ok := p.clearBase2LiftRim(s, cmd)
+	step := predictCombatGroundStep(s, got)
+	if !ok || step == nil || step.Displacement[0] <= 0 {
+		t.Fatalf("expected movement away from the lowered lift, got %+v, step %+v", got, step)
+	}
+	if got.Buttons != cmd.Buttons || got.Yaw != cmd.Yaw || got.Pitch != cmd.Pitch {
+		t.Fatalf("rim recovery changed attack or aim: %+v", got)
+	}
+}

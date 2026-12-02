@@ -82,6 +82,26 @@ func (p *Planner) elevatorCommand(cmd quake.UserCmd, board quake.Waypoint) quake
 	inside := s.Self[0] > model.Min[0]+mover.Origin[0]+12 && s.Self[0] < model.Max[0]+mover.Origin[0]-12 &&
 		s.Self[1] > model.Min[1]+mover.Origin[1]+12 && s.Self[1] < model.Max[1]+mover.Origin[1]-12
 	bottom := mover.Origin[2] <= model.Origin[2]-float64(board.Rise)+16
+	if s.Map == "ware2" && ride.model == 93 && !inside && !bottom &&
+		(ride.stage == "approach" || ride.stage == "wait_bottom") &&
+		math.Abs(s.Self[2]-ride.gate[2]) < 8 && quake.Horizontal(s.Self, ride.gate) < 70 {
+		// The lowered platform fills its shaft. Stop outside its swept
+		// hull, including enough room for the player's inherited velocity.
+		wait := ride.gate
+		wait[0] = model.Min[0] + mover.Origin[0] - 25
+		setStage("wait_bottom")
+		distance := quake.Horizontal(s.Self, wait)
+		if distance <= 2 {
+			return cmd
+		}
+		move := worldMove(cmd, s, wait[0]-s.Self[0], wait[1]-s.Self[1], min(110, distance*8), false)
+		probe := move
+		probe.Msec = 100
+		if p.ware1GroundMoveClear(s, probe, s.Movers) {
+			return move
+		}
+		return cmd
+	}
 	if ware1CubeTrial(s) && ride.model == 96 && bottom && s.OnGround &&
 		(ride.stage == "exit" || ride.stage == "landing_probe" || ride.stage == "landing_unconfirmed") &&
 		math.Abs(s.Self[2]-ride.gate[2]) <= 24 && elevatorHullClear(s.Self, model, mover.Origin) &&
@@ -94,7 +114,7 @@ func (p *Planner) elevatorCommand(cmd quake.UserCmd, board quake.Waypoint) quake
 		log.Printf("elevator model=%d replan from lower floor map=%s frame=%d", ride.model, s.Map, s.Frame)
 		return cmd
 	}
-	if route, ok := p.ware1CubeLiftLandingRoute(s, ride, model, *mover); ok {
+	if route, ok := p.warehouseLiftLandingRoute(s, ride, model, *mover); ok {
 		p.completeElevator(cmd, ride, s)
 		p.route, p.routeOK, p.routeIndex = route, true, 0
 		p.World.Route = route
@@ -134,7 +154,7 @@ func (p *Planner) elevatorCommand(cmd quake.UserCmd, board quake.Waypoint) quake
 	}
 	if ride.stage == "wait_bottom" {
 		if !bottom {
-			if p.requestWare1CubeLift(s, *mover) {
+			if p.requestWarehouseLift(s, *mover) {
 				setStage("call_button")
 			} else {
 				p.resolveBunk1LiftWait(s, *mover)
@@ -164,6 +184,13 @@ func (p *Planner) elevatorCommand(cmd quake.UserCmd, board quake.Waypoint) quake
 		// The crate-room lift passes an intermediate floor. Its exit doors
 		// are opened by the touch trigger at the upper stop.
 		if bunk1ReturnEnabled() && s.Map == "bunk1" && ride.model == 62 && mover.Origin[2] < model.Origin[2]-4 {
+			return cmd
+		}
+		if s.Map == "base2" && ride.model == 50 && p.campaignDestination == "base3" && s.Teammate == nil && mover.Origin != model.Origin {
+			return cmd
+		}
+		// These warehouse lifts open onto their AAS landing at the upper stop.
+		if s.Map == "ware2" && (ride.model == 61 || ride.model == 76 || ride.model == 93 || ride.model == 117) && mover.Origin[2] < model.Origin[2]-4 {
 			return cmd
 		}
 		// The AAS exit can be below the final platform height. Begin moving

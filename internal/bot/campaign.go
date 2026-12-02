@@ -146,6 +146,16 @@ func (p *Planner) campaignGoal(s quake.Snapshot) (quake.Vec3, bool) {
 			return goal, true
 		}
 	}
+	if !unitTravel && next == "jail1" && s.Map == "ware2" {
+		if p.campaignDependency != nil {
+			if goal, ok, active := p.campaignDependencyGoal(s); active {
+				return goal, ok
+			}
+		}
+		if goal, ok := p.ware2PowerGoal(s); ok {
+			return goal, true
+		}
+	}
 	if !unitTravel && p.ware1CubeRequired(s) {
 		if p.campaignDependency == nil {
 			p.campaignDependency = p.ware1ShortcutDependency(s)
@@ -248,6 +258,12 @@ func (p *Planner) campaignGoal(s quake.Snapshot) (quake.Vec3, bool) {
 		p.campaignTransition = selected.Destination
 		if goal, ok, active := p.campaignDependencyGoal(s); active {
 			return goal, ok
+		}
+	}
+	if !unitTravel && s.Map == "base3" && destination == "base2" {
+		if goal, state, ok := p.base3ProgressGoal(s); ok {
+			d.State = state
+			return goal, true
 		}
 	}
 	p.updateExitPreparation(s)

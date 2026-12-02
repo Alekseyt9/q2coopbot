@@ -99,6 +99,13 @@ func (p *Planner) discoverCampaignDependency(s quake.Snapshot, dx, dy float64) {
 	}
 	if selected == nil && parent == nil {
 		selected = p.bunk1ButtonDependency(s, model, *live)
+		if selected == nil && s.Map == "ware2" && model == 80 && p.ware2Power.unlocked {
+			button, action, ok := g.ButtonForDoor(model)
+			if ok && action == "touch" && button.Model == 75 {
+				activation := quake.Activation{Trigger: button, Chain: g.ButtonDoorChain(button.Model, model)}
+				selected = p.campaignTouchButtonDependency(s, *live, activation, true)
+			}
+		}
 	}
 	if selected == nil && len(conditions) > 0 && parent == nil {
 		selected = &CampaignDependency{State: "unit_activation_required", DoorModel: model, UnitConditions: conditions, initial: live.Origin, started: s.Frame}

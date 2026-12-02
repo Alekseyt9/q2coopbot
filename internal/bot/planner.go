@@ -61,6 +61,7 @@ type Planner struct {
 	campaignDependency        *CampaignDependency
 	ware1Cubes                ware1CubeProgress
 	bunk1Warehouse            bunk1WarehouseProgress
+	ware2Power                ware2PowerProgress
 	bunk1AvoidLift            bool
 	bunk1ExplosiveCleared     bool
 	bunk1ForcefieldCleared    bool
@@ -262,6 +263,7 @@ func (p *Planner) setMap(name, root string) {
 	p.campaignDependency = nil
 	p.ware1Cubes = ware1CubeProgress{}
 	p.bunk1Warehouse = bunk1WarehouseProgress{}
+	p.ware2Power = ware2PowerProgress{}
 	p.bunk1AvoidLift = false
 	p.bunk1ExplosiveCleared = false
 	p.bunk1ForcefieldCleared = false
@@ -1045,6 +1047,12 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 		return move
 	}
 	if move, ok := p.ware1ReturnStairs(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.ware2NorthStairsMove(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.ware2CargoDescent(s, cmd); ok {
 		return move
 	}
 	if move, ok := p.ware1LeaveReturnAirlock(s, cmd); ok {

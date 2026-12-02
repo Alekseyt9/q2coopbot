@@ -11,17 +11,24 @@ func ware1CubeTrial(s quake.Snapshot) bool {
 	return s.Map == "ware1" && s.Teammate == nil && os.Getenv("Q2_WARE1_POWER_CUBE_ROUTE") == "1"
 }
 
-func (p *Planner) requestWare1CubeLift(s quake.Snapshot, platform quake.Mover) bool {
-	if !p.ware1CubeRequired(s) || platform.Model != 85 || !s.OnGround ||
+func (p *Planner) requestWarehouseLift(s quake.Snapshot, platform quake.Mover) bool {
+	buttonModel := 0
+	switch {
+	case platform.Model == 85 && p.ware1CubeRequired(s):
+		buttonModel = 84
+	case platform.Model == 76 && s.Map == "ware2" && p.ware2Power.unlocked:
+		buttonModel = 73
+	}
+	if buttonModel == 0 || !s.OnGround ||
 		p.campaignDependency != nil || s.Frame < p.campaignDependencyRetry || p.Nav == nil || p.World.Geometry == nil {
 		return false
 	}
 	var lift, button quake.MapEntity
 	for _, entity := range p.World.Geometry.Entities {
 		switch {
-		case entity.Model == 85 && entity.Class == "func_plat":
+		case entity.Model == platform.Model && entity.Class == "func_plat":
 			lift = entity
-		case entity.Model == 84 && entity.Class == "func_button" && entity.Health == 0:
+		case entity.Model == buttonModel && entity.Class == "func_button" && entity.Health == 0:
 			button = entity
 		}
 	}
@@ -47,11 +54,21 @@ func (p *Planner) requestWare1CubeLift(s quake.Snapshot, platform quake.Mover) b
 	return true
 }
 
-func (p *Planner) ware1CubeLiftLandingRoute(s quake.Snapshot, ride *elevatorRide, model quake.BSPModel, mover quake.Mover) ([]quake.Waypoint, bool) {
+func (p *Planner) warehouseLiftLandingRoute(s quake.Snapshot, ride *elevatorRide, model quake.BSPModel, mover quake.Mover) ([]quake.Waypoint, bool) {
 	returnLift := ride.model == 76 && p.ware1Cubes.flagPicked
-	if !ware1CubeTrial(s) || (ride.model != 85 && ride.model != 96 && !returnLift) || !s.OnGround || p.Nav == nil || p.World.Geometry == nil ||
+	ware1Lift := ware1CubeTrial(s) && (ride.model == 85 || ride.model == 96 || returnLift)
+	ware2Lift := s.Map == "ware2" && (ride.model == 93 && p.ware2Power.powered ||
+		(ride.model == 76 || ride.model == 117) && p.ware2Power.unlocked ||
+		ride.model == 61 && p.ware2Power.exitOpened)
+	landingRadius := 100.0
+	if ride.model == 96 {
+		// Combat can carry the bot along the upper deck before the planner
+		// gets its first quiet frame to confirm this landing.
+		landingRadius = 192
+	}
+	if !ware1Lift && !ware2Lift || !s.OnGround || p.Nav == nil || p.World.Geometry == nil ||
 		(ride.stage != "exit" && ride.stage != "landing_probe" && ride.stage != "landing_unconfirmed") ||
-		math.Abs(s.Self[2]-ride.exit[2]) > 8 || quake.Horizontal(s.Self, ride.exit) > 100 ||
+		math.Abs(s.Self[2]-ride.exit[2]) > 8 || quake.Horizontal(s.Self, ride.exit) > landingRadius ||
 		!elevatorHullClear(s.Self, model, mover.Origin) || p.Nav.ExactAreaFor(s.Self) <= 0 {
 		return nil, false
 	}
@@ -112,6 +129,15 @@ func (p *Planner) ware1CubeGoal() (quake.Vec3, bool) {
 	}
 	if progress.trackLadderClimbed && !progress.thirdCubePicked {
 		progress.thirdCubePicked = progress.observePickup(s, ware1ThirdCubeLip)
+	}
+	if progress.fusePicked && !progress.floorDoorActivated && !progress.thirdCubePicked &&
+		s.Self[0] < -380 && s.Self[1] > -1120 && s.Self[2] > -175 {
+		// Reach the cargo bridge from the west. Routing straight to the
+		// last cube can send a respawned player to the closed return airlock.
+		bridge := quake.Vec3{-1488, -1688, 88.125}
+		if p.Nav.ExactAreaFor(bridge) > 0 && g.PlayerMoveClear(bridge, bridge) {
+			return bridge, true
+		}
 	}
 	if progress.thirdCubePicked && !progress.storageHoistsStarted && s.Self[2] < -275 {
 		for _, mover := range s.Movers {

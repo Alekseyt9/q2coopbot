@@ -1126,13 +1126,6 @@ func (c *Client) run(ctx context.Context) error {
 					c.planner.World.Command.MoveSource = "campaign_avoid_return_button"
 				}
 			}
-			if !safetyStop && !holdPosition && !c.idle && c.combatControl.campaignEvaluation &&
-				os.Getenv("Q2_BASE2_LIFT_LANDING") == "1" {
-				if move, ok := c.planner.leaveBase2Lift(cmd); ok {
-					cmd = move
-					c.planner.World.Command.MoveSource = "campaign_lift_landing"
-				}
-			}
 			if !safetyStop && !holdPosition && !c.idle && c.combatControl.campaignEvaluation {
 				snapshot := c.planner.World.Snapshot
 				fighting := bunk1CombatFirstFighting(snapshot)
@@ -1196,11 +1189,33 @@ func (c *Client) run(ctx context.Context) error {
 				if !safetyStop && !holdPosition && !c.idle {
 					cmd = c.planner.ware1TrackEdgeBrake(c.planner.World.Snapshot, cmd)
 					if directCombat {
+						cmd = c.planner.avoidBase2ReturnLift(c.planner.World.Snapshot, cmd)
+						cmd = c.planner.base3KeyRouteCombatStep(c.planner.World.Snapshot, cmd)
 						cmd = c.planner.bunk1WarehouseLandingBrake(c.planner.World.Snapshot, cmd)
+					}
+					if move, ok := c.planner.holdBase2LiftAscent(c.planner.World.Snapshot, cmd); ok {
+						cmd = move
+						c.planner.World.Command.MoveSource = "campaign_lift_ascent"
+					} else if move, ok := c.planner.leaveBase2Lift(cmd); ok {
+						cmd = move
+						c.planner.World.Command.MoveSource = "campaign_lift_landing"
+					} else if move, ok := c.planner.clearBase2LiftRim(c.planner.World.Snapshot, cmd); ok {
+						cmd = move
+						c.planner.World.Command.MoveSource = "campaign_lift_clear_rim"
 					}
 				}
 				cmd = c.planner.guardBunk1ExplosiveShot(c.planner.World.Snapshot, cmd)
 				cmd = c.planner.guardBunk1DelayedBarrelShot(c.planner.World.Snapshot, cmd)
+			}
+			snapshot := c.planner.World.Snapshot
+			const pmFreeze, buttonAny = 4, 128
+			if !safetyStop && !holdPosition && !c.idle && c.combatControl.campaignEvaluation &&
+				c.planner.Campaign && snapshot.PMStateKnown && snapshot.PMType == pmFreeze &&
+				snapshot.Map == c.planner.campaignMap && c.planner.campaignTransition != "" {
+				// End-of-unit intermissions wait for BUTTON_ANY. The engine
+				// ignores it until the scoreboard's minimum duration expires.
+				cmd = quake.UserCmd{Msec: cmd.Msec, Buttons: buttonAny}
+				c.planner.World.Command = CommandDecision{MoveSource: "campaign_intermission", AimSource: "none"}
 			}
 			if cmd.Buttons&1 != 0 {
 				c.attacks++
