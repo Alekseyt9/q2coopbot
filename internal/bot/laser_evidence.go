@@ -81,6 +81,7 @@ func (p *Planner) observeLasers(previous, s quake.Snapshot) {
 	}
 	if previous.Frame >= s.Frame || previous.Map != "" && previous.Map != s.Map {
 		p.laserEvidence = nil
+		p.base3KeyGunnerID = 0
 	}
 	if p.laserEvidence == nil {
 		p.laserEvidence = make(map[quake.Vec3]*laserMemory)
@@ -152,6 +153,9 @@ func (p *Planner) laserOffOrigins(frame int) []quake.Vec3 {
 // On base3 the key-corridor gunner can pursue the player outside the corridor.
 // Match its death to the loss of both beams across consecutive observations.
 func (p *Planner) base3KeyLaserTransition(previous, s quake.Snapshot) map[quake.Vec3]bool {
+	if s.Map == "base3" && p.base3KeyGunnerDefeated(s) {
+		return map[quake.Vec3]bool{base3KeyLaserOrigins[0]: true, base3KeyLaserOrigins[1]: true}
+	}
 	if s.Map != "base3" || previous.Map != s.Map || previous.Frame+1 != s.Frame ||
 		previous.Suppressed != 0 || s.Suppressed != 0 {
 		return nil
@@ -186,6 +190,47 @@ func (p *Planner) base3KeyLaserTransition(previous, s quake.Snapshot) map[quake.
 		off[origin] = true
 	}
 	return off
+}
+
+// The authored gunner toggles this laser pair on death. Remember the entity
+// seen at its spawn so a kill outside the lasers' visibility can count.
+func (p *Planner) base3KeyGunnerDefeated(s quake.Snapshot) bool {
+	if p.base3KeyGunnerID < 0 || p.World.Geometry == nil {
+		return false
+	}
+	if p.base3KeyGunnerID == 0 {
+		spawn := quake.Vec3{-536, -472, -272}
+		for _, gunner := range s.Enemies {
+			if gunner.Class != "monster_gunner" || quake.Distance(gunner.Origin, spawn) > 24 {
+				continue
+			}
+			authoredGunner, beams := false, 0
+			for _, e := range p.World.Geometry.Entities {
+				authoredGunner = authoredGunner || e.Class == gunner.Class && e.Origin == spawn &&
+					e.TargetName == "t142" && e.Target == "t145"
+				if e.Class == "target_laser" && e.TargetName == "t145" && e.SpawnFlags&1 != 0 &&
+					(e.Origin == base3KeyLaserOrigins[0] || e.Origin == base3KeyLaserOrigins[1]) {
+					beams++
+				}
+			}
+			if authoredGunner && beams == len(base3KeyLaserOrigins) {
+				p.base3KeyGunnerID = gunner.ID
+			}
+			break
+		}
+	}
+	for _, enemy := range s.Defeated {
+		if p.base3KeyGunnerID > 0 && enemy.ID == p.base3KeyGunnerID && enemy.Class == "monster_gunner" {
+			for _, origin := range base3KeyLaserOrigins {
+				if _, on := beamAt(s.Beams, origin); on {
+					return false
+				}
+			}
+			p.base3KeyGunnerID = -1
+			return true
+		}
+	}
+	return false
 }
 
 // The fuse's one-shot pickup fires a delayed relay. In the native corridor,

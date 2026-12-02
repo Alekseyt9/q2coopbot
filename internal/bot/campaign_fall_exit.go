@@ -2,6 +2,38 @@ package bot
 
 import "q2coopbot/internal/quake"
 
+// Combat on the Base3 approach can leave the player crouched below a low
+// beam, in a strip omitted from the standing AAS. Move onto its north side.
+func (p *Planner) rejoinBase2PoolHall(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	g, d := p.World.Geometry, p.World.Campaign
+	if s.Map != "base2" || s.Teammate != nil || d == nil || d.State != "approach_exit" ||
+		d.Exit == nil || (d.Exit.Destination != "base3$base2b" && d.Exit.Destination != "base3$base2a") ||
+		p.World.Goal != "reach_level_exit" ||
+		p.World.Navigation != "unreachable" || !s.OnGround || !s.Ducked || s.Health <= 0 ||
+		p.Nav == nil || !g.MovementComplete() || s.Self[0] < 48 || s.Self[0] > 144 ||
+		s.Self[1] < -224 || s.Self[1] > -208 || s.Self[2] < 7 || s.Self[2] > 9 ||
+		p.Nav.ExactAreaFor(s.Self) > 0 {
+		return cmd, false
+	}
+	landing := quake.Vec3{s.Self[0], -200, s.Self[2]}
+	if p.Nav.ExactAreaFor(landing) != 2317 || g.PlayerTouchesHazard(landing) {
+		return cmd, false
+	}
+	if _, ok := p.campaignDependencyNavigator(s).Route(landing, p.goalPoint); !ok {
+		return cmd, false
+	}
+	move := worldMove(cmd, s, 0, 1, 100, cmd.Buttons&1 != 0)
+	move.Up = -200
+	probe := move
+	probe.Msec = max(100, move.Msec)
+	if !p.ware1GroundMoveClear(s, probe, p.campaignDoorMovers(s)) {
+		return cmd, false
+	}
+	p.routeKnown = false
+	p.World.Command.MoveSource = "base2_pool_hall_rejoin"
+	return move, true
+}
+
 // Rejoin the alternate exit route from the narrow bevel below the lift.
 func (p *Planner) rejoinBase2LowerExit(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
 	d := p.World.Campaign

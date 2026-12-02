@@ -78,7 +78,30 @@ func TestBase3CampaignUsesBlueKeyBeforeExit(t *testing.T) {
 	if !ok || move.Forward != 0 || move.Side >= 0 || move.Buttons != cmd.Buttons {
 		t.Fatalf("expected a checked northward step off the raised edge, got %+v and %t", move, ok)
 	}
+	s.Self = quake.Vec3{2159.875, 601.75, -447.875}
+	s.PMFlags, s.Ducked, s.Movers = 5, true, nil
+	p.World.Snapshot, p.World.Goal, p.World.Navigation = s, "reach_level_exit", "unreachable"
+	p.World.Campaign.RememberedOpenDoors = p.campaignOpenedDoors
+	p.goalPoint, p.routeKnown = point, true
+	move, ok = p.rejoinBase3ExitLedge(s, cmd)
+	if !ok || move.Forward != 0 || move.Side >= 0 || move.Up >= 0 || move.Buttons != cmd.Buttons || p.routeKnown {
+		t.Fatalf("expected a checked crouch movement back into the exit route, got %+v and %t", move, ok)
+	}
+	s.Self = quake.Vec3{863.875, 25.375, -423.875}
+	s.PMFlags, s.Ducked = 4, false
+	s.Movers = []quake.Mover{{Model: 16, Solid: 31, SolidKnown: true}}
+	p.World.Snapshot, p.World.Navigation = s, "ready"
+	p.World.Route = []quake.Waypoint{{Position: quake.Vec3{1005.1, 32, -424}, Kind: 2, ToArea: 1600}}
+	move, ok = p.skirtBase3ExitCrate(s, cmd)
+	if !ok || move.Forward != 0 || move.Side >= 0 || move.Up != 0 || move.Buttons != cmd.Buttons {
+		t.Fatalf("expected a supported lateral step around the live crate, got %+v and %t", move, ok)
+	}
+	s.Movers = nil
+	if _, ok := p.skirtBase3ExitCrate(s, cmd); ok {
+		t.Fatal("detoured around a crate absent from the snapshot")
+	}
 	s.Self = quake.Vec3{1119, 1476, -807.875}
+	s.PMFlags, s.Ducked = 4, false
 	s.Movers = []quake.Mover{{ID: 244, Model: 23, Solid: 31, SolidKnown: true}}
 	p.World.Route = []quake.Waypoint{{Position: quake.Vec3{1118.9, 1364, -808}, ToArea: 523, Kind: 2}}
 	move, ok = p.base3KeyHallCorner(s, cmd)
@@ -116,17 +139,161 @@ func TestBase3BlasterCorrectionUsesVisibleTarget(t *testing.T) {
 	p := Planner{World: World{Geometry: &geometry, Snapshot: s, Campaign: &CampaignDecision{State: "collect_base3_blue_key"}}}
 	cmd := quake.UserCmd{Pitch: 699, Yaw: 16403, Forward: -70, Side: 98, Buttons: 1, Msec: 100}
 	distance := quake.Distance(s.Self, target.AimPoint())
-	if clearBase3Bolt(&geometry, s, cmd, distance) {
+	if clearCampaignBolt(&geometry, s, cmd, distance) {
 		t.Fatal("original blaster launch no longer reproduces the obstruction")
 	}
 	corrected, ok := p.base3BlasterAim(s, target.ID, cmd)
-	if !ok || !clearBase3Bolt(&geometry, s, corrected, distance) || corrected.Buttons != cmd.Buttons ||
+	if !ok || !clearCampaignBolt(&geometry, s, corrected, distance) || corrected.Buttons != cmd.Buttons ||
 		corrected.Forward == 0 && corrected.Side == 0 {
 		t.Fatalf("expected corrected launch while moving and firing, got %+v and %t", corrected, ok)
 	}
 	clear = false
 	if got, ok := p.base3BlasterAim(s, target.ID, cmd); ok || got != cmd {
 		t.Fatalf("occluded target attracted an aim correction: %+v", got)
+	}
+}
+
+func TestBase2UphillBlasterAimCorrectsBlockedShot(t *testing.T) {
+	assets := filepath.Join("..", "..", "workspace", "runtime", "q2go", "baseq2")
+	if _, err := os.Stat(filepath.Join(assets, "maps", "base2.aas")); os.IsNotExist(err) {
+		t.Skip("requires base2 BSP")
+	}
+	g, err := quake.LoadMap(assets, "base2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	clear := true
+	target := quake.Object{ID: 302, Class: "monster_soldier", Origin: quake.Vec3{29.125, 2030, 24}, Solid: 8290, ClearShot: &clear}
+	s := quake.Snapshot{Map: "base2", Frame: 3166, Health: 47, Weapon: "Blaster", Ducked: true,
+		Self: quake.Vec3{427.125, 2413.375, -231.875}, SelfVelocity: quake.Vec3{-29.25, 63.75, 0},
+		DeltaAngles: [3]int16{0, -832, 0}, Enemies: []quake.Object{target}}
+	p := Planner{World: World{Geometry: &g, Goal: "reach_level_exit", Snapshot: s,
+		Campaign: &CampaignDecision{State: "approach_exit", Exit: &quake.MapExit{Destination: "base3$base2b"}}}}
+	cmd := quake.UserCmd{Pitch: -1952, Yaw: -26633, Forward: -224, Side: -63, Up: -400, Buttons: 1, Msec: 100}
+	distance := quake.Distance(s.Self, target.AimPoint())
+	if clearCampaignBolt(&g, s, cmd, distance) {
+		t.Fatal("original uphill shot no longer reproduces the blocked trajectory")
+	}
+	corrected, ok := p.base2UphillBlasterAim(s, target.ID, cmd)
+	if !ok || !clearCampaignBolt(&g, s, corrected, distance) || corrected.Buttons != cmd.Buttons || corrected.Up != cmd.Up {
+		t.Fatalf("expected a clear shot uphill preserving trigger and stance, got %+v and %t", corrected, ok)
+	}
+	clear = false
+	if got, ok := p.base2UphillBlasterAim(s, target.ID, cmd); ok || got != cmd {
+		t.Fatalf("changed aim toward an occluded target: %+v", got)
+	}
+}
+
+func TestBase3OpenedGateCombatStepKeepsFiring(t *testing.T) {
+	assets := filepath.Join("..", "..", "workspace", "runtime", "q2go", "baseq2")
+	if _, err := os.Stat(filepath.Join(assets, "maps", "base3.aas")); os.IsNotExist(err) {
+		t.Skip("requires base3 BSP")
+	}
+	g, err := quake.LoadMap(assets, "base3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	clear := true
+	s := quake.Snapshot{Map: "base3", Frame: 2304, Self: quake.Vec3{1568.5, 479.625, -463.875},
+		SelfVelocity: quake.Vec3{12.125, 106.125, 0}, Health: 13, Weapon: "Blaster", OnGround: true,
+		PMStateKnown: true, PMFlags: 4, Gravity: 800, DeltaAngles: [3]int16{0, -21538},
+		Enemies: []quake.Object{{ID: 310, Origin: quake.Vec3{1746, 603.375, -463.875}, Solid: 8290, ClearShot: &clear}}}
+	p := Planner{World: World{Geometry: &g, Goal: "reach_level_exit", Snapshot: s,
+		Campaign: &CampaignDecision{State: "approach_exit", Exit: &quake.MapExit{Model: 35, Destination: "base2$base3b"},
+			RememberedOpenDoors: map[int]quake.Mover{43: {Model: 43, Origin: quake.Vec3{0, 0, 122}}}},
+		Route:   []quake.Waypoint{{Kind: 2, Position: quake.Vec3{1600, 531.1, -464}}},
+		Command: CommandDecision{MoveLimitReason: "static_hull_blocked", AimSource: "policy"}}}
+	cmd := quake.UserCmd{Pitch: -799, Yaw: 27799, Buttons: 1, Msec: 100}
+	got := p.base3KeyRouteCombatStep(s, cmd)
+	if got == cmd || got.Pitch != cmd.Pitch || got.Yaw != cmd.Yaw || got.Buttons != cmd.Buttons ||
+		p.World.Command.MoveSource != "base3_open_gate_combat_step" {
+		t.Fatalf("want a supported step after the gate opens, got %+v", got)
+	}
+}
+
+func TestBase3KeyReturnRecoversBlockedWalkingReach(t *testing.T) {
+	assets := filepath.Join("..", "..", "workspace", "runtime", "q2go", "baseq2")
+	if _, err := os.Stat(filepath.Join(assets, "maps", "base3.aas")); os.IsNotExist(err) {
+		t.Skip("requires base3 BSP")
+	}
+	g, err := quake.LoadMap(assets, "base3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	clear := true
+	s := quake.Snapshot{Map: "base3", Frame: 1860, Self: quake.Vec3{494.75, -651.875, -231.875},
+		Health: 8, Weapon: "Blaster", OnGround: true,
+		PMStateKnown: true, PMFlags: 4, Gravity: 800, DeltaAngles: [3]int16{0, -32768},
+		Enemies: []quake.Object{
+			{ID: 343, Origin: quake.Vec3{507.375, -941, -483.875}, Solid: 4194, ClearShot: &clear},
+			{ID: 269, Origin: quake.Vec3{1082.5, -728, -487.875}, Solid: 8290, ClearShot: &clear},
+		}}
+	p := Planner{World: World{Geometry: &g, Goal: "reach_level_exit",
+		Campaign: &CampaignDecision{State: "activate_base3_key_gate"},
+		Route:    []quake.Waypoint{{Kind: 2, Position: quake.Vec3{545.1, -640, -232}}},
+		Command:  CommandDecision{MoveLimitReason: "static_hull_blocked", AimSource: "policy"}}}
+	cmd := quake.UserCmd{Pitch: 7108, Yaw: 11900, Buttons: 1, Msec: 100}
+	got := p.base3KeyRouteCombatStep(s, cmd)
+	if got == cmd || got.Pitch != cmd.Pitch || got.Yaw != cmd.Yaw || got.Buttons != cmd.Buttons ||
+		p.World.Command.MoveSource != "base3_key_return_combat_step" {
+		t.Fatalf("want a supported return step preserving the shot, got %+v", got)
+	}
+}
+
+func TestBase3KeyDeckRetreatPreservesFire(t *testing.T) {
+	assets := filepath.Join("..", "..", "workspace", "runtime", "q2go", "baseq2")
+	if _, err := os.Stat(filepath.Join(assets, "maps", "base3.aas")); os.IsNotExist(err) {
+		t.Skip("requires base3 BSP")
+	}
+	g, err := quake.LoadMap(assets, "base3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	clear, blocked := true, false
+	s := quake.Snapshot{Map: "base3", Frame: 3031, Self: quake.Vec3{-148.125, -647.5, -231.875},
+		Health: 48, Weapon: "Blaster", OnGround: true, PMStateKnown: true, PMFlags: 4, Gravity: 800, DeltaAngles: [3]int16{0, -32768},
+		Enemies: []quake.Object{
+			{ID: 323, Class: "monster_parasite", Origin: quake.Vec3{-173, -527.875, -231.875}, Solid: 7266, ClearShot: &clear},
+			{ID: 387, Class: "monster_soldier", Origin: quake.Vec3{-87.125, -850, -247.875}, Solid: 8290, ClearShot: &blocked},
+		}}
+	s.CollisionBodies = s.Enemies
+	p := Planner{World: World{Geometry: &g, Goal: "reach_level_exit", Snapshot: s,
+		Campaign: &CampaignDecision{State: "collect_base3_blue_key"},
+		Command:  CommandDecision{MoveLimitReason: "static_hull_blocked", AimSource: "policy"}}}
+	cmd := quake.UserCmd{Pitch: -776, Yaw: -14218, Buttons: 1, Msec: 100}
+	got := p.base3KeyParasiteRetreat(s, cmd)
+	if got == cmd || got.Pitch != cmd.Pitch || got.Yaw != cmd.Yaw || got.Buttons != cmd.Buttons ||
+		p.World.Command.MoveSource != "base3_key_parasite_retreat" {
+		t.Fatalf("want an upper-deck retreat preserving the shot, got %+v", got)
+	}
+}
+
+func TestBase3BlockedHealthRouteStepsAwayWhileFiring(t *testing.T) {
+	assets := filepath.Join("..", "..", "workspace", "runtime", "q2go", "baseq2")
+	if _, err := os.Stat(filepath.Join(assets, "maps", "base3.aas")); os.IsNotExist(err) {
+		t.Skip("requires base3 BSP")
+	}
+	g, err := quake.LoadMap(assets, "base3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	clear := true
+	s := quake.Snapshot{Map: "base3", Frame: 968, Self: quake.Vec3{117.875, 449.5, -807.875},
+		Health: 38, OnGround: true, PMStateKnown: true, PMFlags: 4, Gravity: 800, DeltaAngles: [3]int16{0, -15738},
+		SelfVelocity: quake.Vec3{-3.625, 9.25, .375},
+		Enemies:      []quake.Object{{ID: 360, Origin: quake.Vec3{96, 266, -807.875}, ClearShot: &clear}}}
+	p := Planner{World: World{Geometry: &g, Goal: "recover_health", Campaign: &CampaignDecision{State: "collect_base3_blue_key"},
+		Route:   []quake.Waypoint{{Kind: 2, Position: quake.Vec3{128, 497.1, -808}}},
+		Command: CommandDecision{MoveLimitReason: "no_ground_support"}}}
+	cmd := quake.UserCmd{Pitch: 552, Yaw: -1313, Buttons: 1, Msec: 100}
+	got := p.base3KeyRouteCombatStep(s, cmd)
+	if got == cmd || got.Pitch != cmd.Pitch || got.Yaw != cmd.Yaw || got.Buttons != cmd.Buttons ||
+		p.World.Command.MoveSource != "base3_health_route_combat_step" {
+		t.Fatalf("want a supported recovery movement preserving the shot, got %+v", got)
+	}
+	s.Enemies[0].Origin = quake.Vec3{128, 535, -807.875}
+	if got := p.base3KeyRouteCombatStep(s, cmd); got != cmd {
+		t.Fatalf("recovery advanced toward a nearby enemy: %+v", got)
 	}
 }
 
@@ -208,6 +375,64 @@ func TestBase3KeyLiftConfirmsActualDeck(t *testing.T) {
 	s.Self = quake.Vec3{830.75, 366, -231.875}
 	if _, ok := p.base3KeyLiftLandingRoute(s, ride); ok {
 		t.Fatal("accepted the platform as the static deck")
+	}
+}
+
+func TestBase3KeyLiftWaitsForUpperStop(t *testing.T) {
+	assets := filepath.Join("..", "..", "workspace", "runtime", "q2go", "baseq2")
+	if _, err := os.Stat(filepath.Join(assets, "maps", "base3.aas")); os.IsNotExist(err) {
+		t.Skip("requires base3 BSP")
+	}
+	g, err := quake.LoadMap(assets, "base3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "base3", Frame: 249, Self: quake.Vec3{831.375, 340.875, -391.875}, OnGround: true,
+		Health: 100, Movers: []quake.Mover{{ID: 251, Model: 37, Solid: 31, SolidKnown: true, Origin: quake.Vec3{0, 0, -160}}}}
+	gate, exit := quake.Vec3{832, 264, -299}, quake.Vec3{832, 267, -161}
+	board := quake.Waypoint{Position: gate, Model: 37, ToArea: 1732, Rise: 190, Kind: 11, ElevatorPhase: "board"}
+	p := Planner{goalPoint: quake.Vec3{-416, -312, -327.625},
+		World:    World{Geometry: &g, Snapshot: s, Campaign: &CampaignDecision{State: "collect_base3_blue_key"}},
+		elevator: &elevatorRide{model: 37, toArea: 1732, gate: gate, exit: exit, stage: "ride"}}
+	if got := p.elevatorCommand(quake.UserCmd{Msec: 100}, board); p.elevator.stage != "ride" ||
+		got.Forward != 0 || got.Side != 0 || got.Up >= 0 {
+		t.Fatalf("want to stay crouched on the ascending lift, got %+v and stage %q", got, p.elevator.stage)
+	}
+	p.World.Snapshot.Frame++
+	p.World.Snapshot.Self[2] = -231.875
+	p.World.Snapshot.Movers[0].Origin[2] = 0
+	if got := p.elevatorCommand(quake.UserCmd{Msec: 100}, board); p.elevator.stage != "exit" ||
+		got.Forward == 0 && got.Side == 0 {
+		t.Fatalf("want to move toward the deck at the upper stop, got %+v and stage %q", got, p.elevator.stage)
+	}
+}
+
+func TestBase3WaitsOutsideKeyLiftShaft(t *testing.T) {
+	assets := filepath.Join("..", "..", "workspace", "runtime", "q2go", "baseq2")
+	if _, err := os.Stat(filepath.Join(assets, "maps", "base3.aas")); os.IsNotExist(err) {
+		t.Skip("requires base3 BSP")
+	}
+	g, err := quake.LoadMap(assets, "base3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "base3", Frame: 356, Self: quake.Vec3{827.625, 282.375, -423.875},
+		OnGround: true, PMStateKnown: true, PMFlags: 4, Gravity: 800, Health: 100,
+		Movers: []quake.Mover{{ID: 251, Model: 37, Solid: 31, SolidKnown: true}}}
+	gate, exit := quake.Vec3{832, 264, -299}, quake.Vec3{832, 267, -161}
+	board := quake.Waypoint{Position: gate, Model: 37, ToArea: 1732, Rise: 190, Kind: 11, ElevatorPhase: "board"}
+	p := Planner{goalPoint: quake.Vec3{-416, -312, -327.625},
+		World:    World{Geometry: &g, Snapshot: s, Campaign: &CampaignDecision{State: "collect_base3_blue_key"}},
+		elevator: &elevatorRide{model: 37, toArea: 1732, gate: gate, exit: exit, stage: "wait_bottom"}}
+	cmd := quake.UserCmd{Msec: 100}
+	got := p.elevatorCommand(cmd, board)
+	heading := quake.YawTo(s.Self, quake.Vec3{s.Self[0], s.Self[1] - 1, s.Self[2]}, 0)
+	if p.elevator.stage != "wait_bottom" || got.Yaw != heading || got.Forward <= 0 || got.Up != 0 {
+		t.Fatalf("want to clear the lift shaft, got %+v and stage %q", got, p.elevator.stage)
+	}
+	p.World.Snapshot.Self[1] = 247
+	if got := p.elevatorCommand(cmd, board); got != cmd || p.elevator.stage != "wait_bottom" {
+		t.Fatalf("want to wait outside the shaft, got %+v and stage %q", got, p.elevator.stage)
 	}
 }
 

@@ -1207,8 +1207,16 @@ func (c *Client) run(ctx context.Context) error {
 						cmd = c.planner.avoidBase2ReturnLift(c.planner.World.Snapshot, cmd)
 						cmd = c.planner.base2ShuttleCombatStep(c.planner.World.Snapshot, cmd)
 						cmd = c.planner.base3KeyRouteCombatStep(c.planner.World.Snapshot, cmd)
+						cmd = c.planner.base3KeyParasiteRetreat(c.planner.World.Snapshot, cmd)
 						cmd = c.planner.base3KeyLedgeBrake(c.planner.World.Snapshot, cmd)
+						cmd = c.planner.bunk1CrateLaneBrake(c.planner.World.Snapshot, cmd)
 						cmd = c.planner.bunk1WarehouseLandingBrake(c.planner.World.Snapshot, cmd)
+						if move, ok := c.planner.bunk1LeaveCrateLift(c.planner.World.Snapshot, cmd, true); ok {
+							cmd = move
+						}
+						if move, ok := c.planner.bunk1DescentCommand(c.planner.World.Snapshot, cmd, true); ok {
+							cmd = move
+						}
 					}
 					if move, ok := c.planner.holdBase2LiftAscent(c.planner.World.Snapshot, cmd); ok {
 						cmd = move

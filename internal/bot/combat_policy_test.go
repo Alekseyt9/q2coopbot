@@ -77,6 +77,24 @@ func TestDirectProviderKeepsEmptyObservationDuringOcclusion(t *testing.T) {
 	}
 }
 
+func TestCampaignHandGrenadeReleaseKeepsRulesOwner(t *testing.T) {
+	now := time.Now()
+	clear := true
+	s := quake.Snapshot{Map: "base2", Frame: 680, Health: 41, GunFrame: 11,
+		Weapon: "models/weapons/v_handgr/tris.md2", ViewAngles: [3]int16{100, 200, 0},
+		Enemies: []quake.Object{{ID: 261, Origin: quake.Vec3{300, 100, 0}, ClearShot: &clear}}}
+	c := Client{latestFrame: s.Frame, planner: &Planner{Campaign: true,
+		World:        World{Map: s.Map, Snapshot: s, Updated: now},
+		grenadeThrow: &grenadeThrow{Map: s.Map, Started: s.Frame - 7}},
+		combatControl: combatControl{mode: "learned", provider: probeProvider{}, campaignEvaluation: true}}
+	o := policy.Observation{Health: s.Health, Identity: policy.Identity{Map: s.Map, Frame: s.Frame}}
+	cmd, _, selection, direct := c.combatCommand(o, now)
+	if direct || selection.Fallback != "campaign_hand_grenade_cycle" || cmd.Buttons&1 != 0 ||
+		cmd.Yaw != 200 || cmd.Pitch != 100 || c.planner.World.Command.LimitReason != "hand_grenade_release" {
+		t.Fatalf("learned combat interrupted the native throw cycle: %+v %+v", cmd, selection)
+	}
+}
+
 func TestLocalInferenceBudgetDoesNotInjectRulesIntoLockstep(t *testing.T) {
 	for _, synchronous := range []bool{false, true} {
 		c := policyClient(t, "learned")

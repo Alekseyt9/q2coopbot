@@ -102,9 +102,25 @@ func TestBase3BlueKeyTravelResumesAfterOcclusion(t *testing.T) {
 	if gate.ready(w, 1) {
 		t.Fatal("navigation kept control after a target reappeared on the way to the gate")
 	}
+	w.Campaign.State = "approach_exit"
+	w.Campaign.Exit = &quake.MapExit{Model: 35, Destination: "base2$base3b"}
+	if campaignOcclusionTravel(w) {
+		t.Fatal("treated the return exit as open without observing the gate")
+	}
+	w.Campaign.RememberedOpenDoors = map[int]quake.Mover{43: {Model: 43, Origin: quake.Vec3{0, 0, 122}}}
+	if !campaignOcclusionTravel(w) || gate.ready(w, 1) {
+		t.Fatal("opened gate did not preserve combat priority during visible contact")
+	}
+	clear = false
+	for elapsed := 1; elapsed <= 8; elapsed++ {
+		w.Snapshot.Frame++
+		if got := gate.ready(w, 1); got != (elapsed == 8) {
+			t.Fatalf("frame %d after the last visible threat: quiet travel %t", w.Snapshot.Frame, got)
+		}
+	}
 }
 
-func TestBase2QuietTravelAppliesOnTheWayToBase3(t *testing.T) {
+func TestBase2QuietTravelAppliesOnTheWayToBase3AndToTheShuttle(t *testing.T) {
 	w := World{
 		Campaign: &CampaignDecision{State: "approach_exit", Exit: &quake.MapExit{Destination: "base3$base2b"}},
 		Snapshot: quake.Snapshot{Map: "base2", Health: 64},
@@ -114,7 +130,27 @@ func TestBase2QuietTravelAppliesOnTheWayToBase3(t *testing.T) {
 	}
 	w.Campaign.Exit.Destination = "bunk1"
 	if campaignOcclusionTravel(w) {
-		t.Fatal("applied the base3 approach behavior on the return visit")
+		t.Fatal("enabled shuttle travel without a shuttle objective")
+	}
+	w.Campaign.Exit.Model = 54
+	w.Campaign.State = "release_base2_shuttle_doors"
+	w.Goal, w.Navigation = "reach_level_exit", "ready"
+	w.Snapshot.Frame = 100
+	clear := true
+	w.Snapshot.Enemies = []quake.Object{{ID: 217, Origin: quake.Vec3{100, 0, 0}, ClearShot: &clear}}
+	var gate campaignQuietTravel
+	if !campaignOcclusionTravel(w) || gate.ready(w, 1) {
+		t.Fatal("a visible enemy should interrupt travel to the shuttle")
+	}
+	clear = false
+	for w.Snapshot.Frame = 101; w.Snapshot.Frame <= 108; w.Snapshot.Frame++ {
+		if got := gate.ready(w, 1); got != (w.Snapshot.Frame == 108) {
+			t.Fatalf("frame %d: quiet shuttle travel %t", w.Snapshot.Frame, got)
+		}
+	}
+	w.Campaign.State = "approach_base2_shuttle"
+	if !campaignOcclusionTravel(w) {
+		t.Fatal("the opened shuttle should keep the same travel policy")
 	}
 }
 

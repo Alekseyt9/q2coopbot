@@ -24,16 +24,25 @@ func (p *Planner) bunk1TrainDismount(s quake.Snapshot, cmd quake.UserCmd) (quake
 			continue
 		}
 		model, ok := g.Model(mover.Model)
-		if !ok || s.Self[0] > (model.Min[0]+model.Max[0])/2+mover.Origin[0] {
+		if !ok {
+			continue
+		}
+		// On the eastern half, use the ramp only when the current reach
+		// already heads down it. A flat trace would miss the sloped support.
+		if s.Self[0] > (model.Min[0]+model.Max[0])/2+mover.Origin[0] &&
+			(len(p.World.Route) == 0 || p.World.Route[0].Position[0] > s.Self[0]-32 ||
+				p.World.Route[0].Position[2] > s.Self[2]-16) {
 			continue
 		}
 		// Hull contact on the sloped train puts the center above its surface.
-		if _, supported := g.MoverFooting(mover, s.Self, 4); !supported {
+		if _, supported := g.MoverFooting(mover, s.Self, 8); !supported {
 			continue
 		}
 		target := quake.Vec3{model.Min[0] + mover.Origin[0] - 24, s.Self[1], s.Self[2]}
 		floor := target
-		floor[2] -= 18.5
+		// Check the eventual floor and then validate each short command
+		// separately against the train and all other current hulls.
+		floor[2] -= 40
 		support := g.TracePlayer(target, floor, false)
 		if !support.Valid || support.StartSolid || support.Fraction >= 1 || support.Normal[2] < .7 ||
 			g.PlayerTouchesHazard(support.End) || g.LaserMoveHazard(s.Self, target) {
@@ -372,6 +381,27 @@ func (p *Planner) bunk1MainLiftRejoin(s quake.Snapshot, cmd quake.UserCmd, keepA
 		return p.bunk1SupportedRouteMove(s, cmd, target, source)
 	}
 	return cmd, false
+}
+
+// The dead-end lip beside the main lift has no outgoing AAS reach.
+// Step south to the neighboring area on the same supported floor.
+func (p *Planner) bunk1SideHallRejoin(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	if !bunk1ReturnEnabled() || s.Map != "bunk1" || s.Teammate != nil || p.campaignDestination != "ware1" ||
+		p.World.Goal != "reach_level_exit" || p.World.Navigation != "unreachable" || p.Nav == nil ||
+		!p.World.Geometry.MovementComplete() || !s.OnGround || s.Health <= 0 ||
+		p.elevator != nil || p.jump != nil || p.Nav.ExactAreaFor(s.Self) != 3936 || campaignConfirmedThreat(s) {
+		return cmd, false
+	}
+	to := s.Self
+	to[1] -= 16
+	target, clear := p.cornerGroundStep(s, s.Self, to)
+	if !clear || p.Nav.ExactAreaFor(target) != 3938 {
+		return cmd, false
+	}
+	if _, reachable := p.campaignDependencyNavigator(s).Route(target, p.goalPoint); !reachable {
+		return cmd, false
+	}
+	return p.bunk1SupportedRouteMove(s, cmd, target, "bunk1_side_hall_rejoin")
 }
 
 func (p *Planner) bunk1MainLiftButtonCombatMove(s quake.Snapshot, cmd quake.UserCmd, button quake.Vec3) (quake.UserCmd, bool) {

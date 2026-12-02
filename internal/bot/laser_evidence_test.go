@@ -135,6 +135,26 @@ func TestBase3GunnerDeathConfirmsBeamRemovalWhileMoving(t *testing.T) {
 	if len(p.laserOffOrigins(off.Frame)) != 2 {
 		t.Fatal("lost the simultaneous beam removals after the gunner left the key corridor")
 	}
+
+	p = Planner{World: World{Geometry: &g}}
+	gunner.Origin = quake.Vec3{-516.875, -480, -279.875}
+	spawn := quake.Snapshot{Map: "base3", Frame: 3204, Enemies: []quake.Object{gunner}}
+	p.observeLasers(quake.Snapshot{}, spawn)
+	unrelated := gunner
+	unrelated.ID++
+	unrelated.Origin = quake.Vec3{834.5, 149, -231.875}
+	death := quake.Snapshot{Map: "base3", Frame: 4605, Defeated: []quake.Object{unrelated}}
+	p.observeLasers(spawn, death)
+	if len(p.laserOffOrigins(death.Frame)) != 0 {
+		t.Fatal("another gunner's death cleared the laser pair")
+	}
+	gunner.Origin = unrelated.Origin
+	observed := death
+	observed.Frame, observed.Defeated = 4606, []quake.Object{gunner}
+	p.observeLasers(death, observed)
+	if len(p.laserOffOrigins(observed.Frame)) != 2 {
+		t.Fatal("lost the tracked gunner's death outside view of the lasers")
+	}
 }
 
 func TestLaserDisappearanceWithoutRemovalStaysHazardous(t *testing.T) {

@@ -31,6 +31,25 @@ func TestRespawnWaitPulseReleaseAndReset(t *testing.T) {
 	}
 }
 
+func TestBunk1RespawnRestartsTraversalAndKeepsOpenedPassages(t *testing.T) {
+	t.Setenv("Q2_BUNK1_LIFT_RETURN", "1")
+	p := Planner{
+		World:               World{Map: "bunk1", Snapshot: quake.Snapshot{Map: "bunk1", Frame: 2195, Health: -4}},
+		campaignDestination: "ware1", campaignDependency: &CampaignDependency{DoorModel: 66}, campaignDependencyRetry: 2220,
+		bunk1ExplosiveCleared: true, bunk1ForcefieldCleared: true, bunk1ForcefieldCrossed: true,
+		bunk1ForcefieldEgressed: true, bunk1CrateRoomReached: true, bunk1CrateLiftOpened: true,
+		bunk1DescentDoorOpened: true, bunk1DescentLanded: true,
+	}
+	p.update(quake.Snapshot{Map: "bunk1", Frame: 2210, Health: 100, Self: quake.Vec3{-1942.5, 1711.75, -93.875}}, "")
+	if p.bunk1DescentLanded || p.bunk1DescentDoorOpened || p.bunk1CrateLiftOpened || p.bunk1CrateRoomReached ||
+		p.bunk1ForcefieldCrossed || p.bunk1ForcefieldEgressed || p.campaignDependency != nil || p.campaignDependencyRetry != 0 {
+		t.Fatal("respawn retained position or door interaction from the previous life")
+	}
+	if !p.bunk1ExplosiveCleared || !p.bunk1ForcefieldCleared {
+		t.Fatal("respawn lost evidence of the permanently opened world geometry")
+	}
+}
+
 func TestUnreachableHealthBudgetAndCooldown(t *testing.T) {
 	mate := quake.Vec3{200, 0, 24}
 	item := quake.Vec3{60, 0, 15}

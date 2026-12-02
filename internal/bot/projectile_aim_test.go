@@ -28,6 +28,33 @@ func TestProjectileComparisonControls(t *testing.T) {
 	}
 }
 
+func TestBunk1GalleryBlasterAimCorrectsBlockedShot(t *testing.T) {
+	t.Setenv("Q2_BUNK1_COMBAT_FIRST", "1")
+	const assets = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(assets + "/maps/bunk1.aas"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 BSP")
+	}
+	g, err := quake.LoadMap(assets, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	clear := true
+	target := quake.Object{ID: 295, Class: "monster_soldier", Origin: quake.Vec3{-742.375, 328.75, 304}, Solid: 8290, ClearShot: &clear}
+	s := quake.Snapshot{Map: "bunk1", Frame: 3000, Health: 71, Weapon: "Blaster",
+		Self: quake.Vec3{-801.75, -239.75, 24.125}, SelfVelocity: quake.Vec3{-280.875, 1.125, 0},
+		DeltaAngles: [3]int16{0, -25160, 0}, Enemies: []quake.Object{target}}
+	p := Planner{World: World{Geometry: &g, Goal: "reach_level_exit", Campaign: &CampaignDecision{State: "approach_exit"}}}
+	cmd := quake.UserCmd{Pitch: -6412, Yaw: -25360, Forward: 62, Side: -283, Buttons: 1, Msec: 100}
+	distance := quake.Distance(s.Self, target.AimPoint())
+	if clearCampaignBolt(&g, s, cmd, distance) {
+		t.Fatal("original shot no longer reproduces the blocked trajectory")
+	}
+	corrected, ok := p.bunk1GalleryBlasterAim(s, target.ID, cmd)
+	if !ok || !clearCampaignBolt(&g, s, corrected, distance) || corrected.Buttons != cmd.Buttons || corrected.Up != cmd.Up {
+		t.Fatalf("expected a checked shot at the upper gallery, got %+v and %t", corrected, ok)
+	}
+}
+
 func TestInterceptTime(t *testing.T) {
 	for _, tc := range []struct {
 		name string

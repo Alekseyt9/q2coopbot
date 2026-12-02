@@ -200,52 +200,112 @@ func base3KeyRouteActive(w World) bool {
 		w.Campaign.State == "collect_base3_blue_key"
 }
 
-// Correct a blocked blaster launch toward the same visible target. Preserve
-// the policy's movement and fire decision. Run before the movement guards.
-func (p *Planner) base3BlasterAim(s quake.Snapshot, targetID int, cmd quake.UserCmd) (quake.UserCmd, bool) {
+func base3OpenedKeyExit(w World) bool {
+	d := w.Campaign
+	if w.Snapshot.Map != "base3" || w.Snapshot.Teammate != nil || d == nil ||
+		d.State != "approach_exit" || d.Exit == nil || d.Exit.Model != 35 || d.Exit.Destination != "base2$base3b" {
+		return false
+	}
+	_, opened := d.RememberedOpenDoors[43]
+	return opened
+}
+
+// The low ceiling at the end of the gate ledge forces the player to duck
+// outside the AAS. Follow the ledge north to its connected floor.
+func (p *Planner) rejoinBase3ExitLedge(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
 	g := p.World.Geometry
-	if targetID <= 0 || s.Weapon != "Blaster" || cmd.Buttons&1 == 0 || s.Ducked != (cmd.Up < 0) ||
-		!base3KeyRouteActive(p.World) || !g.HasCollision() {
+	if !base3OpenedKeyExit(p.World) || p.World.Goal != "reach_level_exit" || p.World.Navigation != "unreachable" ||
+		!s.OnGround || s.Health <= 0 || p.Nav == nil || g == nil || !g.MovementComplete() ||
+		math.Abs(s.Self[0]-2159.875) > 8 || math.Abs(s.Self[1]-601.75) > 16 ||
+		math.Abs(s.Self[2]+447.875) > 1 || p.Nav.ExactAreaFor(s.Self) > 0 {
 		return cmd, false
 	}
-	for _, target := range s.Enemies {
-		if target.ID != targetID || target.ClearShot == nil || !*target.ClearShot {
+	landing := quake.Vec3{s.Self[0], 626, s.Self[2]}
+	if p.Nav.ExactAreaFor(landing) <= 0 || g.PlayerTouchesHazard(landing) {
+		return cmd, false
+	}
+	if _, reachable := p.campaignDependencyNavigator(s).Route(landing, p.goalPoint); !reachable {
+		return cmd, false
+	}
+	movers := p.campaignDoorMovers(s)
+	path := g.TracePlayerWithEntities(s.Self, landing, true, movers, s.CollisionBodies)
+	if !path.Valid || path.StartSolid || path.Fraction < 1 {
+		return cmd, false
+	}
+	move := worldMove(cmd, s, 0, 1, 80, cmd.Buttons&1 != 0)
+	move.Up = -200
+	probe := move
+	probe.Msec = max(100, move.Msec)
+	if !p.ware1GroundMoveClear(s, probe, movers) {
+		return cmd, false
+	}
+	p.routeKnown = false
+	p.World.Command.MoveSource = "base3_exit_ledge_rejoin"
+	return move, true
+}
+
+// Walking reaches only account for the static floor. Bypass the live crate
+// on the lower approach before resuming the reach through the key gate.
+func (p *Planner) skirtBase3ExitCrate(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	g, route := p.World.Geometry, p.World.Route
+	if !base3OpenedKeyExit(p.World) || p.World.Goal != "reach_level_exit" || !s.OnGround ||
+		s.Health <= 0 || !g.MovementComplete() || len(route) == 0 || route[0].Kind != 2 || route[0].ToArea != 1600 {
+		return cmd, false
+	}
+	const crateModel = 16
+	bounds, ok := g.Model(crateModel)
+	if !ok || s.Self[0] < bounds.Min[0]-56 || s.Self[0] > bounds.Min[0]-15 ||
+		s.Self[1] < bounds.Min[1] || math.Abs(s.Self[2]-bounds.Min[2]-24) > 2 {
+		return cmd, false
+	}
+	for _, mover := range s.Movers {
+		if mover.Model != crateModel || !mover.SolidKnown || mover.Solid != 31 ||
+			mover.Origin != (quake.Vec3{}) || mover.Angles != (quake.Vec3{}) {
 			continue
 		}
-		point, _ := p.projectileAim(s, target)
-		distance := quake.Distance(s.Self, point)
-		if distance < 48 || distance > campaignCombatRadius(s) || clearBase3Bolt(g, s, cmd, distance) {
+		to := route[0].Position
+		to[2] = s.Self[2]
+		block := g.TracePlayerWithMovers(s.Self, to, false, []quake.Mover{mover})
+		if !block.Valid || block.StartSolid || block.Fraction >= 1 || block.Normal[0] > -.7 {
 			return cmd, false
 		}
-		adjusted := cmd
-		for i := 0; i < 2; i++ {
-			_, muzzles, _ := boltLaunchPaths(s, adjusted)
-			adjusted.Yaw = quake.YawTo(muzzles[0], point, s.DeltaAngles[1])
-			adjusted.Pitch = quake.PitchTo(muzzles[0], point, s.DeltaAngles[0])
-		}
-		yaw := float64(int16(uint16(adjusted.Yaw) - uint16(cmd.Yaw)))
-		pitch := float64(int16(uint16(adjusted.Pitch) - uint16(cmd.Pitch)))
-		turn := math.Hypot(yaw, pitch) * 360 / 65536
-		if turn < .1 || turn > 16 || !clearBase3Bolt(g, s, adjusted, distance) {
+		move := worldMove(cmd, s, 0, 1, 100, cmd.Buttons&1 != 0)
+		move.Up = 0
+		probe := move
+		probe.Msec = max(100, move.Msec)
+		if !p.ware1GroundMoveClear(s, probe, p.campaignDoorMovers(s)) {
 			return cmd, false
 		}
-		return copyRouteMovement(adjusted, cmd, s), true
+		p.World.Command.MoveSource = "base3_exit_crate_skirt"
+		return move, true
 	}
 	return cmd, false
 }
 
-func clearBase3Bolt(g *quake.MapInfo, s quake.Snapshot, cmd quake.UserCmd, distance float64) bool {
-	axis, muzzles, _ := boltLaunchPaths(s, cmd)
-	muzzle := muzzles[0]
-	end := muzzle
-	for i := range end {
-		end[i] += axis[i] * (distance - 24)
+// On the upper key deck, a wall-clipped retreat can leave the learned policy
+// firing in place while a parasite closes. Find supported lateral movement.
+func (p *Planner) base3KeyParasiteRetreat(s quake.Snapshot, cmd quake.UserCmd) quake.UserCmd {
+	if !base3KeyRouteActive(p.World) || !s.OnGround || s.Health <= 0 ||
+		math.Abs(s.Self[2]+231.875) > 4 || p.elevator != nil || p.jump != nil ||
+		!p.World.Geometry.HasCollision() || math.Hypot(float64(cmd.Forward), float64(cmd.Side)) > 64 {
+		return cmd
 	}
-	launch := g.TraceProjectile(s.Self, muzzle)
-	flight := g.TraceProjectile(muzzle, end)
-	return launch.Valid && !launch.StartSolid && launch.Fraction == 1 &&
-		flight.Valid && !flight.StartSolid && flight.Fraction == 1 &&
-		!g.DoorShotBlocked(s.Movers, s.Self, muzzle) && !g.DoorShotBlocked(s.Movers, muzzle, end)
+	switch p.World.Command.MoveLimitReason {
+	case "static_hull_blocked", "static_hull_component_clipped", "no_ground_support", "unsupported_motion_guard":
+	default:
+		return cmd
+	}
+	profile := combatSpacing(s)
+	if profile == nil || !profile.NeedSpace || profile.Enemy != "monster_parasite" {
+		return cmd
+	}
+	for _, enemy := range s.Enemies {
+		if enemy.ID == profile.Target && math.Abs(enemy.Origin[2]-s.Self[2]) <= 24 {
+			move, _ := p.supportedMeleeRetreat(s, cmd, enemy, 240, "base3_key_parasite_retreat")
+			return move
+		}
+	}
+	return cmd
 }
 
 // On exposed sections of the key route, slow combat movement before its
@@ -265,6 +325,11 @@ func (p *Planner) base3KeyLedgeBrake(s quake.Snapshot, cmd quake.UserCmd) quake.
 		cmd.Up > 0 || !g.MovementComplete() || p.jump != nil || p.elevator != nil {
 		return cmd
 	}
+	return p.checkedCombatLedgeMove(s, cmd, !stairs, "base3_key_ledge_brake")
+}
+
+func (p *Planner) checkedCombatLedgeMove(s quake.Snapshot, cmd quake.UserCmd, checkCoast bool, source string) quake.UserCmd {
+	g := p.World.Geometry
 	step := func(from quake.Snapshot, candidate quake.UserCmd) (quake.Snapshot, bool) {
 		estimate := predictCombatGroundStep(from, candidate)
 		if estimate == nil {
@@ -286,7 +351,7 @@ func (p *Planner) base3KeyLedgeBrake(s quake.Snapshot, cmd quake.UserCmd) quake.
 	}
 	safe := func(candidate quake.UserCmd) bool {
 		next, ok := step(s, candidate)
-		if !ok || stairs {
+		if !ok || !checkCoast {
 			return ok
 		}
 		// At the broad approach a neutral command may still carry the bot
@@ -310,7 +375,7 @@ func (p *Planner) base3KeyLedgeBrake(s quake.Snapshot, cmd quake.UserCmd) quake.
 		math.Hypot(s.SelfVelocity[0], s.SelfVelocity[1])*.4, true)
 	for _, candidate := range []quake.UserCmd{half, neutral, brake} {
 		if candidate != cmd && safe(candidate) {
-			p.World.Command.MoveSource = "base3_key_ledge_brake"
+			p.World.Command.MoveSource = source
 			return candidate
 		}
 	}
@@ -516,28 +581,48 @@ func (p *Planner) leaveBase3ReturnLift(s quake.Snapshot, cmd quake.UserCmd) (qua
 // Reposition on the key route when the hull guard cancels learned movement.
 // Keep the policy's aim and trigger decision throughout the step.
 func (p *Planner) base3KeyRouteCombatStep(s quake.Snapshot, cmd quake.UserCmd) quake.UserCmd {
-	if s.Map != "base3" || p.World.Campaign == nil || p.World.Campaign.State != "collect_base3_blue_key" {
+	if s.Map != "base3" || p.World.Campaign == nil {
 		return cmd
+	}
+	if base3OpenedKeyExit(p.World) && (p.World.Goal == "reach_level_exit" || p.World.Goal == "recover_health") {
+		return p.checkedBlockedCombatRouteStep(s, cmd, "base3_open_gate_combat_step")
+	}
+	if p.World.Campaign.State == "activate_base3_key_gate" && p.World.Goal == "reach_level_exit" {
+		return p.checkedBlockedCombatRouteStep(s, cmd, "base3_key_return_combat_step")
+	}
+	if p.World.Campaign.State != "collect_base3_blue_key" {
+		return cmd
+	}
+	if p.World.Goal == "recover_health" && s.Health <= 40 {
+		return p.checkedBlockedCombatRouteStep(s, cmd, "base3_health_route_combat_step")
 	}
 	return p.checkedBlockedCombatRouteStep(s, cmd, "base3_key_route_combat_step")
 }
 
 func (p *Planner) checkedBlockedCombatRouteStep(s quake.Snapshot, cmd quake.UserCmd, source string) quake.UserCmd {
+	recovering := s.Map == "base3" && p.World.Goal == "recover_health" && s.Health <= 40
+	returning := base3OpenedKeyExit(p.World) ||
+		s.Map == "base3" && p.World.Goal == "reach_level_exit" && p.World.Campaign != nil &&
+			p.World.Campaign.State == "activate_base3_key_gate"
+	reason := p.World.Command.MoveLimitReason
+	blocked := reason == "static_hull_blocked" ||
+		(recovering || returning) && (reason == "no_ground_support" || reason == "unsupported_motion_guard")
 	if s.Teammate != nil || s.Health <= 0 || !s.OnGround ||
-		p.World.Command.MoveLimitReason != "static_hull_blocked" || cmd.Forward != 0 || cmd.Side != 0 ||
+		!blocked || cmd.Forward != 0 || cmd.Side != 0 ||
 		p.World.Geometry == nil || p.jump != nil || p.elevator != nil || len(p.World.Route) == 0 {
 		return cmd
 	}
 	waypoint := p.World.Route[0]
 	dx, dy := waypoint.Position[0]-s.Self[0], waypoint.Position[1]-s.Self[1]
 	distance := math.Hypot(dx, dy)
-	if waypoint.Kind != 2 || math.Abs(waypoint.Position[2]-s.Self[2]) > 2 || distance < 8 || distance > 96 {
-		return cmd
+	limit := 96.0
+	if recovering || returning {
+		// A walking reach may be long. Authorize only the next move
+		// against the current hull, its support, and observed threats.
+		limit = 280
 	}
-	for _, enemy := range s.Enemies {
-		if enemy.ClearShot != nil && *enemy.ClearShot && quake.Distance(s.Self, enemy.Origin) < 200 {
-			return cmd
-		}
+	if waypoint.Kind != 2 || math.Abs(waypoint.Position[2]-s.Self[2]) > 2 || distance < 8 || distance > limit {
+		return cmd
 	}
 	move := worldMove(cmd, s, dx, dy, 100, true)
 	move.Up = min(0, move.Up)
@@ -550,6 +635,15 @@ func (p *Planner) checkedBlockedCombatRouteStep(s quake.Snapshot, cmd quake.User
 	end := s.Self
 	end[0] += step.Displacement[0]
 	end[1] += step.Displacement[1]
+	for _, enemy := range s.Enemies {
+		if enemy.ClearShot == nil || !*enemy.ClearShot {
+			continue
+		}
+		before := quake.Distance(s.Self, enemy.Origin)
+		if before < 200 && (!recovering || quake.Distance(end, enemy.Origin) < before-2) {
+			return cmd
+		}
+	}
 	g := p.World.Geometry
 	if !p.ware1GroundMoveClear(s, probe, s.Movers) {
 		// Network snapping can put a grounded origin just inside a wall.

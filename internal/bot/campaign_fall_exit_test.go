@@ -53,6 +53,18 @@ func TestBase2LowerExitRejoinsFromBevel(t *testing.T) {
 	if !ok || move.Side >= 0 || move.Buttons != cmd.Buttons || move.Yaw != cmd.Yaw {
 		t.Fatalf("expected a verified northward move onto the exit route, got %+v and %t", move, ok)
 	}
+	p.World.Campaign.State = "approach_exit"
+	s.Ducked, s.PMFlags = true, 5
+	s.Movers = []quake.Mover{{ID: 344, Model: 53, Solid: 31, SolidKnown: true}}
+	for _, dest := range []string{"base3$base2a", "base3$base2b"} {
+		p.World.Campaign.Exit.Destination = dest
+		for _, origin := range []quake.Vec3{{55.125, -213.75, 8.125}, {136.875, -216.25, 8.125}} {
+			s.Self, p.routeKnown = origin, true
+			if move, ok := p.rejoinBase2PoolHall(s, cmd); !ok || move.Side >= 0 || move.Up >= 0 || move.Buttons != cmd.Buttons || p.routeKnown {
+				t.Fatalf("expected to crouch north onto the %s exit route from %v, got %+v and %t", dest, origin, move, ok)
+			}
+		}
+	}
 }
 
 func TestBase2DeepExitStartsVerifiedDropAtEntry(t *testing.T) {

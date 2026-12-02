@@ -125,3 +125,78 @@ func interceptTime(from, to, velocity quake.Vec3, speed float64) (float64, bool)
 	}
 	return t, !math.IsInf(t, 1) && !math.IsNaN(t)
 }
+
+func (p *Planner) base3BlasterAim(s quake.Snapshot, targetID int, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	if !base3KeyRouteActive(p.World) {
+		return cmd, false
+	}
+	return p.correctCampaignBlasterAim(s, targetID, cmd, 16, 0)
+}
+
+func (p *Planner) base2UphillBlasterAim(s quake.Snapshot, targetID int, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "base2" || p.World.Goal != "reach_level_exit" ||
+		p.World.Campaign == nil || p.World.Campaign.State != "approach_exit" || !campaignOcclusionTravel(p.World) ||
+		x < 395 || x > 680 || y < 2300 || y > 2600 || math.Abs(z+231.875) > 4 {
+		return cmd, false
+	}
+	return p.correctCampaignBlasterAim(s, targetID, cmd, 24, 128)
+}
+
+func (p *Planner) bunk1GalleryBlasterAim(s quake.Snapshot, targetID int, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if !bunk1CombatFirstTrial(s) || p.World.Campaign == nil || p.World.Goal != "reach_level_exit" ||
+		x < -860 || x > -460 || y < -300 || y > -80 || math.Abs(z-24.125) > 4 {
+		return cmd, false
+	}
+	return p.correctCampaignBlasterAim(s, targetID, cmd, 24, 200)
+}
+
+// Correct a blocked blaster launch toward the same visible target. Preserve
+// the policy's movement and fire decision. Run before the movement guards.
+func (p *Planner) correctCampaignBlasterAim(s quake.Snapshot, targetID int, cmd quake.UserCmd, maxTurn, minRise float64) (quake.UserCmd, bool) {
+	g := p.World.Geometry
+	if targetID <= 0 || s.Weapon != "Blaster" || cmd.Buttons&1 == 0 || s.Ducked != (cmd.Up < 0) ||
+		!g.HasCollision() {
+		return cmd, false
+	}
+	for _, target := range s.Enemies {
+		if target.ID != targetID || target.ClearShot == nil || !*target.ClearShot {
+			continue
+		}
+		point, _ := p.projectileAim(s, target)
+		distance := quake.Distance(s.Self, point)
+		if minRise > 0 && point[2]-s.Self[2] < minRise || distance < 48 || distance > campaignCombatRadius(s) ||
+			clearCampaignBolt(g, s, cmd, distance) {
+			return cmd, false
+		}
+		adjusted := cmd
+		for i := 0; i < 2; i++ {
+			_, muzzles, _ := boltLaunchPaths(s, adjusted)
+			adjusted.Yaw = quake.YawTo(muzzles[0], point, s.DeltaAngles[1])
+			adjusted.Pitch = quake.PitchTo(muzzles[0], point, s.DeltaAngles[0])
+		}
+		yaw := float64(int16(uint16(adjusted.Yaw) - uint16(cmd.Yaw)))
+		pitch := float64(int16(uint16(adjusted.Pitch) - uint16(cmd.Pitch)))
+		turn := math.Hypot(yaw, pitch) * 360 / 65536
+		if turn < .1 || turn > maxTurn || !clearCampaignBolt(g, s, adjusted, distance) {
+			return cmd, false
+		}
+		return copyRouteMovement(adjusted, cmd, s), true
+	}
+	return cmd, false
+}
+
+func clearCampaignBolt(g *quake.MapInfo, s quake.Snapshot, cmd quake.UserCmd, distance float64) bool {
+	axis, muzzles, _ := boltLaunchPaths(s, cmd)
+	muzzle := muzzles[0]
+	end := muzzle
+	for i := range end {
+		end[i] += axis[i] * (distance - 24)
+	}
+	launch := g.TraceProjectile(s.Self, muzzle)
+	flight := g.TraceProjectile(muzzle, end)
+	return launch.Valid && !launch.StartSolid && launch.Fraction == 1 &&
+		flight.Valid && !flight.StartSolid && flight.Fraction == 1 &&
+		!g.DoorShotBlocked(s.Movers, s.Self, muzzle) && !g.DoorShotBlocked(s.Movers, muzzle, end)
+}

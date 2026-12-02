@@ -156,6 +156,7 @@ type Planner struct {
 	deathPoint                *quake.Vec3
 	machinegunBurst           machinegunBurst
 	laserEvidence             map[quake.Vec3]*laserMemory
+	base3KeyGunnerID          int
 	cornerHistory             []quake.Vec3
 	cornerEscapeTarget        quake.Vec3
 	cornerEscapeStart         quake.Vec3
@@ -253,6 +254,7 @@ func (p *Planner) setMap(name, root string) {
 	}
 	p.World = World{Map: name, Navigation: "aas_missing", GeometryStatus: "unavailable"}
 	p.laserEvidence = nil
+	p.base3KeyGunnerID = 0
 	p.campaignFinalBoss = campaignFinalBoss{}
 	p.Nav = nil
 	p.cover = nil
@@ -269,15 +271,7 @@ func (p *Planner) setMap(name, root string) {
 	p.bunk1AvoidLift = false
 	p.bunk1ExplosiveCleared = false
 	p.bunk1ForcefieldCleared = false
-	p.bunk1ForcefieldCrossed = false
-	p.bunk1ForcefieldEgressed = false
-	p.bunk1CrateRoomReached = false
-	p.bunk1CrateLiftOpened = false
-	p.bunk1DescentDoorOpened = false
-	p.bunk1DescentLanded = false
-	p.bunk1LavaBridgeCrossed = false
-	p.bunk1PoolButtonPressed = false
-	p.bunk1PoolLiftLanded = false
+	p.resetBunk1Ware1Traversal()
 	p.campaignOpenedDoors = nil
 	p.campaignDependencyRetry = 0
 	p.campaignExitOverride, p.campaignExitBlock = 0, nil
@@ -424,6 +418,10 @@ func (p *Planner) update(s quake.Snapshot, root string) {
 		p.elevator = nil
 		p.button = nil
 		p.lastProgress = time.Time{}
+		if s.Map == "bunk1" && p.campaignDestination == "ware1" && bunk1ReturnEnabled() && p.bunk1CrateRoomReached {
+			p.resetBunk1Ware1Traversal()
+			p.campaignDependency, p.campaignDependencyRetry = nil, 0
+		}
 	}
 	p.World.Snapshot = s
 	s.Pickups = append([]quake.Object(nil), s.Pickups...)
@@ -821,6 +819,9 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	if move, active := p.bunk1MainLiftRejoin(s, cmd, false); active {
 		return move
 	}
+	if move, active := p.bunk1SideHallRejoin(s, cmd); active {
+		return move
+	}
 	if move, active := p.bunk1BridgeEntryCommand(s, cmd); active {
 		return move
 	}
@@ -830,7 +831,7 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	if move, active := p.bunk1ForcefieldCross(s, cmd); active {
 		return move
 	}
-	if move, active := p.bunk1DescentCommand(s, cmd); active {
+	if move, active := p.bunk1DescentCommand(s, cmd, false); active {
 		return move
 	}
 	if move, active := p.bunk1LavaBridgeCommand(s, cmd); active {
@@ -853,6 +854,9 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	}
 	if probe, active := p.campaignUnitProbeCommand(s, cmd); active {
 		return probe
+	}
+	if move, ok := p.bunk1LeaveCrateLift(s, cmd, false); ok {
+		return move
 	}
 	if p.elevator != nil && p.routeIndex < len(p.route) && p.route[p.routeIndex].ElevatorPhase == "board" {
 		cmd = p.elevatorCommand(cmd, p.route[p.routeIndex])
@@ -1014,13 +1018,25 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	if move, ok := p.leaveBase3ReturnLift(s, cmd); ok {
 		return move
 	}
+	if move, ok := p.rejoinBase3ExitLedge(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.skirtBase3ExitCrate(s, cmd); ok {
+		return move
+	}
 	if move, ok := p.base2ShuttleStep(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.bunk1WestCrateBypass(s, cmd); ok {
 		return move
 	}
 	if move, ok := p.stepBase2ExitFlap(s, cmd); ok {
 		return move
 	}
 	if move, ok := p.rejoinBase2LowerExit(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.rejoinBase2PoolHall(s, cmd); ok {
 		return move
 	}
 	if move, ok := p.ware1LeaveShortcutLift(s, cmd); ok {
@@ -1092,7 +1108,7 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	if move, ok := p.bunk1TrainDismount(s, cmd); ok {
 		return move
 	}
-	if p.planWalkOff() || p.planNearbyWalkOff() {
+	if p.planWalkOff() || p.planBunk1GalleryWalkOff(s) || p.planNearbyWalkOff() {
 		flight, _ := p.jumpCommand(quake.UserCmd{Yaw: cmd.Yaw})
 		return flight
 	}

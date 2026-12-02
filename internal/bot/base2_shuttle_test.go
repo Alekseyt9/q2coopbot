@@ -55,6 +55,14 @@ func TestBase2ShuttleRouteAndButtons(t *testing.T) {
 	if move, ok := p.base2ShuttleStep(s, cmd); !ok || move.Up >= 0 || move.Buttons != cmd.Buttons {
 		t.Fatalf("expected a crouched rejoin step from the observed return pocket, got %+v", move)
 	}
+	s.Ducked, s.PMFlags = true, 5
+	for _, origin := range []quake.Vec3{{291.875, -857.125, 24.125}, {288.875, -696.25, 24.125}} {
+		s.Self, p.routeKnown = origin, true
+		if move, ok := p.base2ShuttleStep(s, cmd); !ok || move.Forward >= 0 || move.Up >= 0 || move.Buttons != cmd.Buttons || p.routeKnown {
+			t.Fatalf("expected to crouch west off the shuttle hallway lip at %v, got %+v and %t", origin, move, ok)
+		}
+	}
+	s.Ducked, s.PMFlags = false, 4
 	for _, model := range []int{54, 55, 56, 57, 59} {
 		s.Movers = append(s.Movers, quake.Mover{ID: model, Model: model, Solid: 31, SolidKnown: true})
 	}

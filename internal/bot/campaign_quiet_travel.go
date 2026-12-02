@@ -109,12 +109,21 @@ func campaignOcclusionTravel(w World) bool {
 		return false
 	}
 	if s.Map == "base3" {
-		return base3KeyRouteActive(w) || w.Campaign.State == "activate_base3_key_gate" ||
+		return base3KeyRouteActive(w) || base3OpenedKeyExit(w) || w.Campaign.State == "activate_base3_key_gate" ||
 			w.Campaign.State == "clear_base3_key_lasers" ||
 			w.Campaign.Dependency != nil && w.Campaign.Dependency.Activation.Trigger.Model == 45
 	}
-	return s.Map == "base2" && w.Campaign.State == "approach_exit" && w.Campaign.Exit != nil &&
-		w.Campaign.Exit.Destination == "base3$base2b"
+	if s.Map != "base2" || w.Campaign.Exit == nil {
+		return false
+	}
+	switch w.Campaign.State {
+	case "approach_exit":
+		return w.Campaign.Exit.Destination == "base3$base2b"
+	case "release_base2_shuttle_doors", "approach_base2_shuttle":
+		return w.Campaign.Exit.Model == 54
+	default:
+		return false
+	}
 }
 
 func campaignTargetsOccluded(s quake.Snapshot) bool {

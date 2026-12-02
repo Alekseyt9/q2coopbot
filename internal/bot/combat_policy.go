@@ -115,6 +115,13 @@ func (c *Client) combatCommand(o policy.Observation, now time.Time) (quake.UserC
 		sel.Fallback = "setup_or_harness_override"
 		return rules()
 	}
+	snapshot := c.planner.World.Snapshot
+	if b.campaignEvaluation && b.mode == "learned" && c.planner.campaignActive(snapshot) && isHandGrenade(snapshot.Weapon) {
+		// The native hand grenade fires on release. Let the sampled throw
+		// guard own the cycle even when a new enemy activates learned combat.
+		sel.Fallback = "campaign_hand_grenade_cycle"
+		return rules()
+	}
 	grace := combatOcclusionFrames
 	if p, ok := b.provider.(*policy.PPO); ok && p.UsesThreatMemory() {
 		grace = policy.ThreatMemoryFrames
@@ -185,6 +192,12 @@ func (c *Client) combatCommand(o policy.Observation, now time.Time) (quake.UserC
 		if aimed, ok := c.planner.base3BlasterAim(c.planner.World.Snapshot, a.TargetEntity, limited); ok {
 			limited = aimed
 			changes = append(changes, policy.Intervention{Component: "aim", Reason: "base3_blaster_clear_launch"})
+		} else if aimed, ok := c.planner.base2UphillBlasterAim(c.planner.World.Snapshot, a.TargetEntity, limited); ok {
+			limited = aimed
+			changes = append(changes, policy.Intervention{Component: "aim", Reason: "base2_blaster_uphill_launch"})
+		} else if aimed, ok := c.planner.bunk1GalleryBlasterAim(c.planner.World.Snapshot, a.TargetEntity, limited); ok {
+			limited = aimed
+			changes = append(changes, policy.Intervention{Component: "aim", Reason: "bunk1_blaster_gallery_launch"})
 		}
 	}
 	if focused {

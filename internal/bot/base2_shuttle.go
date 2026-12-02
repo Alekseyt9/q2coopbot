@@ -72,6 +72,9 @@ func (p *Planner) base2ShuttleStep(s quake.Snapshot, cmd quake.UserCmd) (quake.U
 	anchor := quake.Vec3{596, -1888, 24.125}
 	switch d.State {
 	case "release_base2_shuttle_doors":
+		if move, ok := p.leaveBase2ShuttleLedge(s, cmd); ok {
+			return move, true
+		}
 		// Combat near the return spawn can leave U1 under a low brush just
 		// outside the AAS. Rejoin the hallway before routing to the shuttle.
 		entry := quake.Vec3{-64, -836, 8.125}
@@ -131,4 +134,32 @@ func (p *Planner) base2ShuttleStep(s quake.Snapshot, cmd quake.UserCmd) (quake.U
 		break
 	}
 	return cmd, false
+}
+
+// Combat can push the player onto the 16-unit lip under a low ceiling.
+// Crouch west onto the connected hallway floor before resuming the route.
+func (p *Planner) leaveBase2ShuttleLedge(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	if p.World.Goal != "reach_level_exit" || !s.Ducked || s.Health <= 0 || p.Nav == nil ||
+		math.Abs(s.Self[2]-24.125) > 1 || s.Self[0] < 284 || s.Self[0] > 296 ||
+		s.Self[1] < -876 || s.Self[1] > -683 {
+		return cmd, false
+	}
+	area := p.Nav.ExactAreaFor(s.Self)
+	if area != 2124 && area != 2561 {
+		return cmd, false
+	}
+	landing := quake.Vec3{s.Self[0] - 12, s.Self[1], 8.125}
+	if _, ok := p.campaignDependencyNavigator(s).Route(landing, quake.Vec3{596, -1888, 24.125}); !ok {
+		return cmd, false
+	}
+	move := worldMove(cmd, s, -1, 0, 100, cmd.Buttons&1 != 0)
+	move.Up = -200
+	probe := move
+	probe.Msec = max(100, move.Msec)
+	if !p.ware1GroundMoveClear(s, probe, p.campaignDoorMovers(s)) {
+		return cmd, false
+	}
+	p.routeKnown = false
+	p.World.Command.MoveSource = "base2_shuttle_ledge_rejoin"
+	return move, true
 }
