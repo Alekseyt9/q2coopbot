@@ -323,6 +323,11 @@ func (c *Client) handle(packet []byte) {
 		c.inventoryWatch = inventoryWatch{}
 		c.testCombatGo = false
 		c.seenCommands = map[string]bool{}
+		if e == nil && c.decoder.PlayerNumber == 0 && c.combatControl.campaignEvaluation &&
+			c.planner.campaignCinematicExpected(c.decoder.LevelName) {
+			_ = c.command(fmt.Sprintf("nextserver %d", c.spawncount))
+			return
+		}
 		command := fmt.Sprintf("configstrings %d 0", c.spawncount)
 		c.seenCommands["cmd "+command] = true
 		_ = c.command(command)
@@ -1188,6 +1193,12 @@ func (c *Client) run(ctx context.Context) error {
 				}
 			}
 			if c.combatControl.campaignEvaluation {
+				if !safetyStop && !holdPosition && !c.idle {
+					cmd = c.planner.ware1TrackEdgeBrake(c.planner.World.Snapshot, cmd)
+					if directCombat {
+						cmd = c.planner.bunk1WarehouseLandingBrake(c.planner.World.Snapshot, cmd)
+					}
+				}
 				cmd = c.planner.guardBunk1ExplosiveShot(c.planner.World.Snapshot, cmd)
 				cmd = c.planner.guardBunk1DelayedBarrelShot(c.planner.World.Snapshot, cmd)
 			}

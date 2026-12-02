@@ -164,7 +164,8 @@ func (c *Client) combatCommand(o policy.Observation, now time.Time) (quake.UserC
 	}
 	if b.campaignEvaluation && b.mode == "learned" &&
 		(os.Getenv("Q2_CAMPAIGN_QUIET_TRAVEL") == "1" ||
-			bunk1CombatFirstTrial(c.planner.World.Snapshot) || ware1CubeTrial(c.planner.World.Snapshot)) &&
+			bunk1CombatFirstTrial(c.planner.World.Snapshot) || ware1CubeTrial(c.planner.World.Snapshot) ||
+			c.planner.World.Snapshot.Map == "ware2") &&
 		c.quietTravel.ready(c.planner.World, o.Identity.Life) {
 		sel.Fallback = "quiet_campaign_navigation"
 		sel.ElapsedUS = time.Since(start).Microseconds()

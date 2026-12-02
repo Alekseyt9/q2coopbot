@@ -82,6 +82,18 @@ func (p *Planner) elevatorCommand(cmd quake.UserCmd, board quake.Waypoint) quake
 	inside := s.Self[0] > model.Min[0]+mover.Origin[0]+12 && s.Self[0] < model.Max[0]+mover.Origin[0]-12 &&
 		s.Self[1] > model.Min[1]+mover.Origin[1]+12 && s.Self[1] < model.Max[1]+mover.Origin[1]-12
 	bottom := mover.Origin[2] <= model.Origin[2]-float64(board.Rise)+16
+	if ware1CubeTrial(s) && ride.model == 96 && bottom && s.OnGround &&
+		(ride.stage == "exit" || ride.stage == "landing_probe" || ride.stage == "landing_unconfirmed") &&
+		math.Abs(s.Self[2]-ride.gate[2]) <= 24 && elevatorHullClear(s.Self, model, mover.Origin) &&
+		p.Nav != nil && p.Nav.ExactAreaFor(s.Self) > 0 {
+		// Combat can push the bot back down after it has left the upper
+		// platform. Route from the lower floor instead of probing the old exit.
+		p.elevator = nil
+		p.routeKnown = false
+		p.World.Elevator = "replan_from_lower_floor"
+		log.Printf("elevator model=%d replan from lower floor map=%s frame=%d", ride.model, s.Map, s.Frame)
+		return cmd
+	}
 	if route, ok := p.ware1CubeLiftLandingRoute(s, ride, model, *mover); ok {
 		p.completeElevator(cmd, ride, s)
 		p.route, p.routeOK, p.routeIndex = route, true, 0

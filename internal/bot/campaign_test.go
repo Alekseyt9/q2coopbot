@@ -40,6 +40,29 @@ func TestCampaignExitSelectionAndActualMapCompletion(t *testing.T) {
 	}
 }
 
+func TestCampaignExitThroughCinematic(t *testing.T) {
+	g := &quake.MapInfo{
+		Models:   []quake.BSPModel{{}, {Min: quake.Vec3{100, 0, -24}, Max: quake.Vec3{160, 64, 64}}},
+		Entities: []quake.MapEntity{{Class: "trigger_changelevel", Model: 1, Map: "eou2_.cin+*jail1"}},
+	}
+	p := &Planner{Campaign: true, CampaignRoute: []string{"ware2", "jail1"}, World: World{Geometry: g}}
+	s := quake.Snapshot{Map: "ware2", Self: quake.Vec3{80, 32, 0}, Health: 100}
+	if _, ok := p.campaignGoal(s); !ok || p.campaignDestination != "jail1" ||
+		!p.campaignCinematicExpected("eou2_.cin") || p.campaignCinematicExpected("other.cin") {
+		t.Fatal("declared cinematic exit was not resolved", p.World.Campaign)
+	}
+	if _, endsUnit := campaignExitDestination("eou2_.cin+*jail1"); !endsUnit {
+		t.Fatal("lost the unit boundary")
+	}
+	if p.campaignRouteIndex != 0 {
+		t.Fatal("route advanced before observing the destination")
+	}
+	s.Map = "jail1"
+	if _, ok := p.campaignGoal(s); ok || p.campaignRouteIndex != 1 || p.campaignCinematicExpected("eou2_.cin") {
+		t.Fatal("route did not clear the cinematic after observing jail1", p.World.Campaign)
+	}
+}
+
 func TestCampaignBase1HatchAndContact(t *testing.T) {
 	root := os.Getenv("Q2_SEARCH_SCAN_ROOT")
 	if root == "" {

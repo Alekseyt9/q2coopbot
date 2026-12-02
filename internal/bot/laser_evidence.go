@@ -16,6 +16,7 @@ type laserMemory struct {
 	pendingSelf  quake.Vec3
 	offUntil     int
 	lastOn       int
+	ware1FuseOff bool
 }
 
 func sameNearbyMovers(a, b []quake.Mover, self, emitter quake.Vec3) bool {
@@ -84,6 +85,7 @@ func (p *Planner) observeLasers(previous, s quake.Snapshot) {
 	if p.laserEvidence == nil {
 		p.laserEvidence = make(map[quake.Vec3]*laserMemory)
 	}
+	fuseTransition := p.ware1FuseLaserTransition(previous, s)
 	for _, origin := range p.World.Geometry.StaticLethalLaserOrigins() {
 		continuous := previous.Map == s.Map && previous.Frame > 0 && s.Frame == previous.Frame+1 &&
 			previous.Suppressed == 0 && s.Suppressed == 0 && sameNearbyMovers(previous.Movers, s.Movers, s.Self, origin)
@@ -100,8 +102,12 @@ func (p *Planner) observeLasers(previous, s quake.Snapshot) {
 		reason := "unstable_view"
 		if _, on := beamAt(s.Beams, origin); on {
 			memory.pendingFrame, memory.offUntil, memory.lastOn = 0, 0, s.Frame
+			memory.ware1FuseOff = false
 			state = "on"
 			reason = "network_beam"
+		} else if fuseTransition[origin] || memory.ware1FuseOff {
+			memory.ware1FuseOff = true
+			state, reason = "off", "ware1_fuse_relay"
 		} else if stable && memory.pendingFrame == previous.Frame && quake.Distance(memory.pendingSelf, s.Self) < 4 {
 			memory.pendingFrame = 0
 			memory.offUntil = s.Frame + 6
@@ -130,9 +136,42 @@ func (p *Planner) observeLasers(previous, s quake.Snapshot) {
 func (p *Planner) laserOffOrigins(frame int) []quake.Vec3 {
 	var off []quake.Vec3
 	for origin, memory := range p.laserEvidence {
-		if memory.offUntil >= frame && memory.offUntil > 0 {
+		if memory.ware1FuseOff || memory.offUntil >= frame && memory.offUntil > 0 {
 			off = append(off, origin)
 		}
 	}
 	return off
+}
+
+// The fuse's one-shot pickup fires a delayed relay. In the native corridor,
+// all of its beams disappear together while the bot is still beside them.
+func (p *Planner) ware1FuseLaserTransition(previous, s quake.Snapshot) map[quake.Vec3]bool {
+	if !ware1CubeTrial(s) || !p.ware1Cubes.fusePicked || previous.Map != s.Map ||
+		previous.Frame+1 != s.Frame || previous.Suppressed != 0 || s.Suppressed != 0 ||
+		len(previous.Beams) == 0 || len(s.Beams) >= len(previous.Beams) {
+		return nil
+	}
+	g := p.World.Geometry
+	sources := 0
+	fuseRelay := false
+	removed := make(map[quake.Vec3]bool)
+	for _, e := range g.Entities {
+		if e.Target == "t290" {
+			sources++
+			fuseRelay = e.Class == "trigger_relay" && e.TargetName == "t287"
+		}
+		if e.Class != "target_laser" || e.TargetName != "t290" || e.SpawnFlags&1 == 0 {
+			continue
+		}
+		beam, wasOn := beamAt(previous.Beams, e.Origin)
+		_, stillOn := beamAt(s.Beams, e.Origin)
+		if !wasOn || stillOn || (s.DeltaFrame > 0 && !removedID(s.RemovedEntities, beam.ID)) {
+			return nil
+		}
+		removed[e.Origin] = true
+	}
+	if sources != 1 || !fuseRelay || len(removed) != 8 {
+		return nil
+	}
+	return removed
 }

@@ -14,11 +14,37 @@ func (m *MapInfo) initStaticLasers() {
 		return
 	}
 	for _, e := range m.Entities {
-		if e.Class != "target_laser" || e.SpawnFlags&1 == 0 || e.Target != "" || e.Damage < 50 {
+		if e.Class != "target_laser" || e.SpawnFlags&1 == 0 || e.Damage < 50 {
 			continue
 		}
 		yaw, pitch := e.Angles[1]*math.Pi/180, e.Angles[0]*math.Pi/180
 		direction := Vec3{math.Cos(pitch) * math.Cos(yaw), math.Cos(pitch) * math.Sin(yaw), -math.Sin(pitch)}
+		if e.Target != "" {
+			// A path corner is a stationary point. Other targets can move,
+			// so their authored position cannot establish a static beam.
+			var target *MapEntity
+			for i := range m.Entities {
+				candidate := &m.Entities[i]
+				if candidate.TargetName != e.Target {
+					continue
+				}
+				if candidate.Class != "path_corner" || target != nil {
+					target = nil
+					break
+				}
+				target = candidate
+			}
+			if target == nil {
+				continue
+			}
+			length := Distance(target.Origin, e.Origin)
+			if length < 1 {
+				continue
+			}
+			for axis := range direction {
+				direction[axis] = (target.Origin[axis] - e.Origin[axis]) / length
+			}
+		}
 		full := Vec3{e.Origin[0] + 2048*direction[0], e.Origin[1] + 2048*direction[1], e.Origin[2] + 2048*direction[2]}
 		length := 2048.0
 		if !m.ClearShot(e.Origin, full) {

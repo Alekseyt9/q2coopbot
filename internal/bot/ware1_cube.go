@@ -48,7 +48,8 @@ func (p *Planner) requestWare1CubeLift(s quake.Snapshot, platform quake.Mover) b
 }
 
 func (p *Planner) ware1CubeLiftLandingRoute(s quake.Snapshot, ride *elevatorRide, model quake.BSPModel, mover quake.Mover) ([]quake.Waypoint, bool) {
-	if !ware1CubeTrial(s) || (ride.model != 85 && ride.model != 96) || !s.OnGround || p.Nav == nil || p.World.Geometry == nil ||
+	returnLift := ride.model == 76 && p.ware1Cubes.flagPicked
+	if !ware1CubeTrial(s) || (ride.model != 85 && ride.model != 96 && !returnLift) || !s.OnGround || p.Nav == nil || p.World.Geometry == nil ||
 		(ride.stage != "exit" && ride.stage != "landing_probe" && ride.stage != "landing_unconfirmed") ||
 		math.Abs(s.Self[2]-ride.exit[2]) > 8 || quake.Horizontal(s.Self, ride.exit) > 100 ||
 		!elevatorHullClear(s.Self, model, mover.Origin) || p.Nav.ExactAreaFor(s.Self) <= 0 {
@@ -84,6 +85,12 @@ type ware1CubeProgress struct {
 	floorDoorActivated     bool
 	trainBankReached       bool
 	trainActivated         bool
+	secondCubeRaised       bool
+	secondCubePicked       bool
+	trackLadderClimbed     bool
+	thirdCubePicked        bool
+	storageHoistsStarted   bool
+	storageHoistExited     bool
 }
 
 func (p *Planner) ware1CubeGoal() (quake.Vec3, bool) {
@@ -103,7 +110,25 @@ func (p *Planner) ware1CubeGoal() (quake.Vec3, bool) {
 			}
 		}
 	}
-	if progress.floorDoorActivated {
+	if progress.trackLadderClimbed && !progress.thirdCubePicked {
+		progress.thirdCubePicked = progress.observePickup(s, ware1ThirdCubeLip)
+	}
+	if progress.thirdCubePicked && !progress.storageHoistsStarted && s.Self[2] < -275 {
+		for _, mover := range s.Movers {
+			if mover.Model == 40 && mover.Origin != (quake.Vec3{}) {
+				progress.storageHoistsStarted = true
+				break
+			}
+		}
+		if !progress.storageHoistsStarted {
+			return ware1HoistButtonApproach, p.Nav.ExactAreaFor(ware1HoistButtonApproach) > 0
+		}
+	}
+	if progress.storageHoistsStarted && !progress.storageHoistExited &&
+		s.Self[2] < -260 && p.Nav.ExactAreaFor(ware1HoistStaging) > 0 {
+		return ware1HoistStaging, true
+	}
+	if progress.floorDoorActivated && !progress.thirdCubePicked {
 		// The gate to the east is opened from its far side. Approach
 		// the supply train room from the conveyor entrance to the south.
 		if s.OnGround && s.Self[1] < -2171 && math.Abs(s.Self[2]+199.875) < 4 {
@@ -112,6 +137,29 @@ func (p *Planner) ware1CubeGoal() (quake.Vec3, bool) {
 		goal := ware1TrainEntrance
 		if progress.trainActivated {
 			goal = ware1CubeConsole
+			for _, item := range s.Pickups {
+				if item.Class == "item_keys" && quake.Distance(item.Origin, ware1RaisedCube) < 4 {
+					progress.secondCubeRaised = true
+					break
+				}
+			}
+			if progress.secondCubeRaised && !progress.secondCubePicked {
+				progress.secondCubePicked = progress.observePickup(s, ware1RaisedCube)
+			}
+			if progress.secondCubePicked {
+				if s.OnGround && s.Self[0] > 128 && s.Self[0] < 192 &&
+					s.Self[1] > -1965 && math.Abs(s.Self[2]+103.875) < 4 {
+					progress.trackLadderClimbed = true
+				}
+				if progress.trackLadderClimbed {
+					return ware1ThirdCubeLip, p.Nav.ExactAreaFor(ware1ThirdCubeLip) > 0
+				}
+				// The second cube's relay disables the live-track damage.
+				return ware1TrackSwitch, p.Nav.ExactAreaFor(ware1TrackSwitch) > 0
+			}
+			if progress.secondCubeRaised {
+				return ware1RaisedCube, true
+			}
 		} else if progress.trainBankReached {
 			goal = ware1TrainConsole
 		}
@@ -252,10 +300,11 @@ func (p *Planner) ware1GroundMoveClear(s quake.Snapshot, move quake.UserCmd, mov
 	end := s.Self
 	end[0] += prediction.Displacement[0]
 	end[1] += prediction.Displacement[1]
-	path := g.TracePlayerWithEntities(s.Self, end, false, movers, s.CollisionBodies)
+	ducked := move.Up < 0
+	path := g.TracePlayerWithEntities(s.Self, end, ducked, movers, s.CollisionBodies)
 	foot := end
-	foot[2] -= 18
-	support := g.TracePlayerWithEntities(end, foot, false, movers, nil)
+	foot[2] -= 18.5 // Include the BSP clip and network snapping margin.
+	support := g.TracePlayerWithEntities(end, foot, ducked, movers, nil)
 	return path.Valid && !path.StartSolid && path.Fraction == 1 &&
 		support.Valid && !support.StartSolid && support.Fraction < 1 && support.Normal[2] >= .7
 }
@@ -316,7 +365,11 @@ func (p *Planner) ware1FloorDoorDependency(s quake.Snapshot) *CampaignDependency
 
 func (p *Planner) ware1CubeRoute(s quake.Snapshot, goal quake.Vec3) ([]quake.Waypoint, bool) {
 	if !ware1CubeTrial(s) || p.Nav == nil || p.World.Geometry == nil ||
-		p.World.Campaign == nil || p.World.Campaign.State != "collect_ware1_power_cube" {
+		p.World.Campaign == nil {
+		return nil, false
+	}
+	state := p.World.Campaign.State
+	if state != "collect_ware1_power_cube" && (state != "approach_exit" || !p.ware1Cubes.flagPicked) {
 		return nil, false
 	}
 	// The shortest AAS path crosses a one-way shortcut. Its trigger stays
@@ -342,6 +395,193 @@ func (p *Planner) ware1CubeRoute(s quake.Snapshot, goal quake.Vec3) ([]quake.Way
 		return nil, false
 	}
 	return p.campaignNavigatorAvoiding(blockers, 0).Route(s.Self, goal)
+}
+
+func ware1ReturnDoorPair(s quake.Snapshot, d *CampaignDependency) bool {
+	return ware1CubeTrial(s) && (d.DoorModel == 78 && d.Activation.Trigger.Model == 29 ||
+		d.DoorModel == 106 && d.Activation.Trigger.Model == 104)
+}
+
+func (p *Planner) ware1ReturnDoorDependency(s quake.Snapshot) *CampaignDependency {
+	g := p.World.Geometry
+	if !ware1CubeTrial(s) || !p.ware1Cubes.flagPicked || g == nil || p.Nav == nil ||
+		p.World.Campaign == nil || p.World.Campaign.State != "approach_exit" ||
+		s.Frame < p.campaignDependencyRetry {
+		return nil
+	}
+	var pair, gate, airlock quake.Mover
+	pairOpen := false
+	for _, mover := range s.Movers {
+		if (mover.Model == 78 || mover.Model == 88) && mover.Origin != (quake.Vec3{}) {
+			pairOpen = true
+		}
+		if mover.Model == 78 {
+			pair = mover
+		}
+		if mover.Model == 89 && mover.Origin == (quake.Vec3{}) &&
+			quake.Distance(s.Self, quake.Vec3{-1088, 276, -103.875}) < 200 {
+			gate = mover
+		}
+		if mover.Model == 106 && mover.Origin == (quake.Vec3{}) &&
+			s.Self[0] > -1752 && quake.Distance(s.Self, quake.Vec3{-1738, 317, -103.875}) < 100 {
+			airlock = mover
+		}
+	}
+	leaf, expectedButton := pair, 29
+	if pairOpen || pair.Model == 0 {
+		leaf, expectedButton = gate, 75
+	}
+	if leaf.Model == 0 {
+		leaf, expectedButton = airlock, 104
+	}
+	if leaf.Model == 0 {
+		return nil
+	}
+	button, action, ok := g.ButtonForDoor(leaf.Model)
+	if !ok || action != "touch" || button.Model != expectedButton {
+		return nil
+	}
+	activation := quake.Activation{
+		Trigger: button, Chain: g.ButtonDoorChain(button.Model, leaf.Model),
+	}
+	if leaf.Model == 106 {
+		// The panel is recessed beside a corner. The generic candidate
+		// points miss the reachable strip on its eastern side.
+		goal := quake.Vec3{-1696, 224, -103.875}
+		if !g.PlayerMoveClear(goal, quake.Vec3{-1709, 224, goal[2]}) ||
+			p.Nav.ExactAreaFor(goal) <= 0 {
+			return nil
+		}
+		return &CampaignDependency{
+			State: "approach_activation", DoorModel: leaf.Model, Activation: activation, Goal: goal,
+			initial: leaf.Origin, started: s.Frame,
+			ProbeFrom: quake.Vec3{-1744, 320, -103.875}, ProbeTo: quake.Vec3{-1812, 320, -103.875},
+		}
+	}
+	d := p.campaignTouchButtonDependency(s, leaf, activation, true)
+	if d == nil {
+		return nil
+	}
+	if leaf.Model == 78 {
+		d.ProbeFrom = quake.Vec3{-316, 128, -103.875}
+		d.ProbeTo = quake.Vec3{-390, 128, -103.875}
+	} else {
+		d.ProbeFrom = quake.Vec3{-1080, 256, -103.875}
+		d.ProbeTo = quake.Vec3{-1155, 256, -103.875}
+	}
+	return d
+}
+
+func (p *Planner) confirmWare1ReturnDoors(s quake.Snapshot, d *CampaignDependency) bool {
+	if !ware1ReturnDoorPair(s, d) {
+		return false
+	}
+	negative, positive, axis := 78, 88, 1
+	if d.DoorModel == 106 {
+		negative, positive, axis = 106, 105, 2
+	}
+	var lower, upper quake.Mover
+	for _, mover := range s.Movers {
+		switch {
+		case mover.Model == negative && mover.Origin[axis] < 0:
+			lower = mover
+		case mover.Model == positive && mover.Origin[axis] > 0:
+			upper = mover
+		}
+	}
+	if d.DoorModel == 106 {
+		return lower.Model != 0 && upper.Model != 0 && s.Self[0] <= -1802 &&
+			math.Abs(s.Self[1]-320) < 52
+	}
+	if lower.Model == 0 || upper.Model == 0 ||
+		!p.campaignDependencyPassable(s, d, lower) || !p.campaignDependencyPassable(s, d, upper) {
+		return false
+	}
+	p.rememberCampaignDoor(lower)
+	p.rememberCampaignDoor(upper)
+	return true
+}
+
+func (p *Planner) ware1EnterReturnAirlock(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if p.World.Geometry == nil || !s.OnGround || s.Health <= 0 || campaignConfirmedThreat(s) ||
+		p.jump != nil || p.elevator != nil || x < -1812 || x > -1710 ||
+		math.Abs(y-320) > 46 || z < -106 || z > -94 {
+		return cmd, false
+	}
+	upper, lower := false, false
+	for _, mover := range s.Movers {
+		upper = upper || mover.Model == 105 && mover.Origin[2] >= 55
+		lower = lower || mover.Model == 106 && mover.Origin[2] <= -55
+	}
+	if !upper || !lower {
+		return cmd, false
+	}
+	// The lowered leaf leaves a small sill. Cross during the open
+	// interval using the same hull and step checks as other short moves.
+	move := worldMove(cmd, s, -1812-x, 320-y, 110, false)
+	probe := move
+	probe.Msec = 100
+	if !p.ware1GroundMoveClear(s, probe, s.Movers) && !p.ware1StepUpClear(s, probe) {
+		return cmd, false
+	}
+	return move, true
+}
+
+func (p *Planner) ware1LeaveReturnAirlock(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if !ware1CubeTrial(s) || !p.ware1Cubes.flagPicked || p.World.Geometry == nil ||
+		!s.OnGround || s.Health <= 0 || campaignConfirmedThreat(s) ||
+		x < -1900 || x > -1811 || y < 207 || y > 350 || z < 22 || z > 33 {
+		return cmd, false
+	}
+	upper, lower := false, false
+	for _, mover := range s.Movers {
+		upper = upper || mover.Model == 108 && mover.Origin[2] >= 55
+		lower = lower || mover.Model == 107 && mover.Origin[2] <= -55
+	}
+	if !upper || !lower {
+		return cmd, false
+	}
+	targetY := 200.0
+	if y > 290 && math.Abs(x+1856) > 4 {
+		// The raised platform has side walls. Align before turning
+		// toward the outer opening.
+		targetY = y
+	}
+	move := worldMove(cmd, s, -1856-x, targetY-y, min(110, 10*math.Hypot(x+1856, targetY-y)), false)
+	probe := move
+	probe.Msec = 100
+	if !p.ware1GroundMoveClear(s, probe, s.Movers) && !p.ware1StepUpClear(s, probe) {
+		return cmd, false
+	}
+	// The AAS has no connection from the upper airlock platform.
+	// Refresh it once the outer sill has been crossed.
+	if y < 230 {
+		p.routeKnown = false
+	}
+	p.World.Command.MoveSource = "ware1_return_airlock_exit"
+	return move, true
+}
+
+func (p *Planner) ware1ReturnStairs(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if !ware1CubeTrial(s) || !p.ware1Cubes.flagPicked || p.World.Geometry == nil ||
+		!s.OnGround || s.Health <= 0 || campaignConfirmedThreat(s) ||
+		x < -978 || x > -665 || math.Abs(y-768) > 24 || z < -26 || z > 148 {
+		return cmd, false
+	}
+	// Each tread descends by one native step. The AAS lists a point
+	// before the edge and another below it, where generic drop planning
+	// can reject the descent if the player is still supported by the lip.
+	move := worldMove(cmd, s, -986-x, 768-y, 85, false)
+	probe := move
+	probe.Msec = 100
+	if !p.ware1GroundMoveClear(s, probe, s.Movers) {
+		return cmd, false
+	}
+	p.World.Command.MoveSource = "ware1_return_stairs"
+	return move, true
 }
 
 func (p *Planner) ware1ShortcutDependency(s quake.Snapshot) *CampaignDependency {
@@ -436,6 +676,62 @@ func (p *Planner) ware1ButtonLedgeRejoin(s quake.Snapshot, cmd quake.UserCmd) (q
 
 func ware1ButtonCrate(s quake.Snapshot) bool {
 	return quake.Distance(s.Self, quake.Vec3{-1224, -119.875, 24.125}) <= 4
+}
+
+func (p *Planner) ware1ClimbButtonCrateNose(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	g := p.World.Geometry
+	if !ware1CubeTrial(s) || p.ware1Cubes.fusePicked || g == nil || p.Nav == nil ||
+		p.World.Goal != "reach_level_exit" || s.Health <= 0 || campaignConfirmedThreat(s) {
+		return cmd, false
+	}
+	var target quake.Vec3
+	switch {
+	case math.Abs(x+1224) <= 10 && y <= -88 && y >= -116 && z >= -9 && z <= 26:
+		target = quake.Vec3{-1224, -119.875, 24.125}
+	case math.Abs(x+1224) <= 20 && y <= -174 && y >= -194 && z >= 54 && z <= 90:
+		d := p.campaignDependency
+		if d == nil || d.DoorModel != 95 || d.ButtonMoved {
+			return cmd, false
+		}
+		target = quake.Vec3{-1224, -198, 88.125}
+	default:
+		return cmd, false
+	}
+	if p.Nav.ExactAreaFor(target) <= 0 {
+		return cmd, false
+	}
+	move := worldMove(cmd, s, target[0]-x, target[1]-y, min(140, quake.Horizontal(s.Self, target)*10), false)
+	if z < target[2]-2 || !s.OnGround {
+		// Native air movement clips against the crate face until the hull
+		// clears its edge. Check the vertical space and the landing shelf.
+		above := quake.Vec3{x, y, target[2] + 1}
+		over := quake.Vec3{target[0], target[1], above[2]}
+		climb := g.TracePlayerWithEntities(s.Self, above, false, s.Movers, s.CollisionBodies)
+		cross := g.TracePlayerWithEntities(above, over, false, s.Movers, s.CollisionBodies)
+		if !climb.Valid || climb.StartSolid || climb.Fraction < 1 ||
+			!cross.Valid || cross.StartSolid || cross.Fraction < 1 {
+			return cmd, false
+		}
+		move.Up = 200
+		if s.OnGround && s.PMStateKnown && s.PMFlags&2 != 0 {
+			move.Forward, move.Side, move.Up = 0, 0, 0
+		}
+	} else {
+		probe := move
+		probe.Msec = 100
+		// Native step-slide can report the jump's upward velocity on
+		// the first grounded frame on top of the crate.
+		s.SelfVelocity[2] = 0
+		if !p.ware1GroundMoveClear(s, probe, s.Movers) {
+			return cmd, false
+		}
+		// The lower shelf can have an outgoing route that turns back.
+		// Recompute from the upper shelf before issuing ordinary movement.
+		p.routeKnown = false
+	}
+	p.World.Command.MoveSource = "ware1_button_crate_nose"
+	return move, true
 }
 
 func (p *Planner) ware1ReleaseCrateJump(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {

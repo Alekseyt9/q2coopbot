@@ -51,6 +51,7 @@ type Planner struct {
 	exitPreparation           *ExitPreparation
 	campaignMap               string
 	campaignDestination       string
+	campaignTransition        string
 	Campaign                  bool
 	CampaignNextMap           string
 	CampaignLeader            bool
@@ -59,6 +60,7 @@ type Planner struct {
 	campaignRouteIndex        int
 	campaignDependency        *CampaignDependency
 	ware1Cubes                ware1CubeProgress
+	bunk1Warehouse            bunk1WarehouseProgress
 	bunk1AvoidLift            bool
 	bunk1ExplosiveCleared     bool
 	bunk1ForcefieldCleared    bool
@@ -259,6 +261,7 @@ func (p *Planner) setMap(name, root string) {
 	p.exitPreparation = nil
 	p.campaignDependency = nil
 	p.ware1Cubes = ware1CubeProgress{}
+	p.bunk1Warehouse = bunk1WarehouseProgress{}
 	p.bunk1AvoidLift = false
 	p.bunk1ExplosiveCleared = false
 	p.bunk1ForcefieldCleared = false
@@ -993,6 +996,9 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	if move, ok := p.ware1LeaveShortcutLift(s, cmd); ok {
 		return move
 	}
+	if move, ok := p.ware1ClimbButtonCrateNose(s, cmd); ok {
+		return move
+	}
 	if move, ok := p.touchWare1Fuse(s, cmd); ok {
 		return move
 	}
@@ -1000,6 +1006,51 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 		return move
 	}
 	if move, ok := p.ware1CubeConsoleCommand(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.ware1RaisedCubeCommand(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.ware1LeaveRaisedCube(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.ware1TrackDrop(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.ware1TrackUnderpass(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.ware1TrackLadder(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.ware1TouchThirdCube(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.ware1CubeVent(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.ware1VentGrill(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.ware1StorageHatchButton(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.ware1StorageLowerLift(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.ware1StorageHoistButton(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.ware1StorageCargoHoist(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.ware1ReturnStairs(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.ware1LeaveReturnAirlock(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.bunk1WarehouseLiftMove(s, cmd); ok {
 		return move
 	}
 	if p.planWalkOff() || p.planNearbyWalkOff() {

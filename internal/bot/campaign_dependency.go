@@ -119,7 +119,10 @@ func (p *Planner) discoverCampaignDependency(s quake.Snapshot, dx, dy float64) {
 func (p *Planner) campaignDependencyGoal(s quake.Snapshot) (quake.Vec3, bool, bool) {
 	d := p.campaignDependency
 	if d == nil {
-		d = p.bunk1ReturnDependency(s)
+		d = p.ware1ReturnDoorDependency(s)
+		if d == nil {
+			d = p.bunk1ReturnDependency(s)
+		}
 		if d == nil {
 			d = p.bunk1WallButtonOnRoute(s)
 		}
@@ -144,7 +147,7 @@ func (p *Planner) campaignDependencyGoal(s quake.Snapshot) (quake.Vec3, bool, bo
 	explosiveCleared := d.DoorModel == 93 && confirmBunk1SolidGone(s, d)
 	forcefieldCleared := d.DoorModel == 139 && bunk1ReturnEnabled() && confirmBunk1SolidGone(s, d)
 	routeButtonActivated := p.bunk1RouteButtonConfirmed(s, d)
-	if p.confirmBunk1DoorPair(s, d) || explosiveCleared || forcefieldCleared || routeButtonActivated {
+	if p.confirmBunk1DoorPair(s, d) || p.confirmWare1ReturnDoors(s, d) || explosiveCleared || forcefieldCleared || routeButtonActivated {
 		p.bunk1ExplosiveCleared = p.bunk1ExplosiveCleared || explosiveCleared
 		p.bunk1CrateLiftOpened = p.bunk1CrateLiftOpened || routeButtonActivated && d.DoorModel == 63
 		p.bunk1DescentDoorOpened = p.bunk1DescentDoorOpened || routeButtonActivated && d.DoorModel == 66
@@ -169,7 +172,8 @@ func (p *Planner) campaignDependencyGoal(s quake.Snapshot) (quake.Vec3, bool, bo
 		if bunk1Return && d.DoorModel == 99 && mover.Model == 99 && mover.Origin[1] > -247 {
 			continue
 		}
-		if !returnLift && !poolLift && !routeButton && mover.Model == d.DoorModel && quake.Distance(mover.Origin, d.initial) > 1 && p.campaignDependencyPassable(s, d, mover) {
+		if !returnLift && !poolLift && !routeButton && !ware1ReturnDoorPair(s, d) &&
+			mover.Model == d.DoorModel && quake.Distance(mover.Origin, d.initial) > 1 && p.campaignDependencyPassable(s, d, mover) {
 			if ware1CubeTrial(s) && d.DoorModel == 53 && d.Activation.Trigger.Model == 51 {
 				p.ware1Cubes.floorDoorActivated = true
 			}
@@ -301,6 +305,14 @@ func (p *Planner) campaignDependencyNavigator(s quake.Snapshot) *quake.Navigator
 	}
 	if ware1CubeTrial(s) && d.DoorModel == 85 {
 		unavailableLift = 85
+	}
+	if ware1ReturnDoorPair(s, d) && d.DoorModel == 78 {
+		// Avoid the other closed leaf and the wall south of the cube
+		// while finding an independent route to the release button.
+		blockers = append(blockers, quake.Mover{Model: 2}, quake.Mover{Model: 88})
+	}
+	if ware1ReturnDoorPair(s, d) && d.DoorModel == 106 {
+		blockers = append(blockers, quake.Mover{Model: 105})
 	}
 	return p.campaignNavigatorAvoiding(blockers, unavailableLift)
 }

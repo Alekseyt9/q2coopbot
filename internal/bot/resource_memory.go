@@ -160,12 +160,16 @@ func (p *Planner) resourceWalkingRoute(from, at quake.Vec3) (float64, bool) {
 		return 0, false
 	}
 	cost, prev := 0.0, from
+	off := p.laserOffOrigins(p.World.Snapshot.Frame)
 	for _, wp := range route {
-		if wp.Kind != 2 {
+		if wp.Kind != 2 || g.LaserMoveHazardExcept(prev, wp.Position, off) {
 			return 0, false
 		}
 		cost += quake.Distance(prev, wp.Position)
 		prev = wp.Position
+	}
+	if g.LaserMoveHazardExcept(prev, at, off) {
+		return 0, false
 	}
 	cost += quake.Distance(prev, at)
 	return cost, true

@@ -1,9 +1,6 @@
 package bot
 
-import (
-	"q2coopbot/internal/quake"
-	"strings"
-)
+import "q2coopbot/internal/quake"
 
 // A suspended exit can be crossed during an ordinary verified walk-off.
 // Route to real ground below it; never invent an AAS node in mid-air.
@@ -31,7 +28,8 @@ func (p *Planner) tryCampaignFallExit(s quake.Snapshot, destination string) bool
 		return false
 	}
 	for _, exit := range p.World.Geometry.Exits() {
-		if strings.SplitN(strings.TrimPrefix(exit.Destination, "*"), "$", 2)[0] != destination || exit.Model == p.World.Campaign.Exit.Model {
+		base, _ := campaignExitDestination(exit.Destination)
+		if base != destination || exit.Model == p.World.Campaign.Exit.Model {
 			continue
 		}
 		landing, ok := p.campaignFallContact(exit)

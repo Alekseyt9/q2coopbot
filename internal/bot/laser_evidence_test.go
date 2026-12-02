@@ -123,3 +123,45 @@ func TestFullFrameOmissionCanConfirmLaserOff(t *testing.T) {
 		t.Fatal("two stable complete observations should confirm omission")
 	}
 }
+
+func TestWare1FuseRelayConfirmsLaserShutdown(t *testing.T) {
+	t.Setenv("Q2_WARE1_POWER_CUBE_ROUTE", "1")
+	root := "../../workspace/runtime/q2go/baseq2"
+	g, err := quake.LoadMap(root, "ware1")
+	if os.IsNotExist(err) {
+		t.Skip("local ware1 assets unavailable")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	active := quake.Snapshot{Map: "ware1", Frame: 444, Self: quake.Vec3{-448, -664, 88}}
+	for i, origin := range g.StaticLethalLaserOrigins() {
+		active.Beams = append(active.Beams, quake.BeamObservation{ID: i + 1, Origin: origin})
+	}
+	if len(active.Beams) != 8 {
+		t.Fatalf("want eight authored beams, got %d", len(active.Beams))
+	}
+	off := quake.Snapshot{Map: "ware1", Frame: 445, DeltaFrame: -1, Self: quake.Vec3{-448, -689, 88}}
+	p := &Planner{World: World{Geometry: &g}}
+	p.observeLasers(active, off)
+	if len(p.laserOffOrigins(off.Frame)) != 0 {
+		t.Fatal("omission without the fuse released the guard")
+	}
+	p.ware1Cubes.fusePicked = true
+	p.observeLasers(active, off)
+	later := off
+	later.Frame += 50
+	p.observeLasers(off, later)
+	if got := len(p.laserOffOrigins(later.Frame)); got != len(active.Beams) {
+		t.Fatalf("want confirmed shutdown after movement and a frame gap, got %d beams", got)
+	}
+	reappeared := later
+	reappeared.Frame++
+	reappeared.Beams = active.Beams[:1]
+	p.observeLasers(later, reappeared)
+	for _, origin := range p.laserOffOrigins(reappeared.Frame) {
+		if origin == reappeared.Beams[0].Origin {
+			t.Fatal("live beam did not revoke the shutdown")
+		}
+	}
+}

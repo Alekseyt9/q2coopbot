@@ -113,7 +113,7 @@ type campaignQuietTravel struct {
 
 func (g *campaignQuietTravel) ready(w World, life int) bool {
 	s := w.Snapshot
-	requireClearShot := bunk1CombatFirstTrial(s) || ware1CubeTrial(s)
+	requireClearShot := bunk1CombatFirstTrial(s) || ware1CubeTrial(s) || s.Map == "ware2"
 	if w.Campaign == nil || s.Teammate != nil || s.Health <= 0 ||
 		(s.Map != "base1" && s.Map != "base2" && !requireClearShot) {
 		*g = campaignQuietTravel{}

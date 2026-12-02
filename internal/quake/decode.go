@@ -135,6 +135,7 @@ type Decoder struct {
 	LastError          string
 	ServerdataSeen     bool
 	Spawncount         int
+	LevelName          string
 }
 
 func NewDecoder() *Decoder {
@@ -585,7 +586,7 @@ func (d *Decoder) Parse(data []byte) ([]Frame, error) {
 				return frames, e
 			}
 			d.PlayerNumber = int(n) + 1
-			_, e = r.str()
+			d.LevelName, e = r.str()
 			if e != nil {
 				return frames, e
 			}

@@ -126,7 +126,7 @@ func (p *Planner) campaignGoal(s quake.Snapshot) (quake.Vec3, bool) {
 			}
 			p.campaignRouteIndex++
 			index++
-			p.campaignMap, p.campaignDestination = "", ""
+			p.campaignMap, p.campaignDestination, p.campaignTransition = "", "", ""
 		}
 		d.RouteIndex, d.CompletedLevels = index, index
 		if index == len(p.CampaignRoute)-1 {
@@ -140,6 +140,11 @@ func (p *Planner) campaignGoal(s quake.Snapshot) (quake.Vec3, bool) {
 			d.State = "level_completed"
 		}
 		return quake.Vec3{}, false
+	}
+	if !unitTravel && next == "ware2" {
+		if goal, ok := p.bunk1WarehouseGoal(s); ok {
+			return goal, true
+		}
 	}
 	if !unitTravel && p.ware1CubeRequired(s) {
 		if p.campaignDependency == nil {
@@ -171,8 +176,8 @@ func (p *Planner) campaignGoal(s quake.Snapshot) (quake.Vec3, bool) {
 	matching := 0
 	for i := range exits {
 		x := &exits[i]
-		base := strings.SplitN(strings.TrimPrefix(x.Destination, "*"), "$", 2)[0]
-		if unitTravel && strings.HasPrefix(x.Destination, "*") {
+		base, endsUnit := campaignExitDestination(x.Destination)
+		if base == "" || unitTravel && endsUnit {
 			continue
 		}
 		if next != "" && base != next {
@@ -199,10 +204,8 @@ func (p *Planner) campaignGoal(s quake.Snapshot) (quake.Vec3, bool) {
 		best := 1e30
 		for i := range exits {
 			x := &exits[i]
-			if strings.SplitN(strings.TrimPrefix(x.Destination, "*"), "$", 2)[0] != destination {
-				continue
-			}
-			if unitTravel && strings.HasPrefix(x.Destination, "*") {
+			base, endsUnit := campaignExitDestination(x.Destination)
+			if base != destination || unitTravel && endsUnit {
 				continue
 			}
 			if at, ok := p.campaignExitContact(*x, s.Self); ok {
@@ -242,6 +245,7 @@ func (p *Planner) campaignGoal(s quake.Snapshot) (quake.Vec3, bool) {
 	} else {
 		p.campaignMap = s.Map
 		p.campaignDestination = destination
+		p.campaignTransition = selected.Destination
 		if goal, ok, active := p.campaignDependencyGoal(s); active {
 			return goal, ok
 		}
@@ -268,6 +272,37 @@ func (p *Planner) campaignGoal(s quake.Snapshot) (quake.Vec3, bool) {
 		}
 	}
 	return goal, true
+}
+
+// A cinematic may precede the playable map in an authored changelevel value.
+func campaignExitDestination(value string) (string, bool) {
+	endsUnit := false
+	for value != "" {
+		part, rest, _ := strings.Cut(value, "+")
+		endsUnit = endsUnit || strings.HasPrefix(part, "*")
+		name, _, _ := strings.Cut(strings.TrimPrefix(part, "*"), "$")
+		if !strings.HasSuffix(name, ".cin") {
+			return name, endsUnit
+		}
+		value = rest
+	}
+	return "", endsUnit
+}
+
+func (p *Planner) campaignCinematicExpected(name string) bool {
+	if !p.Campaign || p.campaignMap == "" || p.campaignDestination == "" || !strings.HasSuffix(name, ".cin") {
+		return false
+	}
+	for _, part := range strings.Split(p.campaignTransition, "+") {
+		level, _, _ := strings.Cut(strings.TrimPrefix(part, "*"), "$")
+		if !strings.HasSuffix(level, ".cin") {
+			break
+		}
+		if level == name {
+			return true
+		}
+	}
+	return false
 }
 
 func (p *Planner) campaignExitContact(exit quake.MapExit, from quake.Vec3) (quake.Vec3, bool) {
