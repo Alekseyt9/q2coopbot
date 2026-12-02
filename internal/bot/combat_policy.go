@@ -148,8 +148,8 @@ func (c *Client) combatCommand(o policy.Observation, now time.Time) (quake.UserC
 		return rules()
 	}
 	start := time.Now()
-	a, err := boundedDecision(b.provider, o)
-	if p, ok := b.provider.(interface{ LastSample() *policy.Sample }); ok {
+	a, focused, err := decideBunk1CombatTarget(b.provider, o, b.campaignEvaluation && b.mode == "learned")
+	if p, ok := b.provider.(interface{ LastSample() *policy.Sample }); ok && !focused {
 		sel.Sample = p.LastSample()
 	}
 	sel.Candidate = &a
@@ -163,7 +163,8 @@ func (c *Client) combatCommand(o policy.Observation, now time.Time) (quake.UserC
 		return rules()
 	}
 	if b.campaignEvaluation && b.mode == "learned" &&
-		(os.Getenv("Q2_CAMPAIGN_QUIET_TRAVEL") == "1" || bunk1CombatFirstTrial(c.planner.World.Snapshot)) &&
+		(os.Getenv("Q2_CAMPAIGN_QUIET_TRAVEL") == "1" ||
+			bunk1CombatFirstTrial(c.planner.World.Snapshot) || ware1CubeTrial(c.planner.World.Snapshot)) &&
 		c.quietTravel.ready(c.planner.World, o.Identity.Life) {
 		sel.Fallback = "quiet_campaign_navigation"
 		sel.ElapsedUS = time.Since(start).Microseconds()
@@ -173,6 +174,9 @@ func (c *Client) combatCommand(o policy.Observation, now time.Time) (quake.UserC
 	var changes []policy.Intervention
 	if b.actionQualityGuard {
 		limited, changes = c.planner.guardLearnedCombatAim(o, c.planner.World.Snapshot, a, proposed)
+	}
+	if focused {
+		changes = append(changes, policy.Intervention{Component: "target", Reason: "bunk1_corridor_focus"})
 	}
 	if b.diagnosticNominalAim {
 		var diagnosticChanges []policy.Intervention

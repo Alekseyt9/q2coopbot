@@ -650,6 +650,9 @@ func (p *Planner) update(s quake.Snapshot, root string) {
 				p.route, p.routeOK = p.bridgeRoute()
 			}
 			if !p.routeOK {
+				p.route, p.routeOK = p.ware1CubeRoute(s, goal)
+			}
+			if !p.routeOK {
 				p.route, p.routeOK = p.Nav.Route(s.Self, goal)
 			}
 			// A visible player can take priority immediately after spawning,
@@ -996,6 +999,9 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 		cmd = p.elevatorCommand(cmd, p.route[p.routeIndex])
 		p.World.Command = CommandDecision{MoveSource: "elevator", AimSource: "elevator", Skill: "elevator", LimitReason: p.World.Elevator}
 		return cmd
+	}
+	if move, ok := p.ware1ButtonLedgeRejoin(s, cmd); ok {
+		return move
 	}
 	if move, ok := p.bunk1BypassJumpCommand(s, cmd); ok {
 		return move

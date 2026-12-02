@@ -81,6 +81,25 @@ func (p *Planner) bunk1SpawnLiftExitActive(s quake.Snapshot, lift quake.Mover) b
 		s.Self[1] >= -888 && s.Self[1] <= -790 && s.Self[2] >= 14 && s.Self[2] <= 27
 }
 
+// Step off the low shelf onto the pit floor before approaching the lift.
+func (p *Planner) bunk1SpawnShelfStep(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	if os.Getenv("Q2_BUNK1_SPAWN_SHELF_STEP") != "1" || !bunk1ReturnEnabled() ||
+		s.Map != "bunk1" || s.Teammate != nil || p.campaignDestination != "ware1" ||
+		p.World.Goal != "reach_level_exit" || p.World.Geometry == nil ||
+		p.jump != nil || p.elevator != nil || !s.OnGround || s.Health <= 0 ||
+		s.Self[0] < 208 || s.Self[0] > 232 || s.Self[1] < -858 || s.Self[1] > -842 ||
+		math.Abs(s.Self[2]+87.875) > 2 {
+		return cmd, false
+	}
+	for _, mover := range s.Movers {
+		if mover.Model == 143 && mover.SolidKnown && mover.Solid != 0 && mover.Origin[2] <= -118 {
+			target := quake.Vec3{s.Self[0], -875, -103.875}
+			return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, "bunk1_spawn_shelf_step", 120)
+		}
+	}
+	return cmd, false
+}
+
 func (p *Planner) bunk1SpawnLiftExit(s quake.Snapshot, cmd quake.UserCmd, ride *elevatorRide, lift quake.Mover) (quake.UserCmd, bool) {
 	if !p.bunk1SpawnLiftExitActive(s, lift) {
 		return cmd, false
@@ -466,37 +485,63 @@ func (p *Planner) bunk1BridgeHealthDropRoute(s quake.Snapshot, route []quake.Way
 		route[len(route)-1].Position == (quake.Vec3{-512, 42, 24.125})
 }
 
-// Keep the combat command's aim and attack while following the checked
-// bridge descent. A close threat prevents starting the low-health drop.
+// Earlier campaign overlays use this entry point for health-route descents.
 func (p *Planner) bunk1BridgeHealthDropAndFire(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
-	if os.Getenv("Q2_BUNK1_BRIDGE_HEALTH_DROP") != "1" || s.Map != "bunk1" || s.Teammate != nil {
+	return p.bunk1BridgeDropAndFire(s, cmd)
+}
+
+// Keep the combat command's aim and attack while following the checked
+// bridge descent. A close threat prevents starting the drop.
+func (p *Planner) bunk1BridgeDropAndFire(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	healthDrop := os.Getenv("Q2_BUNK1_BRIDGE_HEALTH_DROP") == "1"
+	exitDrop := os.Getenv("Q2_BUNK1_BRIDGE_EXIT_DROP") == "1" && p.World.Goal == "reach_level_exit"
+	if (!healthDrop && !exitDrop) || s.Map != "bunk1" || s.Teammate != nil {
 		return cmd, false
 	}
 	decision := p.World.Command
+	landing := quake.Vec3{-512, 42, 24.125}
+	source := "bunk1_bridge_health_drop"
+	if exitDrop {
+		source = "bunk1_bridge_exit_drop"
+	}
 	if p.jump == nil {
-		if !p.bunk1BridgeHealthDropRoute(s, p.World.Route) || bunk1CombatFirstFighting(s) {
+		if bunk1CombatFirstFighting(s) {
 			return cmd, false
 		}
-		input := quake.UserCmd{Msec: cmd.Msec}
-		if move, ok := p.bunk1BridgeEntryCommand(s, input); ok {
-			if move.Forward == 0 && move.Side == 0 {
-				p.World.Command = decision
+		if exitDrop {
+			damage := estimatedDropDamage(s.Self[2]-landing[2], s.SelfVelocity[2], s.Gravity)
+			if !p.affordableBunk1BridgeDrop(s, p.World.Route, landing, damage) {
 				return cmd, false
 			}
-			decision.MoveSource = "bunk1_bridge_health_approach"
-			p.World.Command = decision
-			return copyRouteMovement(cmd, move, s), true
+		} else {
+			if !p.bunk1BridgeHealthDropRoute(s, p.World.Route) {
+				return cmd, false
+			}
+			input := quake.UserCmd{Msec: cmd.Msec}
+			if move, ok := p.bunk1BridgeEntryCommand(s, input); ok {
+				if move.Forward == 0 && move.Side == 0 {
+					p.World.Command = decision
+					return cmd, false
+				}
+				decision.MoveSource = "bunk1_bridge_health_approach"
+				p.World.Command = decision
+				return copyRouteMovement(cmd, move, s), true
+			}
 		}
 		if !p.planWalkOff() {
 			return cmd, false
 		}
+		if quake.Distance(p.jump.landing, landing) > 2 {
+			p.jump = nil
+			return cmd, false
+		}
 	}
 	if j := p.jump; !j.drop || math.Abs(j.from[2]-240.125) > 2 ||
-		quake.Distance(j.landing, quake.Vec3{-512, 42, 24.125}) > 2 {
+		quake.Distance(j.landing, landing) > 2 {
 		return cmd, false
 	}
 	move, _ := p.jumpCommand(quake.UserCmd{Msec: cmd.Msec})
-	decision.MoveSource = "bunk1_bridge_health_drop"
+	decision.MoveSource = source
 	decision.MoveLimitReason = p.World.Command.LimitReason
 	decision.Skill = p.World.Command.Skill
 	p.World.Command = decision
@@ -796,7 +841,6 @@ func (p *Planner) bunk1SupportedRouteMove(s quake.Snapshot, cmd quake.UserCmd, t
 }
 
 func (p *Planner) bunk1SupportedRouteMoveAtSpeed(s quake.Snapshot, cmd quake.UserCmd, target quake.Vec3, reason string, keepAim bool, maxSpeed float64) (quake.UserCmd, bool) {
-	g := p.World.Geometry
 	movers := p.campaignDoorMovers(s)
 	dx, dy := target[0]-s.Self[0], target[1]-s.Self[1]
 	distance := math.Hypot(dx, dy)
@@ -807,22 +851,31 @@ func (p *Planner) bunk1SupportedRouteMoveAtSpeed(s quake.Snapshot, cmd quake.Use
 	}
 	speed := min(maxSpeed, distance*10)
 	planar := quake.Vec3{dx / distance * speed, dy / distance * speed, -80}
-	step, clear := g.StepSlidePlayerWithEntities(s.Self, planar, .1, false, movers, s.CollisionBodies)
-	if !clear || quake.Horizontal(s.Self, step.Position) < 1 {
-		return cmd, true
-	}
-	floor := step.Position
-	floor[2] -= 18
-	support := g.TracePlayerWithEntities(step.Position, floor, false, movers, s.CollisionBodies)
-	if !support.Valid || support.StartSolid || support.Fraction >= 1 || support.Normal[2] < .7 ||
-		g.PlayerTouchesHazard(step.Position) || g.LaserMoveHazard(s.Self, step.Position) {
+	next, clear := p.bunk1SupportedRouteStep(s.Self, planar, movers, s.CollisionBodies)
+	if !clear {
 		return cmd, true
 	}
 	p.World.Command = CommandDecision{MoveSource: "route", AimSource: "route", LimitReason: reason}
-	if quake.Horizontal(step.Position, target) < 6 {
+	if quake.Horizontal(next, target) < 6 {
 		p.routeKnown = false
 	}
 	return worldMove(cmd, s, dx, dy, speed, keepAim), true
+}
+
+func (p *Planner) bunk1SupportedRouteStep(from, velocity quake.Vec3, movers []quake.Mover, bodies []quake.Object) (quake.Vec3, bool) {
+	g := p.World.Geometry
+	step, clear := g.StepSlidePlayerWithEntities(from, velocity, .1, false, movers, bodies)
+	if !clear || quake.Horizontal(from, step.Position) < 1 {
+		return from, false
+	}
+	floor := step.Position
+	floor[2] -= 18
+	support := g.TracePlayerWithEntities(step.Position, floor, false, movers, bodies)
+	if !support.Valid || support.StartSolid || support.Fraction >= 1 || support.Normal[2] < .7 ||
+		g.PlayerTouchesHazard(step.Position) || g.LaserMoveHazard(from, step.Position) {
+		return from, false
+	}
+	return step.Position, true
 }
 
 func (p *Planner) bunk1ReturnLiftCommand(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {

@@ -2,9 +2,47 @@ package bot
 
 import (
 	"math"
+	"os"
 
 	"q2coopbot/internal/quake"
 )
+
+// A landing can carry the bot past the walking waypoint on the first deck.
+// In that case the checked approach to the second jump owns the next move.
+func (p *Planner) bunk1DeckJumpRoute(s quake.Snapshot, route []quake.Waypoint) []quake.Waypoint {
+	if os.Getenv("Q2_BUNK1_WALL_GAP_REJOIN") != "1" || !bunk1ReturnEnabled() ||
+		s.Map != "bunk1" || !s.OnGround || p.World.Goal != "reach_level_exit" ||
+		p.campaignDependency == nil || p.campaignDependency.DoorModel != 93 ||
+		len(route) < 3 || route[0].Kind != 2 || route[1].ToArea != 3070 ||
+		!p.bunk1BypassJump(route[1:]) {
+		return route
+	}
+	anchor := route[0].Position
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if x >= -1220 && x <= -1198 && y >= anchor[1] && y <= 529 &&
+		anchor[1] >= 475 && anchor[1] <= 505 && math.Abs(z-24.125) <= 4 && math.Abs(z-anchor[2]) <= 4 {
+		return route[1:]
+	}
+	return route
+}
+
+// Damage on the takeoff brush can replan the route to the floor below.
+// Check the known deck crossing again before giving up the higher route.
+func (p *Planner) bunk1ResumeWallThirdGap(s quake.Snapshot, route []quake.Waypoint) bool {
+	if os.Getenv("Q2_BUNK1_WALL_THIRD_GAP_REJOIN") != "1" || !bunk1ReturnEnabled() ||
+		s.Map != "bunk1" || s.Teammate != nil || !s.OnGround || s.Health <= 0 ||
+		p.World.Goal != "reach_level_exit" || p.World.Geometry == nil || p.jump != nil ||
+		p.campaignDependency == nil || p.campaignDependency.DoorModel != 93 || p.campaignDependency.ButtonMoved ||
+		len(route) == 0 || route[0].Kind != 2 || route[0].Position[2] > s.Self[2]-32 ||
+		quake.Distance(s.Self, quake.Vec3{-1310, 670, 24.125}) > 2 {
+		return false
+	}
+	if !p.planBunk1DeckJump(s, 3029) {
+		return false
+	}
+	p.jump.forcefieldStage = 3
+	return true
+}
 
 func (p *Planner) bunk1BypassJump(route []quake.Waypoint) bool {
 	toExplosiveButton := bunk1ReturnEnabled() && p.World.Snapshot.Map == "bunk1" &&
@@ -29,8 +67,11 @@ func bunk1JumpArrival(area int) float64 {
 // An AAS jump reach starts with a walking approach to its takeoff point.
 // Commit to the jump only after reaching that point and checking the arc.
 func (p *Planner) bunk1BypassJumpCommand(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
-	route := p.World.Route
+	route := p.bunk1DeckJumpRoute(s, p.World.Route)
 	if !p.bunk1BypassJump(route) || !s.OnGround {
+		if p.bunk1ResumeWallThirdGap(s, route) {
+			return p.jumpCommand(cmd)
+		}
 		return cmd, false
 	}
 	start, landing := route[0].Position, route[1]

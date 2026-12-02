@@ -141,6 +141,21 @@ func (p *Planner) campaignGoal(s quake.Snapshot) (quake.Vec3, bool) {
 		}
 		return quake.Vec3{}, false
 	}
+	if !unitTravel && p.ware1CubeRequired(s) {
+		if p.campaignDependency == nil {
+			p.campaignDependency = p.ware1ShortcutDependency(s)
+			if p.campaignDependency != nil {
+				p.routeKnown = false
+			}
+		}
+		if p.campaignDependency != nil {
+			if goal, ok, active := p.campaignDependencyGoal(s); active {
+				return goal, ok
+			}
+		}
+		d.State = "collect_ware1_power_cube"
+		return p.ware1CubeGoal()
+	}
 	exits := p.World.Geometry.Exits()
 	var selected *quake.MapExit
 	destination := ""

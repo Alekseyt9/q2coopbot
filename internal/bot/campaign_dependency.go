@@ -2,26 +2,46 @@ package bot
 
 import (
 	"math"
+	"os"
+
 	"q2coopbot/internal/quake"
 )
 
 type CampaignDependency struct {
-	Parent         *CampaignDependency   `json:"parent,omitempty"`
-	State          string                `json:"state"`
-	DoorModel      int                   `json:"door_model"`
-	Activation     quake.Activation      `json:"activation"`
-	Goal           quake.Vec3            `json:"goal"`
-	UnitConditions []quake.UnitCondition `json:"unit_conditions,omitempty"`
-	ProbeFrom      quake.Vec3            `json:"probe_from"`
-	ProbeTo        quake.Vec3            `json:"probe_to"`
-	ButtonMoved    bool                  `json:"button_moved,omitempty"`
-	LiftBoarding   bool                  `json:"lift_boarding,omitempty"`
-	LiftBoarded    bool                  `json:"lift_boarded,omitempty"`
-	initial        quake.Vec3
-	started        int
-	lastSolidAt    *quake.Vec3
-	bunk1DeckStage int
-	buttonMovedAt  int
+	Parent             *CampaignDependency   `json:"parent,omitempty"`
+	State              string                `json:"state"`
+	DoorModel          int                   `json:"door_model"`
+	Activation         quake.Activation      `json:"activation"`
+	Goal               quake.Vec3            `json:"goal"`
+	UnitConditions     []quake.UnitCondition `json:"unit_conditions,omitempty"`
+	ProbeFrom          quake.Vec3            `json:"probe_from"`
+	ProbeTo            quake.Vec3            `json:"probe_to"`
+	ButtonMoved        bool                  `json:"button_moved,omitempty"`
+	LiftBoarding       bool                  `json:"lift_boarding,omitempty"`
+	LiftBoarded        bool                  `json:"lift_boarded,omitempty"`
+	initial            quake.Vec3
+	started            int
+	lastSolidAt        *quake.Vec3
+	bunk1DeckStage     int
+	buttonMovedAt      int
+	activationCombatAt int
+}
+
+func (d *CampaignDependency) deferActivationTimeoutDuringCombat(s quake.Snapshot) {
+	bunker := d.DoorModel == 93 && bunk1CombatFirstTrial(s) && os.Getenv("Q2_BUNK1_WALL_COMBAT_GRACE") == "1"
+	warehouse := d.DoorModel == 95 && ware1CubeTrial(s)
+	if !bunker && !warehouse {
+		return
+	}
+	if d.ButtonMoved || !campaignConfirmedThreat(s) {
+		d.activationCombatAt = 0
+		return
+	}
+	// Preserve the approach budget across observed consecutive combat frames.
+	if elapsed := s.Frame - d.activationCombatAt; d.activationCombatAt > 0 && elapsed > 0 && elapsed <= 4 {
+		d.started += elapsed
+	}
+	d.activationCombatAt = s.Frame
 }
 
 // Discover goals only after an observed named door actually blocks movement.
@@ -101,6 +121,9 @@ func (p *Planner) campaignDependencyGoal(s quake.Snapshot) (quake.Vec3, bool, bo
 	if d == nil {
 		d = p.bunk1ReturnDependency(s)
 		if d == nil {
+			d = p.bunk1WallButtonOnRoute(s)
+		}
+		if d == nil {
 			d = p.bunk1WallButtonFromDeck(s)
 		}
 		if d == nil {
@@ -168,6 +191,7 @@ func (p *Planner) campaignDependencyGoal(s quake.Snapshot) (quake.Vec3, bool, bo
 		p.World.Campaign.State = "unit_activation_required"
 		return quake.Vec3{}, false, true
 	}
+	d.deferActivationTimeoutDuringCombat(s)
 	if s.Frame-d.started > 300 {
 		d.State = "activation_timeout"
 		// Failed nested attempts remain explicit; don't loop between parents.
@@ -263,10 +287,23 @@ func (p *Planner) campaignDependencyNavigator(s quake.Snapshot) *quake.Navigator
 		}
 		blockers = append(blockers, mover)
 	}
+	unavailableLift := 0
+	if ware1CubeTrial(s) && d.DoorModel == 95 && !d.ButtonMoved {
+		// The same button enables door 95 and calls platform 99. Its
+		// activation route has to reach the button independently.
+		unavailableLift = 99
+	}
+	return p.campaignNavigatorAvoiding(blockers, unavailableLift)
+}
+
+func (p *Planner) campaignNavigatorAvoiding(blockers []quake.Mover, unavailableLift int) *quake.Navigator {
 	n := *p.Nav
 	n.Edges = make([][]quake.Edge, len(p.Nav.Edges))
 	for area, list := range p.Nav.Edges {
 		for _, edge := range list {
+			if unavailableLift != 0 && edge.Model == unavailableLift {
+				continue
+			}
 			clear := true
 			for _, mover := range blockers {
 				if !p.World.Geometry.MoverHullClear(mover, edge.Start, edge.End) {

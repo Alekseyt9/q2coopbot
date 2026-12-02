@@ -82,6 +82,12 @@ func (p *Planner) elevatorCommand(cmd quake.UserCmd, board quake.Waypoint) quake
 	inside := s.Self[0] > model.Min[0]+mover.Origin[0]+12 && s.Self[0] < model.Max[0]+mover.Origin[0]-12 &&
 		s.Self[1] > model.Min[1]+mover.Origin[1]+12 && s.Self[1] < model.Max[1]+mover.Origin[1]-12
 	bottom := mover.Origin[2] <= model.Origin[2]-float64(board.Rise)+16
+	if route, ok := p.ware1CubeLiftLandingRoute(s, ride, model, *mover); ok {
+		p.completeElevator(cmd, ride, s)
+		p.route, p.routeOK, p.routeIndex = route, true, 0
+		p.World.Route = route
+		return cmd
+	}
 	if move, active := p.bunk1SpawnLiftExit(s, cmd, ride, *mover); active {
 		return move
 	}

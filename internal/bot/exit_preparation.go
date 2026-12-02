@@ -72,6 +72,9 @@ func (p *Planner) exitPreparationDone() bool {
 }
 
 func (p *Planner) exitHealthAllowed(s quake.Snapshot, item quake.Object, fromMemory bool) bool {
+	if !p.bunk1HealthRouteAllowed(s, healthStand(item.Origin)) {
+		return false
+	}
 	return s.Health < 45 || p.exitPreparation == nil || !p.nearCampaignExit(s) || p.resourceDetourAllowed(s, item, healthStand(item.Origin), fromMemory)
 }
 

@@ -2,6 +2,8 @@ package bot
 
 import (
 	"math"
+	"os"
+
 	"q2coopbot/internal/quake"
 )
 
@@ -30,6 +32,13 @@ func (p *Planner) observeRespawnRegroup(previous, s quake.Snapshot) {
 		p.respawnRegroup = nil
 	}
 	if previous.Frame > 0 && previous.Health <= 0 && s.Health > 0 {
+		if d := p.campaignDependency; os.Getenv("Q2_BUNK1_WALL_REPLAN_RESPAWN") == "1" &&
+			s.Map == "bunk1" && p.Campaign && d != nil && !d.ButtonMoved && (d.DoorModel == 93 || d.DoorModel == 139) {
+			// Start at the current prerequisites after a same-map respawn.
+			// Confirmed openings remain in the campaign's map state.
+			p.campaignDependency = nil
+			p.campaignDependencyRetry = 0
+		}
 		if s.LastTeammate != nil && s.LastTeammateEntity > 0 {
 			p.respawnRegroup = &respawnRegroup{entity: s.LastTeammateEntity, target: *s.LastTeammate}
 		} else if p.deathPoint != nil {

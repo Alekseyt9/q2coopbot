@@ -38,3 +38,20 @@ func TestBunk1ForcefieldRecognizesPanelShotBeforeWallObjective(t *testing.T) {
 		})
 	}
 }
+
+func TestBunk1ForcefieldKeepsPanelShotFromQuietPlanner(t *testing.T) {
+	t.Setenv("Q2_BUNK1_FORCEFIELD_JUMP", "1")
+	s := quake.Snapshot{Map: "bunk1", Frame: 6193, Health: 100, OnGround: true,
+		Self: quake.Vec3{-1341.375, 1099.875, 24.125}, Weapon: "Blaster",
+		Movers: []quake.Mover{{Model: 139, Solid: 31, SolidKnown: true}, {Model: 149, Solid: 31, SolidKnown: true}}}
+	task := &buttonTask{campaign: true, buttonModel: 149, doorModel: 139,
+		action: "shoot", phase: "shoot", started: 6190, shotAt: s.Frame, shots: 1}
+	p := &Planner{button: task, campaignDependency: &CampaignDependency{DoorModel: 139, Goal: s.Self},
+		World: World{Geometry: &quake.MapInfo{}, GeometryStatus: "ready", Goal: "reach_level_exit",
+			Command: CommandDecision{MoveSource: "button", AimSource: "button", Skill: "button_shoot"}}}
+	plannedShot := quake.UserCmd{Msec: 100, Buttons: 1}
+	got, active := p.bunk1ForcefieldCombatShot(s, quake.UserCmd{}, plannedShot)
+	if active || got != plannedShot || task.shots != 1 {
+		t.Fatalf("the combat pass replaced a panel shot already emitted by the planner: %+v %t", got, active)
+	}
+}

@@ -1,9 +1,39 @@
 package bot
 
 import (
-	"q2coopbot/internal/quake"
 	"testing"
+
+	"q2coopbot/internal/quake"
 )
+
+func TestBunk1RespawnReplansUnfinishedWallApproach(t *testing.T) {
+	t.Setenv("Q2_BUNK1_WALL_REPLAN_RESPAWN", "1")
+	before := quake.Snapshot{Map: "bunk1", Frame: 2890, Health: 0}
+	after := quake.Snapshot{Map: "bunk1", Frame: 2900, Health: 100}
+	for _, trial := range []struct {
+		name        string
+		model       int
+		buttonMoved bool
+		wantReset   bool
+	}{
+		{name: "wall", model: 93, wantReset: true},
+		{name: "field", model: 139, wantReset: true},
+		{name: "activated", model: 93, buttonMoved: true},
+		{name: "lift", model: 112},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			p := &Planner{Campaign: true, bunk1ExplosiveCleared: true, campaignDependencyRetry: 3000,
+				campaignDependency: &CampaignDependency{DoorModel: trial.model, ButtonMoved: trial.buttonMoved}}
+			p.observeRespawnRegroup(before, after)
+			if (p.campaignDependency == nil) != trial.wantReset || (p.campaignDependencyRetry == 0) != trial.wantReset {
+				t.Fatalf("dependency %+v with retry %d", p.campaignDependency, p.campaignDependencyRetry)
+			}
+			if !p.bunk1ExplosiveCleared {
+				t.Fatal("respawn discarded an observed opening")
+			}
+		})
+	}
+}
 
 func TestRespawnRegroupLongRouteAndLifecycle(t *testing.T) {
 	last := quake.Vec3{2000, 0, 200}

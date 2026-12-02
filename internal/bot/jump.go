@@ -2,6 +2,7 @@ package bot
 
 import (
 	"math"
+	"os"
 
 	"q2coopbot/internal/quake"
 )
@@ -470,6 +471,16 @@ func (p *Planner) jumpCommand(cmd quake.UserCmd) (quake.UserCmd, bool) {
 			remaining = math.Max(.15, (vz+math.Sqrt(disc))/800)
 		}
 		ex, ey := dx/remaining-s.SelfVelocity[0], dy/remaining-s.SelfVelocity[1]
+		if os.Getenv("Q2_BUNK1_WALL_GAP_LANDING") == "1" && j.forcefieldStage == 2 &&
+			!s.OnGround && vz < 0 && remaining <= .2 {
+			// A command issued just before touchdown can finish on the ground.
+			// Keep lateral steering, but avoid running back off the leading lip.
+			if along := ex*dx + ey*dy; along < 0 && math.Hypot(dx, dy) > j.takeoffRadius {
+				scale := along / (dx*dx + dy*dy)
+				ex, ey = ex-scale*dx, ey-scale*dy
+				cmd.Forward, cmd.Side = 0, 0
+			}
+		}
 		cmd = worldMove(cmd, s, ex, ey, math.Min(400, math.Hypot(ex, ey)*10), false)
 	}
 	if j.motionMsec != 0 {

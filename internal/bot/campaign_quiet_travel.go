@@ -1,8 +1,10 @@
 package bot
 
 import (
+	"fmt"
 	"os"
 
+	"q2coopbot/internal/policy"
 	"q2coopbot/internal/quake"
 )
 
@@ -11,9 +13,10 @@ func bunk1CombatFirstTrial(s quake.Snapshot) bool {
 }
 
 func bunk1CombatFirstFighting(s quake.Snapshot) bool {
-	if !bunk1CombatFirstTrial(s) {
-		return false
-	}
+	return bunk1CombatFirstTrial(s) && campaignConfirmedThreat(s)
+}
+
+func campaignConfirmedThreat(s quake.Snapshot) bool {
 	radius := campaignCombatRadius(s)
 	for _, enemy := range s.Enemies {
 		if enemy.ClearShot != nil && *enemy.ClearShot && quake.Distance(s.Self, enemy.Origin) < radius {
@@ -21,6 +24,50 @@ func bunk1CombatFirstFighting(s quake.Snapshot) bool {
 		}
 	}
 	return false
+}
+
+func decideBunk1CombatTarget(provider policy.Provider, o policy.Observation, enabled bool) (a policy.Action, focused bool, err error) {
+	local, ok := provider.(*policy.PPO)
+	if !enabled || !ok || os.Getenv("Q2_BUNK1_CORRIDOR_FOCUS") != "1" {
+		a, err = boundedDecision(provider, o)
+		return a, false, err
+	}
+	target := bunk1CorridorFocus(o)
+	if target == nil {
+		a, err = boundedDecision(provider, o)
+		return a, false, err
+	}
+	defer func() {
+		if v := recover(); v != nil {
+			err = fmt.Errorf("provider panic: %v", v)
+		}
+	}()
+	a, err = local.DecideWithTarget(o, target)
+	return a, err == nil && a.TargetEntity == target.Entity && a.TargetTrack == target.Track, err
+}
+
+func bunk1CorridorFocus(o policy.Observation) *policy.TargetIntent {
+	x, y, z := o.Position[0], o.Position[1], o.Position[2]
+	target := o.PreviousTarget
+	if o.Identity.Map != "bunk1" || o.Teammate != nil || o.Weapon != "Blaster" ||
+		x < -1250 || x > -780 || y < 470 || y > 1075 || z < -50 || z > 25 ||
+		target == nil || !policy.SameLife(target.Identity, o.Identity) || target.Identity.Frame+1 != o.Identity.Frame {
+		return nil
+	}
+	nearest, held := 650.0, 0.0
+	for _, enemy := range policy.TargetEnemies(o) {
+		if enemy.ClearShot == nil || !*enemy.ClearShot {
+			continue
+		}
+		nearest = min(nearest, enemy.Distance)
+		if enemy.ID == target.Entity && enemy.Track != nil && *enemy.Track == target.Track {
+			held = enemy.Distance
+		}
+	}
+	if held <= 0 || held > 430 || nearest < 165 && nearest+120 < held {
+		return nil
+	}
+	return target
 }
 
 // Keep an engagement's routing decision through brief losses of sight.
@@ -66,9 +113,9 @@ type campaignQuietTravel struct {
 
 func (g *campaignQuietTravel) ready(w World, life int) bool {
 	s := w.Snapshot
-	bunker := bunk1CombatFirstTrial(s)
+	requireClearShot := bunk1CombatFirstTrial(s) || ware1CubeTrial(s)
 	if w.Campaign == nil || s.Teammate != nil || s.Health <= 0 ||
-		(s.Map != "base1" && s.Map != "base2" && !bunker) {
+		(s.Map != "base1" && s.Map != "base2" && !requireClearShot) {
 		*g = campaignQuietTravel{}
 		return false
 	}
@@ -78,7 +125,7 @@ func (g *campaignQuietTravel) ready(w World, life int) bool {
 	g.mapName, g.life, g.frame, g.health = s.Map, life, s.Frame, s.Health
 	radius := campaignCombatRadius(s)
 	for _, enemy := range s.Enemies {
-		visible := enemy.ClearShot != nil && *enemy.ClearShot || !bunker && enemy.ClearShot == nil
+		visible := enemy.ClearShot != nil && *enemy.ClearShot || !requireClearShot && enemy.ClearShot == nil
 		if visible && quake.Distance(s.Self, enemy.Origin) < radius {
 			g.waitUntil = s.Frame + 8
 			return false

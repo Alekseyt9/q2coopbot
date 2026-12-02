@@ -1135,8 +1135,20 @@ func (c *Client) run(ctx context.Context) error {
 				deferObjective := fighting && os.Getenv("Q2_BUNK1_DEFER_OBJECTIVE_IN_COMBAT") == "1"
 				if move, ok := c.planner.bunk1ForcefieldEgress(snapshot, cmd, fighting); ok {
 					cmd = move
+				} else if move, ok := c.planner.bunk1WallCrateBypass(snapshot, cmd); ok {
+					cmd = move
+				} else if move, ok := c.planner.bunk1SpawnShelfStep(snapshot, cmd); ok {
+					cmd = move
 				} else if directCombat {
-					if move, ok := c.planner.bunk1BridgeHealthDropAndFire(snapshot, cmd); ok {
+					if move, ok := c.planner.bunk1NorthRampKite(snapshot, cmd); ok {
+						cmd = move
+					} else if move, ok := c.planner.bunk1NorthCorridorRetreat(snapshot, cmd, fallingBack); ok {
+						cmd = move
+					} else if move, ok := c.planner.bunk1WallLowerMeleeRetreat(snapshot, cmd); ok {
+						cmd = move
+					} else if move, ok := c.planner.bunk1WestMeleeRetreat(snapshot, cmd); ok {
+						cmd = move
+					} else if move, ok := c.planner.bunk1BridgeDropAndFire(snapshot, cmd); ok {
 						cmd = move
 					} else if move, ok := c.planner.bunk1BridgeUpperApproachAndFire(snapshot, cmd); ok {
 						cmd = move

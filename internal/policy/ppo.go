@@ -454,6 +454,16 @@ func (p *PPO) Review(o Observation, s Sample) (Action, float64, float64, error) 
 	return a, lp, value, e
 }
 func (p *PPO) Decide(o Observation) (Action, error) {
+	return p.decide(o, nil)
+}
+
+// DecideWithTarget keeps the full observation and evaluates the aim head for
+// a specific visible target. Ordinary decisions continue to sample a target.
+func (p *PPO) DecideWithTarget(o Observation, target *TargetIntent) (Action, error) {
+	return p.decide(o, target)
+}
+
+func (p *PPO) decide(o Observation, target *TargetIntent) (Action, error) {
 	if p.IsRecurrent() && p.memory.valid && p.memory.identity == o.Identity && p.lastAction != nil {
 		return *p.lastAction, nil
 	}
@@ -503,6 +513,14 @@ func (p *PPO) Decide(o Observation) (Action, error) {
 			return Action{}, err
 		}
 		s.Target = selectExecutionTarget(probs, p.rng, p.file.Deterministic, greedyExecutionCategories(p.file.ExecutionMode))
+		if target != nil && SameLife(o.Identity, target.Identity) && target.Identity.Frame+1 == o.Identity.Frame {
+			for i, enemy := range TargetEnemies(o) {
+				if enemy.ID == target.Entity && enemy.Track != nil && *enemy.Track == target.Track && !math.IsInf(probs[i+1], -1) {
+					s.Target = i + 1
+					break
+				}
+			}
+		}
 		means, err = targetMeans(x[:TargetOutputWidth], s.Target)
 		if err != nil {
 			return Action{}, err

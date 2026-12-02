@@ -19,12 +19,17 @@ func (p *Planner) bunk1ButtonDependency(s quake.Snapshot, model int, mover quake
 	if !ok {
 		return nil
 	}
+	return p.campaignTouchButtonDependency(s, mover, activation, model == 93 || model == 99 || model == 112 || model == 143)
+}
+
+func (p *Planner) campaignTouchButtonDependency(s quake.Snapshot, mover quake.Mover, activation quake.Activation, requireContact bool) *CampaignDependency {
+	g := p.World.Geometry
 	bounds, ok := g.TouchBounds(activation.Trigger)
 	if !ok {
 		return nil
 	}
 	d := &CampaignDependency{
-		State: "approach_activation", DoorModel: model, initial: mover.Origin, started: s.Frame,
+		State: "approach_activation", DoorModel: mover.Model, initial: mover.Origin, started: s.Frame,
 		Activation: activation,
 	}
 	probe := *p
@@ -44,7 +49,7 @@ func (p *Planner) bunk1ButtonDependency(s quake.Snapshot, model int, mover quake
 				!g.PlayerMoveClear(goal, goal) || !g.MoverHullClear(mover, goal, goal) {
 				continue
 			}
-			if model == 93 || model == 99 || model == 112 || model == 143 {
+			if requireContact {
 				// Require a clear approach to actual hull contact before
 				// choosing the shortest route to a recessed button.
 				contact := goal
