@@ -11,6 +11,28 @@ var (
 	bunk1PoolLiftDock  = quake.Vec3{64, 602, 88.125}
 )
 
+// On this intermediate lift the pool objective is several floors below
+// the landing. Confirm the local exit and an onward route instead.
+func (p *Planner) bunk1PoolApproachLiftLandingRoute(s quake.Snapshot, ride *elevatorRide, lift quake.Mover) ([]quake.Waypoint, bool) {
+	if s.Map != "bunk1" || !p.bunk1LavaBridgeCrossed || p.bunk1PoolLiftLanded || ride.model != 45 ||
+		!s.OnGround || s.Health <= 0 || p.Nav == nil || p.World.Geometry == nil ||
+		(ride.stage != "exit" && ride.stage != "landing_probe" && ride.stage != "landing_unconfirmed") ||
+		math.Abs(s.Self[2]-ride.exit[2]) > 8 || quake.Horizontal(s.Self, ride.exit) > 64 ||
+		!p.World.Geometry.MoverHullClear(lift, s.Self, s.Self) || p.Nav.ExactAreaFor(s.Self) <= 0 {
+		return nil, false
+	}
+	if _, ok := p.World.Geometry.GroundDrop(s.Self, .5); !ok {
+		return nil, false
+	}
+	route, ok := p.campaignDependencyNavigator(s).Route(s.Self, p.goalPoint)
+	for _, step := range route {
+		if step.Model == ride.model && step.ElevatorPhase == "board" {
+			return nil, false
+		}
+	}
+	return route, ok
+}
+
 // Leave the lift landing along the upper corridor while keeping the
 // combat policy's aim and attack. Retreating toward the lift exposes a drop.
 func (p *Planner) bunk1PoolLiftLandingCombatMove(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {

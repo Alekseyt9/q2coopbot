@@ -125,6 +125,14 @@ func (p *Planner) discoverCampaignDependency(s quake.Snapshot, dx, dy float64) {
 
 func (p *Planner) campaignDependencyGoal(s quake.Snapshot) (quake.Vec3, bool, bool) {
 	d := p.campaignDependency
+	if p.bunk1PitLiftSuperseded(s, d) {
+		if p.button != nil && p.button.campaign && p.button.doorModel == d.DoorModel {
+			p.button = nil
+		}
+		p.campaignDependency = nil
+		p.routeKnown = false
+		return quake.Vec3{}, false, false
+	}
 	if d == nil {
 		d = p.ware1ReturnDoorDependency(s)
 		if d == nil {

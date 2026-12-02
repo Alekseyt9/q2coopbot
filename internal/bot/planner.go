@@ -527,6 +527,7 @@ func (p *Planner) update(s quake.Snapshot, root string) {
 	if s.Teammate != nil && !campaign {
 		goal = *s.Teammate
 	}
+	campaignPoint := goal
 	p.hasGoal = true
 	if !searching && (s.Health < 45 || p.preparingForExit(s)) {
 		if health, ok := p.healthGoal(s); ok {
@@ -568,7 +569,7 @@ func (p *Planner) update(s quake.Snapshot, root string) {
 		}
 	}
 	goal = p.budgetHealthGoal(s, goal)
-	if point, ok := p.bunk1PitExitGoal(s, goal); ok {
+	if point, ok := p.bunk1PitExitGoal(s, goal, campaignPoint); ok {
 		goal = point
 	}
 	if item, ok := p.pickupGoal(s); ok {
@@ -1251,13 +1252,24 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 		// Follow the supporting strip to the corner before turning west.
 		dx, moveSpeedLimit, probeDistance, hazard = 0, 80, 8, ""
 	}
-	if hazard == "static_hull_blocked" && s.Map == "base2" && p.campaignDestination == "base3" && s.OnGround &&
+	base2StairCorner := math.Abs(s.Self[0]+240) < 1 && s.Self[1] >= 558 && s.Self[1] <= 561 &&
+		math.Abs(s.Self[2]+147.875) < 1 && dy > 0
+	if (hazard == "static_hull_blocked" || base2StairCorner) && s.Map == "base2" && p.campaignDestination == "base3" && s.OnGround &&
 		len(p.World.Route) > 0 && p.World.Route[0].ToArea == 1630 && p.World.Route[0].Kind == 2 &&
 		quake.Horizontal(s.Self, target) < 32 && target[2]-s.Self[2] > 1 && target[2]-s.Self[2] <= 18 {
 		move := worldMove(cmd, s, dx, dy, 80, cmd.Buttons&1 != 0)
 		probe := move
 		probe.Msec = max(100, move.Msec)
-		if p.ware1StepUpClear(s, probe) {
+		clear := p.ware1StepUpClear(s, probe)
+		if !clear && base2StairCorner {
+			// A straight input is blocked at the end of the lower riser.
+			// Approach the upper tread diagonally from its west side.
+			move = worldMove(cmd, s, -dy, dy, 80, cmd.Buttons&1 != 0)
+			probe = move
+			probe.Msec = max(100, move.Msec)
+			clear = p.ware1StepUpClear(s, probe)
+		}
+		if clear {
 			p.World.Command.MoveSource = "base2_ramp_step"
 			return move
 		}

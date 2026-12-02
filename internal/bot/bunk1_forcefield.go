@@ -1103,9 +1103,14 @@ func (p *Planner) bunk1LavaBridgeCommand(s quake.Snapshot, cmd quake.UserCmd, ke
 	if !bunk1ReturnEnabled() || s.Map != "bunk1" || !p.bunk1DescentLanded ||
 		p.bunk1PoolLiftLanded ||
 		(!keepAim && p.World.Goal != "reach_level_exit") || p.jump != nil || p.World.Geometry == nil ||
-		x < -2080 || x > -1390 || yOffset > 80 || s.Self[2] < 20 ||
-		(p.bunk1LavaBridgeCrossed && (x < -2040 || x >= -1460 ||
-			p.World.Navigation != "unreachable" && (x < -1572 || s.Self[2] < 84))) {
+		x < -2080 || x > -1390 || yOffset > 80 || s.Self[2] < 20 {
+		return cmd, false
+	}
+	if move, ok := p.bunk1LavaBridgeCombatSpacing(s, cmd); ok {
+		return move, true
+	}
+	if p.bunk1LavaBridgeCrossed && (x < -2040 || x >= -1460 ||
+		p.World.Navigation != "unreachable" && (x < -1572 || s.Self[2] < 84)) {
 		return cmd, false
 	}
 	if keepAim && x < -2040 {
@@ -1149,6 +1154,38 @@ func (p *Planner) bunk1LavaBridgeCommand(s quake.Snapshot, cmd quake.UserCmd, ke
 	} else {
 		p.World.Command = CommandDecision{MoveSource: "none", AimSource: "none", LimitReason: "bunk1_lava_bridge_wait"}
 	}
+	return cmd, true
+}
+
+// Keep a Berserker in front of the bot while it can retreat along the
+// bridge. Closing the gap on arrival exposes the bot to lethal knockback.
+func (p *Planner) bunk1LavaBridgeCombatSpacing(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if !s.OnGround || s.Health <= 0 || x < -2016 || x > -1440 || math.Abs(y-2304) > 24 ||
+		!p.World.Geometry.MovementComplete() {
+		return cmd, false
+	}
+	nearest := math.Inf(1)
+	for _, enemy := range s.Enemies {
+		// The raised treads can briefly block the muzzle without moving
+		// the monster out of the corridor. Its observed position still
+		// constrains movement while the normal firing guard checks aim.
+		if enemy.Class == "monster_berserk" && enemy.Origin[0] > x &&
+			math.Abs(enemy.Origin[1]-y) < 70 && math.Abs(enemy.Origin[2]-z) < 24 &&
+			quake.Horizontal(s.Self, enemy.Origin) < 180 {
+			nearest = min(nearest, enemy.Origin[0])
+		}
+	}
+	if math.IsInf(nearest, 1) {
+		return cmd, false
+	}
+	target := quake.Vec3{max(-2040, min(x-12, nearest-180)), 2304, z}
+	const source = "bunk1_lava_bridge_spacing"
+	if move, ok := p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, source, 200); ok {
+		return move, true
+	}
+	cmd.Forward, cmd.Side, cmd.Up = 0, 0, 0
+	p.World.Command.MoveSource = source
 	return cmd, true
 }
 

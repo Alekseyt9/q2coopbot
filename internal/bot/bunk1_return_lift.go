@@ -98,7 +98,7 @@ func (p *Planner) bunk1HealthLedgeRejoin(s quake.Snapshot, cmd quake.UserCmd) (q
 	return move, true
 }
 
-func (p *Planner) bunk1PitExitGoal(s quake.Snapshot, healthGoal quake.Vec3) (quake.Vec3, bool) {
+func (p *Planner) bunk1PitExitGoal(s quake.Snapshot, healthGoal, campaignPoint quake.Vec3) (quake.Vec3, bool) {
 	d := p.campaignDependency
 	if os.Getenv("Q2_BUNK1_PIT_RECOVERY") != "1" || !bunk1ReturnEnabled() ||
 		s.Map != "bunk1" || p.campaignDestination != "ware1" || p.World.Goal != "recover_health" ||
@@ -113,20 +113,50 @@ func (p *Planner) bunk1PitExitGoal(s quake.Snapshot, healthGoal quake.Vec3) (qua
 	if _, ok := p.checkedCampaignGroundRoute(s, healthGoal); ok {
 		return quake.Vec3{}, false
 	}
-	if _, ok := nav.Route(s.Self, d.Goal); !ok {
+	// Keep the current stage's target when an unreachable health pickup
+	// preempts it. After the call, the campaign target is the lift dock.
+	if _, ok := nav.Route(s.Self, campaignPoint); !ok {
 		return quake.Vec3{}, false
 	}
 	p.World.Goal = "reach_level_exit"
 	if p.World.Campaign != nil {
 		p.World.Campaign.State = "bunk1_pit_unreachable_health"
 	}
-	return d.Goal, true
+	return campaignPoint, true
 }
 
 func (p *Planner) bunk1SpawnLiftExitActive(s quake.Snapshot, lift quake.Mover) bool {
 	return bunk1ReturnEnabled() && s.Map == "bunk1" && p.campaignDestination == "ware1" &&
 		lift.Model == 143 && lift.Origin[2] == 0 && s.OnGround && s.Self[0] >= 72 && s.Self[0] <= 176 &&
 		s.Self[1] >= -888 && s.Self[1] <= -790 && s.Self[2] >= 14 && s.Self[2] <= 27
+}
+
+// Staying under the raised spawn lift keeps its occupancy trigger active.
+// Wait south of the swept platform, with the whole player hull clear.
+func (p *Planner) bunk1SpawnLiftWait(s quake.Snapshot, cmd quake.UserCmd, model quake.BSPModel, lift quake.Mover) (quake.UserCmd, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if lift.Model != 143 || !bunk1ReturnEnabled() || s.Map != "bunk1" || p.campaignDestination != "ware1" ||
+		p.World.Goal != "reach_level_exit" || !p.World.Geometry.MovementComplete() || !s.OnGround || s.Health <= 0 ||
+		x < 72 || x > 176 || y < -925 || y > -842 || math.Abs(z+108) > 5 {
+		return cmd, false
+	}
+	for _, button := range s.Movers {
+		if button.Model == 123 && button.Origin[1] > 1 {
+			waitY := model.Min[1] + lift.Origin[1] - 25
+			if y <= waitY+2 {
+				cmd.Forward, cmd.Side, cmd.Up = 0, 0, 0
+				p.World.Command.LimitReason = "bunk1_spawn_lift_clear_wait"
+				return cmd, true
+			}
+			// This is a holding point on the current lift approach, so
+			// reaching it must not discard the active elevator route.
+			known := p.routeKnown
+			move, ok := p.bunk1SupportedRouteMove(s, cmd, quake.Vec3{x, waitY, z}, "bunk1_spawn_lift_clear_trigger")
+			p.routeKnown = known
+			return move, ok
+		}
+	}
+	return cmd, false
 }
 
 // Step off the low shelf onto the pit floor before approaching the lift.
@@ -650,7 +680,7 @@ func (p *Planner) affordableBunk1BridgeDrop(s quake.Snapshot, route []quake.Wayp
 	if os.Getenv("Q2_BUNK1_BRIDGE_LOW_DROP") != "1" || !bunk1ReturnEnabled() ||
 		s.Map != "bunk1" || s.Teammate != nil || p.campaignDestination != "ware1" ||
 		(p.World.Goal != "reach_level_exit" && !p.bunk1BridgeHealthDropRoute(s, route)) || p.campaignDependency != nil ||
-		s.Health < 22 || damage > 8 || math.Abs(s.Self[2]-240.125) > 2 ||
+		damage < 0 || damage > 8 || int(s.Health)-damage < 13 || math.Abs(s.Self[2]-240.125) > 2 ||
 		len(route) < 2 || route[0].Position != (quake.Vec3{-512, 20, 240.125}) ||
 		route[1].Position != (quake.Vec3{-512, 42, 24.125}) ||
 		route[1].ToArea != 3907 || quake.Distance(landing, route[1].Position) > 2 ||
@@ -739,11 +769,27 @@ func (p *Planner) bunk1BridgeEntryCommand(s quake.Snapshot, cmd quake.UserCmd) (
 	return cmd, true
 }
 
+func (p *Planner) onBunk1BridgeDeck(s quake.Snapshot) bool {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	return bunk1ReturnEnabled() && s.Map == "bunk1" && p.campaignDestination == "ware1" &&
+		s.OnGround && x >= -550 && x <= -475 && y >= 25 && y < 444 && z >= 12 && z <= 34 &&
+		p.bunk1BridgeOpen(s)
+}
+
+// A lift call from the pit is obsolete once the player has found footing
+// on the open bridge. Require a supported step toward the far end.
+func (p *Planner) bunk1PitLiftSuperseded(s quake.Snapshot, d *CampaignDependency) bool {
+	if d == nil || d.Parent != nil || (d.DoorModel != 100 && d.DoorModel != 112) ||
+		d.ButtonMoved || d.Goal[2] >= -140 || p.elevator != nil || p.jump != nil ||
+		!p.World.Geometry.MovementComplete() || !p.onBunk1BridgeDeck(s) {
+		return false
+	}
+	_, supported := p.bunk1SupportedRouteStep(s.Self, quake.Vec3{0, 110, -80}, p.campaignDoorMovers(s), s.CollisionBodies)
+	return supported
+}
+
 func (p *Planner) bunk1BridgeTraverse(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
-	if !bunk1ReturnEnabled() || s.Map != "bunk1" || p.campaignDestination != "ware1" ||
-		p.World.Goal != "reach_level_exit" || p.jump != nil || p.campaignDependency != nil ||
-		s.Self[0] < -550 || s.Self[0] > -475 || s.Self[1] < 25 || s.Self[1] >= 444 || s.Self[2] < 12 || s.Self[2] > 34 ||
-		!p.bunk1BridgeOpen(s) {
+	if p.World.Goal != "reach_level_exit" || p.jump != nil || p.campaignDependency != nil || !p.onBunk1BridgeDeck(s) {
 		return cmd, false
 	}
 	return p.bunk1SupportedRouteMove(s, cmd, quake.Vec3{-512, 447, 24.125}, "bunk1_bridge_cross")

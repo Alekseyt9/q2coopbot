@@ -29,6 +29,12 @@ func TestCampaignGroundedApproaches(t *testing.T) {
 			waypoint: quake.Vec3{-240, 561.1, -148.3125}, area: 1630,
 			movers: []quake.Mover{{Model: 40, Origin: quake.Vec3{450, -958, -18}}, {Model: 7}},
 		},
+		{
+			mapName: "base2", destination: "base3", moveSource: "base2_ramp_step",
+			self: quake.Vec3{-240, 559.875, -147.875}, goal: quake.Vec3{-140, -784, 8.125},
+			waypoint: quake.Vec3{-240, 566, -136}, area: 1630,
+			movers: []quake.Mover{{Model: 40, Origin: quake.Vec3{450, -958, -18}}, {Model: 7}},
+		},
 	} {
 		t.Run(tc.mapName, func(t *testing.T) {
 			aas := filepath.Join(root, "maps", tc.mapName+".aas")

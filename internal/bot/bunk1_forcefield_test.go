@@ -33,7 +33,7 @@ func TestBunk1SideHallRejoinsAndBridgeDropIsChecked(t *testing.T) {
 	}
 
 	t.Setenv("Q2_BUNK1_BRIDGE_LOW_DROP", "1")
-	s.Health, s.Self = 32, quake.Vec3{-512.25, 19.875, 240.125}
+	s.Health, s.Self = 21, quake.Vec3{-512.25, 19.875, 240.125}
 	s.Movers = []quake.Mover{{ID: 99, Model: 99, Origin: quake.Vec3{0, -250, 0}, Solid: 31, SolidKnown: true}}
 	p.World.Snapshot = s
 	p.World.Route = []quake.Waypoint{
@@ -42,6 +42,15 @@ func TestBunk1SideHallRejoinsAndBridgeDropIsChecked(t *testing.T) {
 	}
 	if !p.planWalkOff() || p.jump == nil || !p.jump.drop || p.jump.expectedDamage > 8 {
 		t.Fatal("expected the bridge drop to pass the checked landing and damage limits")
+	}
+	s.Health = 20
+	if p.affordableBunk1BridgeDrop(s, p.World.Route, p.World.Route[1].Position, 8) {
+		t.Fatal("the descent must leave at least thirteen health")
+	}
+	s.Health = 21
+	s.Enemies = []quake.Object{{Origin: quake.Vec3{-512, 96, 24.125}}}
+	if p.affordableBunk1BridgeDrop(s, p.World.Route, p.World.Route[1].Position, 8) {
+		t.Fatal("the low-health descent must leave space from enemies at the landing")
 	}
 }
 
@@ -377,6 +386,20 @@ func TestBunk1LavaBridgeKeepsCrossingDuringCombat(t *testing.T) {
 	if move, ok := p.bunk1LavaBridgeCommand(s, cmd, false); !ok || move.Forward <= 0 {
 		t.Fatalf("want to rejoin the east bank after backing onto the deck, got %+v and %t", move, ok)
 	}
+	s.Self = quake.Vec3{-1462.625, 2303.375, 88.125}
+	visible := true
+	s.Enemies = []quake.Object{{Class: "monster_berserk", Origin: quake.Vec3{-1397.625, 2292.75, 88}, ClearShot: &visible}}
+	cmd.Yaw = 0
+	move, ok = p.bunk1LavaBridgeCommand(s, cmd, true)
+	if !ok || move.Forward >= 0 || move.Buttons != cmd.Buttons || move.Yaw != cmd.Yaw || move.Pitch != cmd.Pitch ||
+		p.World.Command.MoveSource != "bunk1_lava_bridge_spacing" {
+		t.Fatalf("want to back away from the berserker along the bridge while shooting, got %+v and %t", move, ok)
+	}
+	visible = false
+	move, ok = p.bunk1LavaBridgeCommand(s, cmd, false)
+	if !ok || move.Forward >= 0 || p.World.Command.MoveSource != "bunk1_lava_bridge_spacing" {
+		t.Fatalf("want to keep retreating when the tread briefly blocks the shot, got %+v and %t", move, ok)
+	}
 }
 
 func TestBunk1PoolHallRejoinsUnderLowCeiling(t *testing.T) {
@@ -571,6 +594,33 @@ func TestBunk1PoolLiftLandingKeepsAimAndAllowsRetry(t *testing.T) {
 	}
 }
 
+func TestBunk1IntermediateLiftResumesRouteAbovePoolGoal(t *testing.T) {
+	const assets = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(assets + "/maps/bunk1.aas"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 AAS")
+	}
+	g, err := quake.LoadMap(assets, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := quake.LoadAAS(assets + "/maps/bunk1.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "bunk1", Self: quake.Vec3{-1408.375, 2488.875, 408.125}, Health: 100, OnGround: true,
+		Movers: []quake.Mover{{ID: 45, Model: 45, Origin: quake.Vec3{0, 0, -506}, Solid: 31, SolidKnown: true}}}
+	board := quake.Waypoint{Position: quake.Vec3{-1376, 2447.572265625, -103}, Model: 45, ToArea: 46, Rise: 506, ElevatorPhase: "board"}
+	ride := &elevatorRide{model: 45, toArea: 46, gate: board.Position,
+		exit: quake.Vec3{-1406, 2512, 411}, stage: "landing_unconfirmed"}
+	p := Planner{Nav: n, goalPoint: bunk1PoolButtonStand, bunk1LavaBridgeCrossed: true, elevator: ride,
+		route: []quake.Waypoint{board, {Position: ride.exit, Model: 45, ToArea: 46, ElevatorPhase: "exit"}},
+		World: World{Geometry: &g, Goal: "reach_level_exit", Snapshot: s}}
+	p.elevatorCommand(quake.UserCmd{Msec: 100}, board)
+	if p.elevator != nil || len(p.World.Route) == 0 || p.World.Route[0].ToArea != 877 {
+		t.Fatalf("want to leave the intermediate lift and follow the upper route, got %+v and %+v", p.elevator, p.World.Route)
+	}
+}
+
 func TestBunk1UpperGalleryBrakesBeforeShaft(t *testing.T) {
 	const assets = "../../workspace/runtime/q2go/baseq2"
 	if _, err := os.Stat(assets + "/pak0.pak"); os.IsNotExist(err) {
@@ -616,6 +666,96 @@ func TestBunk1BridgeLipRejoinsConnectedArea(t *testing.T) {
 	move, ok := p.bunk1BridgeLipRejoin(s, quake.UserCmd{Msec: 100})
 	if !ok || move.Forward <= 0 || p.routeKnown || p.World.Command.LimitReason != "bunk1_bridge_lip_rejoin" {
 		t.Fatalf("want a supported step and a fresh route, got %+v and %t", move, ok)
+	}
+}
+
+func TestBunk1OpenBridgeSupersedesUnreachablePitLift(t *testing.T) {
+	const assets = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(assets + "/pak0.pak"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 BSP")
+	}
+	t.Setenv("Q2_BUNK1_LIFT_RETURN", "1")
+	g, err := quake.LoadMap(assets, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "bunk1", Self: quake.Vec3{-511.5, 217.375, 16.125}, Health: 90, OnGround: true,
+		Movers: []quake.Mover{{ID: 410, Model: 99, Origin: quake.Vec3{0, -250, 0}, Solid: 31, SolidKnown: true}}}
+	d := &CampaignDependency{DoorModel: 100, Goal: quake.Vec3{-512, 414, -167.875},
+		State: "activation_route_unavailable"}
+	p := Planner{campaignDestination: "ware1", routeKnown: true, campaignDependency: d,
+		World: World{Geometry: &g, Goal: "reach_level_exit"}}
+	below := s
+	below.Self[2] = -167.875
+	if p.bunk1PitLiftSuperseded(below, d) {
+		t.Fatal("the pit exit is still necessary when the player is on the lower floor")
+	}
+	if _, goal, active := p.campaignDependencyGoal(s); goal || active || p.campaignDependency != nil || p.routeKnown {
+		t.Fatal("expected to drop the pit goal and recompute the route from the bridge")
+	}
+	if move, ok := p.bunk1BridgeTraverse(s, quake.UserCmd{Msec: 100}); !ok || move.Forward <= 0 {
+		t.Fatalf("want to resume the bridge crossing, got %+v and %t", move, ok)
+	}
+}
+
+func TestBunk1UnreachableHealthPreservesReturnLiftStage(t *testing.T) {
+	const assets = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(assets + "/maps/bunk1.aas"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 AAS")
+	}
+	t.Setenv("Q2_BUNK1_LIFT_RETURN", "1")
+	t.Setenv("Q2_BUNK1_PIT_RECOVERY", "1")
+	g, err := quake.LoadMap(assets, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := quake.LoadAAS(assets + "/maps/bunk1.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "bunk1", Self: quake.Vec3{-595.375, -127.5, -167.875}, Health: 21, OnGround: true,
+		Movers: []quake.Mover{{ID: 435, Model: 112, Origin: quake.Vec3{0, 0, -192}, Solid: 31, SolidKnown: true}}}
+	d := &CampaignDependency{DoorModel: 112, Goal: quake.Vec3{-600, -134, -167.875}, ButtonMoved: true}
+	p := Planner{Nav: n, Campaign: true, campaignDestination: "ware1", campaignDependency: d,
+		World: World{Map: "bunk1", Geometry: &g, Goal: "recover_health", Campaign: &CampaignDecision{}}}
+	health := quake.Vec3{-240, 104, -39.75}
+	at, ok := p.bunk1PitExitGoal(s, health, bunk1ReturnDock)
+	if !ok || at != bunk1ReturnDock || p.World.Goal != "reach_level_exit" {
+		t.Fatalf("want to board the called lift, got %v and %t", at, ok)
+	}
+}
+
+func TestBunk1SpawnLiftWaitClearsRaisedPlatform(t *testing.T) {
+	const assets = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(assets + "/pak0.pak"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 BSP")
+	}
+	t.Setenv("Q2_BUNK1_LIFT_RETURN", "1")
+	g, err := quake.LoadMap(assets, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, ok := g.Model(143)
+	if !ok {
+		t.Fatal("spawn lift model missing")
+	}
+	lift := quake.Mover{Model: 143, Solid: 31, SolidKnown: true}
+	s := quake.Snapshot{Map: "bunk1", Self: quake.Vec3{94, -862.875, -111.875}, Health: 23, OnGround: true,
+		Movers: []quake.Mover{lift, {Model: 123, Origin: quake.Vec3{0, 10, 0}}}}
+	p := Planner{campaignDestination: "ware1", World: World{Geometry: &g, Goal: "reach_level_exit"}}
+	cmd := quake.UserCmd{Msec: 100}
+	move, ok := p.bunk1SpawnLiftWait(s, cmd, model, lift)
+	if !ok || move.Forward <= 0 || p.World.Command.LimitReason != "bunk1_spawn_lift_clear_trigger" {
+		t.Fatalf("want a supported step out from under the raised lift, got %+v and %t", move, ok)
+	}
+	s.Self[1] = -913
+	move, ok = p.bunk1SpawnLiftWait(s, cmd, model, lift)
+	if !ok || move != cmd || p.World.Command.LimitReason != "bunk1_spawn_lift_clear_wait" {
+		t.Fatalf("want to wait outside the descending platform, got %+v and %t", move, ok)
+	}
+	s.Movers[1].Origin[1] = 0
+	if _, ok := p.bunk1SpawnLiftWait(s, cmd, model, lift); ok {
+		t.Fatal("the bot still needs to call the unactivated lift")
 	}
 }
 
