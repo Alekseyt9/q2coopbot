@@ -11,8 +11,44 @@ func ware1CubeTrial(s quake.Snapshot) bool {
 	return s.Map == "ware1" && s.Teammate == nil && os.Getenv("Q2_WARE1_POWER_CUBE_ROUTE") == "1"
 }
 
+func (p *Planner) requestWare1CubeLift(s quake.Snapshot, platform quake.Mover) bool {
+	if !p.ware1CubeRequired(s) || platform.Model != 85 || !s.OnGround ||
+		p.campaignDependency != nil || s.Frame < p.campaignDependencyRetry || p.Nav == nil || p.World.Geometry == nil {
+		return false
+	}
+	var lift, button quake.MapEntity
+	for _, entity := range p.World.Geometry.Entities {
+		switch {
+		case entity.Model == 85 && entity.Class == "func_plat":
+			lift = entity
+		case entity.Model == 84 && entity.Class == "func_button" && entity.Health == 0:
+			button = entity
+		}
+	}
+	if lift.TargetName == "" || lift.TargetName != button.Target || platform.Origin != lift.Origin {
+		return false
+	}
+	for _, mover := range s.Movers {
+		if mover.Model == button.Model && mover.Origin != button.Origin {
+			return false
+		}
+	}
+	d := p.campaignTouchButtonDependency(s, platform, quake.Activation{
+		Trigger: button, Chain: []quake.MapEntity{button, lift},
+	}, true)
+	if d == nil {
+		return false
+	}
+	// Any motion from the initial upper stop confirms the call.
+	d.ProbeFrom, d.ProbeTo = s.Self, s.Self
+	p.campaignDependency = d
+	p.elevator = nil
+	p.routeKnown = false
+	return true
+}
+
 func (p *Planner) ware1CubeLiftLandingRoute(s quake.Snapshot, ride *elevatorRide, model quake.BSPModel, mover quake.Mover) ([]quake.Waypoint, bool) {
-	if !ware1CubeTrial(s) || ride.model != 96 || !s.OnGround || p.Nav == nil || p.World.Geometry == nil ||
+	if !ware1CubeTrial(s) || (ride.model != 85 && ride.model != 96) || !s.OnGround || p.Nav == nil || p.World.Geometry == nil ||
 		(ride.stage != "exit" && ride.stage != "landing_probe" && ride.stage != "landing_unconfirmed") ||
 		math.Abs(s.Self[2]-ride.exit[2]) > 8 || quake.Horizontal(s.Self, ride.exit) > 100 ||
 		!elevatorHullClear(s.Self, model, mover.Origin) || p.Nav.ExactAreaFor(s.Self) <= 0 {
@@ -23,7 +59,10 @@ func (p *Planner) ware1CubeLiftLandingRoute(s quake.Snapshot, ride *elevatorRide
 	}
 	// The cube is on another floor. Confirm this landing against the lift
 	// exit height and a usable continuation, rather than the cube's height.
-	route, ok := p.Nav.Route(s.Self, p.goalPoint)
+	route, ok := p.ware1CubeRoute(s, p.goalPoint)
+	if !ok {
+		route, ok = p.Nav.Route(s.Self, p.goalPoint)
+	}
 	for _, step := range route {
 		if step.Model == ride.model && step.ElevatorPhase == "board" {
 			return nil, false
@@ -36,13 +75,49 @@ func (p *Planner) ware1CubeRequired(s quake.Snapshot) bool {
 	i := p.campaignRouteIndex
 	return ware1CubeTrial(s) && i >= 0 && i+2 < len(p.CampaignRoute) &&
 		p.CampaignRoute[i+1] == "bunk1" && p.CampaignRoute[i+2] == "ware2" &&
-		(!s.InventoryKnown || inventoryCount(s, "Power Cube") == 0)
+		!p.ware1Cubes.flagPicked
+}
+
+type ware1CubeProgress struct {
+	cubeCount              int
+	fusePicked, flagPicked bool
+	floorDoorActivated     bool
+	trainBankReached       bool
+	trainActivated         bool
 }
 
 func (p *Planner) ware1CubeGoal() (quake.Vec3, bool) {
+	s := p.World.Snapshot
 	g := p.World.Geometry
 	if g == nil || p.Nav == nil {
 		return quake.Vec3{}, false
+	}
+	progress := &p.ware1Cubes
+	if !progress.fusePicked {
+		// Taking this cube fires the relay that shuts down the lasers
+		// across the upper route to the campaign cube.
+		if goal, ok := p.ware1CubeContact("t287"); ok {
+			progress.fusePicked = progress.observePickup(s, goal)
+			if !progress.fusePicked {
+				return goal, true
+			}
+		}
+	}
+	if progress.floorDoorActivated {
+		// The gate to the east is opened from its far side. Approach
+		// the supply train room from the conveyor entrance to the south.
+		if s.OnGround && s.Self[1] < -2171 && math.Abs(s.Self[2]+199.875) < 4 {
+			progress.trainBankReached = true
+		}
+		goal := ware1TrainEntrance
+		if progress.trainActivated {
+			goal = ware1CubeConsole
+		} else if progress.trainBankReached {
+			goal = ware1TrainConsole
+		}
+		if p.Nav.ExactAreaFor(goal) > 0 && g.PlayerMoveClear(goal, goal) {
+			return goal, true
+		}
 	}
 	var flagTarget string
 	for _, e := range g.Entities {
@@ -54,8 +129,27 @@ func (p *Planner) ware1CubeGoal() (quake.Vec3, bool) {
 	if flagTarget == "" {
 		return quake.Vec3{}, false
 	}
+	goal, ok := p.ware1CubeContact(flagTarget)
+	if ok {
+		progress.flagPicked = progress.observePickup(s, goal)
+	}
+	return goal, ok
+}
+
+func (c *ware1CubeProgress) observePickup(s quake.Snapshot, goal quake.Vec3) bool {
+	if !s.InventoryKnown {
+		return false
+	}
+	count := inventoryCount(s, "Power Cube")
+	picked := count > c.cubeCount && s.Health > 0 && quake.Distance(s.Self, goal) < 48
+	c.cubeCount = count
+	return picked
+}
+
+func (p *Planner) ware1CubeContact(target string) (quake.Vec3, bool) {
+	g := p.World.Geometry
 	for _, e := range g.Entities {
-		if e.Class != "key_power_cube" || e.Target != flagTarget {
+		if e.Class != "key_power_cube" || e.Target != target {
 			continue
 		}
 		point := e.Origin
@@ -66,31 +160,188 @@ func (p *Planner) ware1CubeGoal() (quake.Vec3, bool) {
 				return point, true
 			}
 		}
+		if target == "t287" {
+			// The fuse sits on a ledge. Approach the south edge from
+			// the aisle, where the player's hull can touch the item.
+			point = e.Origin
+			point[1] -= 32
+			point[2] -= 40
+			if depth, grounded := g.GroundDrop(point, 16); grounded {
+				point[2] -= depth - .5
+				if p.Nav.ExactAreaFor(point) > 0 && g.PlayerMoveClear(point, point) {
+					return point, true
+				}
+			}
+		}
 	}
 	return quake.Vec3{}, false
 }
 
+func (p *Planner) touchWare1Fuse(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	if !ware1CubeTrial(s) || p.ware1Cubes.fusePicked || !s.OnGround || s.Health <= 0 ||
+		p.World.Campaign == nil || p.World.Campaign.State != "collect_ware1_power_cube" ||
+		quake.Distance(s.Self, p.goalPoint) > 16 || campaignConfirmedThreat(s) {
+		return cmd, false
+	}
+	for _, item := range s.Pickups {
+		if item.Class != "item_keys" || quake.Horizontal(item.Origin, p.goalPoint) > 34 ||
+			item.Origin[2]-s.Self[2] < 40 || item.Origin[2]-s.Self[2] > 50 {
+			continue
+		}
+		// The usual waypoint tolerance stops short of the item trigger.
+		// Walk into the ledge lip at low speed to complete contact.
+		p.World.Command.MoveSource = "ware1_fuse_contact"
+		return worldMove(cmd, s, item.Origin[0]-s.Self[0], item.Origin[1]-s.Self[1], 60, false), true
+	}
+	return cmd, false
+}
+
+func (p *Planner) ware1BridgeButton(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	g := p.World.Geometry
+	if !ware1CubeTrial(s) || !p.ware1Cubes.fusePicked || p.ware1Cubes.flagPicked ||
+		p.World.Goal != "reach_level_exit" || !s.OnGround || s.Health <= 0 || g == nil ||
+		x < -1436 || x > -955 || y < -1776 || y > -1672 || math.Abs(z-88.125) > 2 ||
+		campaignConfirmedThreat(s) {
+		return cmd, false
+	}
+	var door, button quake.Mover
+	for _, mover := range s.Movers {
+		switch mover.Model {
+		case 12:
+			door = mover
+		case 71:
+			button = mover
+		}
+	}
+	if door.Model == 0 || door.Origin != (quake.Vec3{}) {
+		return cmd, false
+	}
+	// The closed hatch forms an upper walkway omitted by the AAS.
+	// Cross the hatch to its upper switch before it lowers.
+	target := quake.Vec3{-992, -1688, z}
+	speed := 110.0
+	movers := s.Movers
+	if x >= -1002 {
+		target[1] = -1760
+		if math.Abs(y-target[1]) < 8 && button.Model != 0 && button.Origin == (quake.Vec3{}) {
+			target[0] = -964
+			speed = 50
+			movers = make([]quake.Mover, 0, len(s.Movers)-1)
+			for _, mover := range s.Movers {
+				if mover.Model != button.Model {
+					movers = append(movers, mover)
+				}
+			}
+		}
+	}
+	move := worldMove(cmd, s, target[0]-x, target[1]-y, speed, false)
+	if !p.ware1GroundMoveClear(s, move, movers) {
+		return cmd, false
+	}
+	p.World.Command.MoveSource = "ware1_bridge_button"
+	return move, true
+}
+
+func (p *Planner) ware1GroundMoveClear(s quake.Snapshot, move quake.UserCmd, movers []quake.Mover) bool {
+	prediction := predictCombatGroundStep(s, move)
+	if prediction == nil {
+		return false
+	}
+	g := p.World.Geometry
+	end := s.Self
+	end[0] += prediction.Displacement[0]
+	end[1] += prediction.Displacement[1]
+	path := g.TracePlayerWithEntities(s.Self, end, false, movers, s.CollisionBodies)
+	foot := end
+	foot[2] -= 18
+	support := g.TracePlayerWithEntities(end, foot, false, movers, nil)
+	return path.Valid && !path.StartSolid && path.Fraction == 1 &&
+		support.Valid && !support.StartSolid && support.Fraction < 1 && support.Normal[2] >= .7
+}
+
+func (p *Planner) ware1FloorDoorDependency(s quake.Snapshot) *CampaignDependency {
+	g := p.World.Geometry
+	if !p.ware1Cubes.fusePicked || math.Abs(s.Self[2]+231.875) > 4 ||
+		quake.Horizontal(s.Self, quake.Vec3{-624, -1530, 0}) > 144 ||
+		g == nil || p.Nav == nil || s.Frame < p.campaignDependencyRetry {
+		return nil
+	}
+	var live quake.Mover
+	for _, mover := range s.Movers {
+		if mover.Model == 53 && mover.Origin == (quake.Vec3{}) {
+			live = mover
+			break
+		}
+	}
+	if live.Model == 0 {
+		return nil
+	}
+	var button, trigger, door quake.MapEntity
+	for _, entity := range g.Entities {
+		switch {
+		case entity.Model == 51 && entity.Class == "func_button" && entity.Health == 0:
+			button = entity
+		case entity.Model == 9 && entity.Class == "trigger_multiple" && entity.SpawnFlags&4 != 0:
+			trigger = entity
+		case entity.Model == 53 && entity.Class == "func_door":
+			door = entity
+		}
+	}
+	if trigger.TargetName == "" || button.Target != trigger.TargetName ||
+		door.TargetName == "" || trigger.Target != door.TargetName {
+		return nil
+	}
+	bounds, ok := g.TouchBounds(trigger)
+	if !ok {
+		return nil
+	}
+	d := p.campaignTouchButtonDependency(s, live, quake.Activation{
+		Trigger: button, Chain: []quake.MapEntity{button, trigger, door},
+	}, true)
+	if d == nil {
+		return nil
+	}
+	// Contact the trigger from the button's aisle. A point deeper inside
+	// the volume can be on the other side of the door it opens.
+	contact := d.Goal
+	contact[0] = (bounds.Min[0] + bounds.Max[0]) / 2
+	contact[1] = max(bounds.Min[1]+16, min(bounds.Max[1]-16, contact[1]))
+	if p.Nav.ExactAreaFor(contact) <= 0 || !g.PlayerMoveClear(contact, contact) {
+		return nil
+	}
+	d.ProbeFrom, d.ProbeTo = contact, contact
+	return d
+}
+
 func (p *Planner) ware1CubeRoute(s quake.Snapshot, goal quake.Vec3) ([]quake.Waypoint, bool) {
-	if !ware1CubeTrial(s) || p.World.Campaign == nil || p.World.Campaign.State != "collect_ware1_power_cube" {
+	if !ware1CubeTrial(s) || p.Nav == nil || p.World.Geometry == nil ||
+		p.World.Campaign == nil || p.World.Campaign.State != "collect_ware1_power_cube" {
 		return nil, false
 	}
 	// The shortest AAS path crosses a one-way shortcut. Its trigger stays
-	// disabled until a remote button is pressed. Keep the route on this side
-	// of the observed brush, or its authored closed position when hidden.
-	for _, door := range p.World.Geometry.Entities {
-		if door.Model != 95 || door.Class != "func_door" {
+	// disabled until a remote button is pressed. Unnamed permanent brush
+	// walls can also occupy AAS reaches even though the static BSP is clear.
+	var blockers []quake.Mover
+	for _, e := range p.World.Geometry.Entities {
+		shortcut := e.Model == 95 && e.Class == "func_door"
+		fixedWall := e.Model > 0 && e.Class == "func_wall" && e.TargetName == "" && e.SpawnFlags&1 == 0
+		if !shortcut && !fixedWall {
 			continue
 		}
-		blocker := quake.Mover{Model: door.Model, Origin: door.Origin}
+		blocker := quake.Mover{Model: e.Model, Origin: e.Origin}
 		for _, mover := range s.Movers {
-			if mover.Model == door.Model {
+			if mover.Model == e.Model {
 				blocker = mover
 				break
 			}
 		}
-		return p.campaignNavigatorAvoiding([]quake.Mover{blocker}, 0).Route(s.Self, goal)
+		blockers = append(blockers, blocker)
 	}
-	return nil, false
+	if len(blockers) == 0 {
+		return nil, false
+	}
+	return p.campaignNavigatorAvoiding(blockers, 0).Route(s.Self, goal)
 }
 
 func (p *Planner) ware1ShortcutDependency(s quake.Snapshot) *CampaignDependency {
@@ -99,7 +350,8 @@ func (p *Planner) ware1ShortcutDependency(s quake.Snapshot) *CampaignDependency 
 		return nil
 	}
 	nearDoor := math.Abs(s.Self[2]+103.875) <= 5 && quake.Horizontal(s.Self, quake.Vec3{-1472, -500, 0}) <= 80
-	if !nearDoor && !ware1ButtonLedge(s) {
+	nearButton := quake.Distance(s.Self, quake.Vec3{-1254, -368, 72.125}) <= 48
+	if !nearDoor && !nearButton && !ware1ButtonLedge(s) && !ware1ButtonCrate(s) {
 		return nil
 	}
 	var live quake.Mover
@@ -180,4 +432,94 @@ func (p *Planner) ware1ButtonLedgeRejoin(s quake.Snapshot, cmd quake.UserCmd) (q
 	p.World.Command.MoveSource = "ware1_button_ledge_rejoin"
 	p.World.Command.MoveLimitReason = ""
 	return worldMove(cmd, s, at[0]-s.Self[0], at[1]-s.Self[1], 120, p.World.Command.AimSource == "enemy"), true
+}
+
+func ware1ButtonCrate(s quake.Snapshot) bool {
+	return quake.Distance(s.Self, quake.Vec3{-1224, -119.875, 24.125}) <= 4
+}
+
+func (p *Planner) ware1ReleaseCrateJump(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	const jumpHeld = 2 // PMF_JUMP_HELD
+	d, r := p.campaignDependency, p.World.Route
+	if !ware1CubeTrial(s) || d == nil || d.DoorModel != 95 || d.ButtonMoved ||
+		p.World.Goal != "reach_level_exit" || !s.OnGround || !s.PMStateKnown || s.PMFlags&jumpHeld == 0 ||
+		!ware1ButtonCrate(s) || len(r) < 2 || r[0].Kind != 4 || r[1].Kind != 4 ||
+		r[0].ToArea != r[1].ToArea {
+		return cmd, false
+	}
+	cmd.Forward, cmd.Side, cmd.Up = 0, 0, 0
+	p.World.Command.MoveSource = "ware1_release_crate_jump"
+	return cmd, true
+}
+
+func (p *Planner) ware1TouchShortcutButton(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	target := quake.Vec3{-1270, -349, 88.125}
+	if !s.OnGround || s.Health <= 0 || p.World.Geometry == nil || p.World.Goal != "reach_level_exit" ||
+		p.jump != nil || p.elevator != nil || campaignConfirmedThreat(s) ||
+		quake.Horizontal(s.Self, target) > 46 || s.Self[2] < 72 || s.Self[2] > 89 {
+		return cmd, false
+	}
+	movers := make([]quake.Mover, 0, len(s.Movers))
+	observed := false
+	for _, mover := range s.Movers {
+		if mover.Model == 100 {
+			observed = mover.Origin == (quake.Vec3{})
+		} else {
+			movers = append(movers, mover)
+		}
+	}
+	dx, dy := target[0]-s.Self[0], target[1]-s.Self[1]
+	distance := math.Hypot(dx, dy)
+	if !observed || distance < 1 {
+		return cmd, false
+	}
+	speed := min(120, distance*10)
+	velocity := quake.Vec3{dx * speed / distance, dy * speed / distance, -80}
+	if _, clear := p.bunk1SupportedRouteStep(s.Self, velocity, movers, s.CollisionBodies); !clear {
+		return cmd, false
+	}
+	cmd.Up = 0
+	p.World.Command.MoveLimitReason = "ware1_button_upper_step"
+	return worldMove(cmd, s, dx, dy, speed, true), true
+}
+
+// Platform 99 can pick up the bot again during the descent to the floor
+// trigger. Exit onto fixed ground to its west once it reaches the top.
+func (p *Planner) ware1LeaveShortcutLift(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	d, g := p.campaignDependency, p.World.Geometry
+	if !ware1CubeTrial(s) || d == nil || d.DoorModel != 95 || !d.ButtonMoved ||
+		p.World.Goal != "reach_level_exit" || !s.OnGround || s.Health <= 0 ||
+		math.Abs(s.Self[2]-88.125) > 2 || p.Nav == nil || g == nil || campaignConfirmedThreat(s) {
+		return cmd, false
+	}
+	for _, mover := range s.Movers {
+		if mover.Model != 99 || mover.Origin != (quake.Vec3{}) {
+			continue
+		}
+		if _, supported := g.MoverFooting(mover, s.Self, .6); !supported {
+			return cmd, false
+		}
+		box, ok := g.Model(mover.Model)
+		if !ok {
+			return cmd, false
+		}
+		at := quake.Vec3{box.Min[0] - 32, min(-464, max(-496, s.Self[1])), d.ProbeFrom[2]}
+		area := p.Nav.ExactAreaFor(at)
+		if area <= 0 || !p.planWalkOffRoute([]quake.Waypoint{
+			{Kind: 7, ToArea: area, Position: s.Self},
+			{Kind: 7, ToArea: area, Position: at},
+		}) {
+			return cmd, false
+		}
+		if !elevatorHullClear(p.jump.landing, box, mover.Origin) {
+			p.jump = nil
+			return cmd, false
+		}
+		move, active := p.jumpCommand(cmd)
+		if active {
+			p.World.Command.MoveSource = "ware1_shortcut_lift_exit"
+		}
+		return move, active
+	}
+	return cmd, false
 }

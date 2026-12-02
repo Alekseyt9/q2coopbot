@@ -326,6 +326,12 @@ func (p *Planner) campaignButtonVerificationPoint(s quake.Snapshot, d *CampaignD
 func (p *Planner) campaignDependencyButtonCommand(cmd quake.UserCmd) (quake.UserCmd, bool) {
 	d := p.campaignDependency
 	s := p.World.Snapshot
+	if d != nil && d.DoorModel == 95 && !d.ButtonMoved && d.Activation.Trigger.Model == 100 && ware1CubeTrial(s) {
+		return p.ware1TouchShortcutButton(s, cmd)
+	}
+	if d != nil && d.DoorModel == 98 && ware1CubeTrial(s) && campaignConfirmedThreat(s) {
+		return cmd, false
+	}
 	if d == nil || d.ButtonMoved || d.Activation.Trigger.Class != "func_button" || d.Activation.Trigger.Health > 0 ||
 		p.World.Goal != "reach_level_exit" || !s.OnGround || s.Health <= 0 ||
 		p.jump != nil || p.elevator != nil || quake.Horizontal(s.Self, d.Goal) > 30 ||

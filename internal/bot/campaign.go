@@ -144,6 +144,15 @@ func (p *Planner) campaignGoal(s quake.Snapshot) (quake.Vec3, bool) {
 	if !unitTravel && p.ware1CubeRequired(s) {
 		if p.campaignDependency == nil {
 			p.campaignDependency = p.ware1ShortcutDependency(s)
+			if p.campaignDependency == nil {
+				p.campaignDependency = p.ware1CargoDependency(s)
+			}
+			if p.campaignDependency == nil {
+				p.campaignDependency = p.ware1FloorDoorDependency(s)
+			}
+			if p.campaignDependency == nil {
+				p.campaignDependency = p.ware1TrainConsoleDependency(s)
+			}
 			if p.campaignDependency != nil {
 				p.routeKnown = false
 			}

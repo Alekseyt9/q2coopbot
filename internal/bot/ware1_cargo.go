@@ -1,0 +1,136 @@
+package bot
+
+import (
+	"math"
+
+	"q2coopbot/internal/quake"
+)
+
+var ware1CargoDock = quake.Vec3{-31, -95, 5}
+
+func (p *Planner) ware1CargoDependency(s quake.Snapshot) *CampaignDependency {
+	g := p.World.Geometry
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if !p.ware1Cubes.fusePicked || x < -1330 || x > -955 || y < -1770 || y > -1110 ||
+		z < -172 || z > -72 || !s.OnGround || g == nil || p.Nav == nil || s.Frame < p.campaignDependencyRetry {
+		return nil
+	}
+	var live quake.Mover
+	for _, mover := range s.Movers {
+		if mover.Model == 67 && mover.Origin == ware1CargoDock {
+			live = mover
+			break
+		}
+	}
+	if live.Model == 0 {
+		return nil
+	}
+	var button, train quake.MapEntity
+	for _, entity := range g.Entities {
+		switch {
+		case entity.Model == 66 && entity.Class == "func_button" && entity.Health == 0:
+			button = entity
+		case entity.Model == 67 && entity.Class == "func_train":
+			train = entity
+		}
+	}
+	if train.TargetName == "" || button.Target != train.TargetName {
+		return nil
+	}
+	d := p.campaignTouchButtonDependency(s, live, quake.Activation{
+		Trigger: button, Chain: []quake.MapEntity{button, train},
+	}, true)
+	if d != nil {
+		// Native train motion confirms the button. The exit door is then
+		// opened by the train's path corners as it reaches the corridor.
+		d.ProbeFrom, d.ProbeTo = s.Self, s.Self
+	}
+	return d
+}
+
+func (p *Planner) ware1LeaveCargoTrain(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	d, g := p.campaignDependency, p.World.Geometry
+	if !ware1CubeTrial(s) || d == nil || d.DoorModel != 67 || g == nil || p.Nav == nil || s.Health <= 0 {
+		return cmd, false
+	}
+	if p.jump == nil {
+		for _, mover := range s.Movers {
+			if mover.Model != 67 || mover.Origin != ware1CargoDock || !s.OnGround {
+				continue
+			}
+			if _, supported := g.MoverFooting(mover, s.Self, .6); !supported {
+				break
+			}
+			box, _ := g.Model(67)
+			at := quake.Vec3{box.Max[0] + mover.Origin[0] + 24, s.Self[1], d.Goal[2]}
+			area := p.Nav.ExactAreaFor(at)
+			probe := *p
+			probe.goalPoint, probe.World.Goal = d.Goal, "reach_level_exit"
+			if area > 0 && probe.planWalkOffRoute([]quake.Waypoint{
+				{Kind: 7, ToArea: area, Position: s.Self},
+				{Kind: 7, ToArea: area, Position: at},
+			}) && elevatorHullClear(probe.jump.landing, box, mover.Origin) {
+				p.jump = probe.jump
+				p.jump.ware1CargoDrop = true
+			}
+			break
+		}
+	}
+	if p.jump == nil || !p.jump.ware1CargoDrop {
+		return cmd, false
+	}
+	decision := p.World.Command
+	move, active := p.jumpCommand(quake.UserCmd{Msec: cmd.Msec})
+	if !active {
+		return cmd, false
+	}
+	decision.MoveSource = "ware1_cargo_drop"
+	decision.MoveLimitReason = p.World.Command.LimitReason
+	p.World.Command = decision
+	return copyRouteMovement(cmd, move, s), true
+}
+
+func (p *Planner) ware1CargoGate(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	g := p.World.Geometry
+	if !ware1CubeTrial(s) || !p.ware1Cubes.fusePicked || p.ware1Cubes.flagPicked ||
+		p.campaignDependency != nil || !s.OnGround || s.Health <= 0 || g == nil ||
+		x < -1020 || x > -887 || y < -1332 || y > -1188 || math.Abs(z+167.875) > 2 {
+		return cmd, false
+	}
+	var train, gate quake.Mover
+	for _, mover := range s.Movers {
+		switch mover.Model {
+		case 67:
+			train = mover
+		case 69:
+			gate = mover
+		}
+	}
+	box, ok := g.Model(67)
+	if !ok || train.Model == 0 || gate.Model == 0 || train.Origin == ware1CargoDock {
+		return cmd, false
+	}
+	// The train opens the door as it enters the throat. Wait off its track
+	// until the back of the train clears the crossing, then use the open door.
+	target, speed := quake.Vec3{-988, -1290, z}, 105.0
+	source := "ware1_cargo_gate_wait"
+	if gate.Origin[2] >= 100 && box.Min[0]+train.Origin[0] > -868 {
+		target, speed = quake.Vec3{-887, -1240, z}, 280
+		source = "ware1_cargo_gate_cross"
+		if x < -953 && math.Abs(y-target[1]) > 7 {
+			target[0] = -975
+			speed = 180
+		}
+	}
+	move := cmd
+	move.Forward, move.Side, move.Up = 0, 0, 0
+	if distance := quake.Horizontal(s.Self, target); distance > 3 {
+		proposed := worldMove(move, s, target[0]-x, target[1]-y, min(speed, distance*10), true)
+		if p.ware1GroundMoveClear(s, proposed, s.Movers) {
+			move = proposed
+		}
+	}
+	p.World.Command.MoveSource = source
+	return move, true
+}

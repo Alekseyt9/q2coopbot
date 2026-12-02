@@ -58,6 +58,7 @@ type Planner struct {
 	CampaignUnitMaps          []string
 	campaignRouteIndex        int
 	campaignDependency        *CampaignDependency
+	ware1Cubes                ware1CubeProgress
 	bunk1AvoidLift            bool
 	bunk1ExplosiveCleared     bool
 	bunk1ForcefieldCleared    bool
@@ -257,6 +258,7 @@ func (p *Planner) setMap(name, root string) {
 	p.healthActive = false
 	p.exitPreparation = nil
 	p.campaignDependency = nil
+	p.ware1Cubes = ware1CubeProgress{}
 	p.bunk1AvoidLift = false
 	p.bunk1ExplosiveCleared = false
 	p.bunk1ForcefieldCleared = false
@@ -834,6 +836,9 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	if move, active := p.bunk1PoolLiftCommand(s, cmd); active {
 		return move
 	}
+	if move, active := p.ware1TrackJumpCommand(s, cmd); active {
+		return move
+	}
 	if flight, active := p.jumpCommand(cmd); active {
 		return flight
 	}
@@ -985,6 +990,18 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	if detour, ok := p.cornerDetourCommand(s, cmd); ok {
 		return detour
 	}
+	if move, ok := p.ware1LeaveShortcutLift(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.touchWare1Fuse(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.ware1BridgeButton(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.ware1CubeConsoleCommand(s, cmd); ok {
+		return move
+	}
 	if p.planWalkOff() || p.planNearbyWalkOff() {
 		flight, _ := p.jumpCommand(quake.UserCmd{Yaw: cmd.Yaw})
 		return flight
@@ -1001,6 +1018,9 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 		return cmd
 	}
 	if move, ok := p.ware1ButtonLedgeRejoin(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.ware1ReleaseCrateJump(s, cmd); ok {
 		return move
 	}
 	if move, ok := p.bunk1BypassJumpCommand(s, cmd); ok {

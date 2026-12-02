@@ -1133,9 +1133,15 @@ func (c *Client) run(ctx context.Context) error {
 				fighting := bunk1CombatFirstFighting(snapshot)
 				fallingBack := c.combatPressure.fallBack(snapshot, c.combatControl.life, fighting)
 				deferObjective := fighting && os.Getenv("Q2_BUNK1_DEFER_OBJECTIVE_IN_COMBAT") == "1"
-				if move, ok := c.planner.bunk1ForcefieldEgress(snapshot, cmd, fighting); ok {
+				if move, ok := c.planner.ware1LeaveCargoTrain(snapshot, cmd); ok {
+					cmd = move
+				} else if move, ok := c.planner.ware1CargoGate(snapshot, cmd); ok {
+					cmd = move
+				} else if move, ok := c.planner.bunk1ForcefieldEgress(snapshot, cmd, fighting); ok {
 					cmd = move
 				} else if move, ok := c.planner.bunk1WallCrateBypass(snapshot, cmd); ok {
+					cmd = move
+				} else if move, ok := c.planner.bunk1NorthRouteRejoin(snapshot, cmd); ok {
 					cmd = move
 				} else if move, ok := c.planner.bunk1SpawnShelfStep(snapshot, cmd); ok {
 					cmd = move

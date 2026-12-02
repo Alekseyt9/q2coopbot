@@ -170,6 +170,12 @@ func (p *Planner) campaignDependencyGoal(s quake.Snapshot) (quake.Vec3, bool, bo
 			continue
 		}
 		if !returnLift && !poolLift && !routeButton && mover.Model == d.DoorModel && quake.Distance(mover.Origin, d.initial) > 1 && p.campaignDependencyPassable(s, d, mover) {
+			if ware1CubeTrial(s) && d.DoorModel == 53 && d.Activation.Trigger.Model == 51 {
+				p.ware1Cubes.floorDoorActivated = true
+			}
+			if ware1CubeTrial(s) && d.DoorModel == 98 && d.Activation.Trigger.Model == 55 {
+				p.ware1Cubes.trainActivated = true
+			}
 			p.rememberCampaignDoor(mover)
 			p.campaignDependency = d.Parent
 			if d.Parent != nil {
@@ -292,6 +298,9 @@ func (p *Planner) campaignDependencyNavigator(s quake.Snapshot) *quake.Navigator
 		// The same button enables door 95 and calls platform 99. Its
 		// activation route has to reach the button independently.
 		unavailableLift = 99
+	}
+	if ware1CubeTrial(s) && d.DoorModel == 85 {
+		unavailableLift = 85
 	}
 	return p.campaignNavigatorAvoiding(blockers, unavailableLift)
 }

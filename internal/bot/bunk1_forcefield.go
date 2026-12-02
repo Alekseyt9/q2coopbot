@@ -374,6 +374,32 @@ func (p *Planner) bunk1WestMeleeRetreat(s quake.Snapshot, cmd quake.UserCmd) (qu
 	return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, best, "bunk1_west_melee_retreat", speed)
 }
 
+// A narrow pocket on the north ramp has no route toward the exit. One
+// supported step reconnects it to the neighboring area on the same ramp.
+func (p *Planner) bunk1NorthRouteRejoin(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	if !bunk1CombatFirstTrial(s) || os.Getenv("Q2_BUNK1_NORTH_ROUTE_REJOIN") != "1" ||
+		p.campaignDestination != "ware1" || p.World.Navigation != "unreachable" || p.World.Goal != "reach_level_exit" ||
+		p.Nav == nil || p.World.Geometry == nil || p.jump != nil || p.elevator != nil || !s.OnGround || s.Health <= 0 {
+		return cmd, false
+	}
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if x < -981 || x > -955 || y < 1020 || y > 1041 || z < -39 || z > -26 {
+		return cmd, false
+	}
+	at, clear := p.cornerGroundStep(s, s.Self, quake.Vec3{x, y + 12, z})
+	if !clear || !bunk1MoveMaintainsEnemyDistance(s, at) {
+		return cmd, false
+	}
+	if _, reachable := p.campaignDependencyNavigator(s).Route(at, p.goalPoint); !reachable {
+		return cmd, false
+	}
+	move, ok := p.bunk1SupportedCombatMoveAtSpeed(s, cmd, at, "bunk1_north_route_rejoin", 120)
+	if ok {
+		p.routeKnown = false
+	}
+	return move, ok
+}
+
 func (p *Planner) bunk1ForcefieldCombatApproach(s quake.Snapshot, cmd quake.UserCmd, fallingBack, deferObjective bool) (quake.UserCmd, bool) {
 	if os.Getenv("Q2_BUNK1_FORCEFIELD_TRAVEL") != "1" || !bunk1ReturnEnabled() ||
 		s.Map != "bunk1" || p.campaignDestination != "ware1" || p.World.Goal != "reach_level_exit" ||
