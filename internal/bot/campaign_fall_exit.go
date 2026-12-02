@@ -2,6 +2,88 @@ package bot
 
 import "q2coopbot/internal/quake"
 
+// Rejoin the alternate exit route from the narrow bevel below the lift.
+func (p *Planner) rejoinBase2LowerExit(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	d := p.World.Campaign
+	if s.Map != "base2" || p.campaignExitOverride != 38 || d == nil || d.Exit == nil || d.Exit.Model != 38 ||
+		p.World.Goal != "reach_level_exit" || p.World.Navigation != "unreachable" || !s.OnGround || s.Health <= 0 ||
+		p.Nav == nil || p.World.Geometry == nil || p.Nav.ExactAreaFor(s.Self) != 1526 ||
+		s.Self[0] < -638 || s.Self[0] > -612 || s.Self[1] < 66 || s.Self[1] > 89 {
+		return cmd, false
+	}
+	landing := quake.Vec3{s.Self[0], 99.5, -151.875}
+	if _, reachable := p.campaignDependencyNavigator(s).Route(landing, p.goalPoint); !reachable {
+		return cmd, false
+	}
+	if p.World.Geometry.GroundMoveHazardStep(p.Nav, s.Self, 0, 1, 8) != "" {
+		return cmd, false
+	}
+	move := worldMove(cmd, s, 0, 1, 80, cmd.Buttons&1 != 0)
+	probe := move
+	probe.Msec = max(100, move.Msec)
+	if !p.ware1GroundMoveClear(s, probe, s.Movers) {
+		return cmd, false
+	}
+	p.routeKnown = false
+	p.World.Command.MoveSource = "base2_lower_exit_rejoin"
+	return move, true
+}
+
+// The closed exit flaps support a short step toward their release button.
+// Static ground checks alone miss this support because it is a moving brush.
+func (p *Planner) stepBase2ExitFlap(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	if s.Map != "base2" || p.campaignExitOverride != 38 || p.World.Goal != "approach_button" ||
+		p.button == nil || p.button.buttonModel != 46 || !s.OnGround || s.Health <= 0 || p.World.Geometry == nil ||
+		s.Self[0] < -932 || s.Self[0] > -842 || s.Self[1] < 96 || s.Self[1] > 202 || s.Self[2] < -132 || s.Self[2] > -116 {
+		return cmd, false
+	}
+	for _, mover := range s.Movers {
+		if mover.Model != 47 || mover.Angles != (quake.Vec3{}) || mover.Origin != (quake.Vec3{-888, 180, -156}) {
+			continue
+		}
+		dx, dy := 0.0, 1.0
+		switch {
+		case s.Self[1] > 196 && s.Self[2] < -124:
+			// Step back up onto the flap before trying its northeast edge.
+			dx, dy = max(0, -879-s.Self[0]), -8
+		case s.Self[1] > 196:
+			return cmd, false
+		case s.Self[1] > 180 && s.Self[0] < -882:
+			dx, dy = 1, 0
+		}
+		move := worldMove(cmd, s, dx, dy, 80, true)
+		move.Up = 0
+		probe := move
+		probe.Msec = max(100, move.Msec)
+		if !p.ware1StepUpClear(s, probe) && !p.ware1GroundMoveClear(s, probe, s.Movers) {
+			if s.Self[1] > 114 || !p.base2FlapLipClear(s, probe) {
+				return cmd, false
+			}
+		}
+		p.World.Command.MoveSource = "base2_exit_flap_step"
+		return move, true
+	}
+	return cmd, false
+}
+
+func (p *Planner) base2FlapLipClear(s quake.Snapshot, move quake.UserCmd) bool {
+	prediction := predictCombatGroundStep(s, move)
+	if prediction == nil {
+		return false
+	}
+	g := p.World.Geometry
+	slide, ok := g.StepSlidePlayerWithEntities(s.Self, prediction.Velocity, float64(move.Msec)/1000, false, s.Movers, s.CollisionBodies)
+	end := slide.Position
+	rise := end[2] - s.Self[2]
+	if !ok || end[1]-s.Self[1] < 1 || rise < 0 || rise > 18 || g.PlayerTouchesHazard(end) {
+		return false
+	}
+	below := end
+	below[2] -= 2
+	support := g.TracePlayerWithEntities(end, below, false, s.Movers, nil)
+	return support.Valid && !support.StartSolid && support.Fraction < 1 && support.Normal[2] >= .7
+}
+
 // A suspended exit can be crossed during an ordinary verified walk-off.
 // Route to real ground below it; never invent an AAS node in mid-air.
 func (p *Planner) campaignFallContact(exit quake.MapExit) (quake.Vec3, bool) {
@@ -20,6 +102,37 @@ func (p *Planner) campaignFallContact(exit quake.MapExit) (quake.Vec3, bool) {
 		return quake.Vec3{}, false
 	}
 	return landing, true
+}
+
+// The open base2 exit changes maps while the bot is still above the floor.
+// Discount impact risk only inside the trigger column and reserve enough
+// health to survive the full landing if the trigger is missed.
+func (p *Planner) affordableBase2FallExit(s quake.Snapshot, landing quake.Vec3, landingDamage int) bool {
+	if s.Map != "base2" || p.campaignExitOverride != 38 || p.World.Campaign == nil ||
+		p.World.Campaign.Exit == nil || p.World.Campaign.Exit.Model != 38 {
+		return false
+	}
+	exit := p.World.Campaign.Exit
+	if s.Self[2] <= exit.Max[2]+24 || landing[2] >= exit.Min[2]-32 {
+		return false
+	}
+	for _, point := range []quake.Vec3{s.Self, landing} {
+		if point[0] < exit.Min[0]+16 || point[0] > exit.Max[0]-16 ||
+			point[1] < exit.Min[1]+16 || point[1] > exit.Max[1]-16 {
+			return false
+		}
+	}
+	northOpen, southOpen := false, false
+	for _, mover := range s.Movers {
+		northOpen = northOpen || mover.Model == 47 && mover.Angles == (quake.Vec3{0, 0, 270})
+		southOpen = southOpen || mover.Model == 48 && mover.Angles == (quake.Vec3{0, 0, 90})
+	}
+	return northOpen && southOpen && base2ExitRiskAcceptable(s, s.Self[2], exit.Min[2], landingDamage)
+}
+
+func base2ExitRiskAcceptable(s quake.Snapshot, startHeight, triggerDepth float64, landingDamage int) bool {
+	return landingDamage <= 20 && int(s.Health)-landingDamage >= 12 &&
+		affordableDrop(s.Health, estimatedDropDamage(startHeight-triggerDepth, s.SelfVelocity[2], s.Gravity))
 }
 
 func (p *Planner) tryCampaignFallExit(s quake.Snapshot, destination string) bool {
@@ -53,7 +166,11 @@ func (p *Planner) tryCampaignFallExit(s quake.Snapshot, destination string) bool
 				inside = inside && point[0] >= exit.Min[0]+16 && point[0] <= exit.Max[0]-16 && point[1] >= exit.Min[1]+16 && point[1] <= exit.Max[1]-16
 			}
 			drop := a.Position[2] - b.Position[2]
-			if inside && drop <= 320 && affordableDrop(s.Health, estimatedDropDamage(drop, 0, s.Gravity)) {
+			standard := affordableDrop(s.Health, estimatedDropDamage(drop, 0, s.Gravity))
+			throughBase2Exit := s.Map == "base2" && exit.Model == 38 &&
+				base2ExitRiskAcceptable(s, a.Position[2], exit.Min[2],
+					estimatedDropDamage(a.Position[2]-landing[2], 0, s.Gravity))
+			if inside && drop <= 320 && (standard || throughBase2Exit) {
 				crosses = true
 				break
 			}

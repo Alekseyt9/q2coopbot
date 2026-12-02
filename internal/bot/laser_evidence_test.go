@@ -60,6 +60,83 @@ func TestLaserRemovalRequiresStableViewAndExpires(t *testing.T) {
 	}
 }
 
+func TestBase3GunnerDeathKeepsConfirmedPairOff(t *testing.T) {
+	root := "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/base3.aas"); err != nil {
+		t.Skip("local base3 assets unavailable")
+	}
+	g, err := quake.LoadMap(root, "base3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := Planner{World: World{Geometry: &g}}
+	self := quake.Vec3{-392.375, -416.125, -271.875}
+	on := quake.Snapshot{Map: "base3", Frame: 184, Self: self,
+		Beams: []quake.BeamObservation{{ID: 113, Origin: base3KeyLaserOrigins[0]}, {ID: 114, Origin: base3KeyLaserOrigins[1]}}}
+	p.observeLasers(quake.Snapshot{}, on)
+	removed := quake.Snapshot{Map: "base3", Frame: 185, Self: self, RemovedEntities: []int{113, 114}}
+	p.observeLasers(on, removed)
+	confirmed := quake.Snapshot{Map: "base3", Frame: 186, Self: self,
+		Defeated: []quake.Object{{ID: 248, Class: "monster_gunner", Origin: quake.Vec3{-455, -435, -271.875}}}}
+	p.observeLasers(removed, confirmed)
+	later := quake.Snapshot{Map: "base3", Frame: 240, Self: quake.Vec3{-390, -380, -263.875}}
+	p.observeLasers(confirmed, later)
+	if len(p.laserOffOrigins(later.Frame)) != 2 {
+		t.Fatal("lost the confirmed gunner-linked pair after advancing")
+	}
+	on.Frame = 241
+	p.observeLasers(later, on)
+	if len(p.laserOffOrigins(on.Frame)) != 0 {
+		t.Fatal("fresh beam observations did not override the gunner result")
+	}
+}
+
+func TestBase3GunnerDeathConfirmsBeamRemovalWhileMoving(t *testing.T) {
+	root := "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/base3.aas"); err != nil {
+		t.Skip("local base3 assets unavailable")
+	}
+	g, err := quake.LoadMap(root, "base3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gunner := quake.Object{ID: 248, Class: "monster_gunner", Origin: quake.Vec3{-443.875, -859.375, -279.875}}
+	on := quake.Snapshot{Map: "base3", Frame: 5444, Self: quake.Vec3{-383, -937.25, -279.875},
+		Enemies: []quake.Object{gunner},
+		Beams:   []quake.BeamObservation{{ID: 113, Origin: base3KeyLaserOrigins[0]}, {ID: 114, Origin: base3KeyLaserOrigins[1]}}}
+	off := quake.Snapshot{Map: "base3", Frame: 5445, DeltaFrame: 5444, Self: quake.Vec3{-373.375, -934.125, -279.875},
+		Defeated: []quake.Object{gunner}}
+	p := Planner{World: World{Geometry: &g}}
+	p.observeLasers(quake.Snapshot{}, on)
+	p.observeLasers(on, off)
+	if len(p.laserOffOrigins(off.Frame)) != 0 {
+		t.Fatal("accepted a moving loss of sight without the two removal IDs")
+	}
+	off.RemovedEntities = []int{113, 114}
+	p.observeLasers(on, off)
+	if len(p.laserOffOrigins(off.Frame)) != 2 {
+		t.Fatal("lost the explicit beam removals during the moving gunner kill")
+	}
+	p.laserEvidence = nil
+	p.observeLasers(quake.Snapshot{}, on)
+	off.DeltaFrame, off.RemovedEntities = -1, nil
+	p.observeLasers(on, off)
+	if len(p.laserOffOrigins(off.Frame)) != 2 {
+		t.Fatal("lost the beam removals in the complete snapshots used by the campaign runner")
+	}
+
+	// In the stock base3 entrance trial the gunner chased U1 south of the corridor.
+	gunner.Origin = quake.Vec3{-138.625, -1108.375, -279.875}
+	on.Frame, on.Self, on.Enemies = 4584, quake.Vec3{-110.5, -1044.125, -279.875}, []quake.Object{gunner}
+	off.Frame, off.Self, off.Defeated = 4585, on.Self, []quake.Object{gunner}
+	p.laserEvidence = nil
+	p.observeLasers(quake.Snapshot{}, on)
+	p.observeLasers(on, off)
+	if len(p.laserOffOrigins(off.Frame)) != 2 {
+		t.Fatal("lost the simultaneous beam removals after the gunner left the key corridor")
+	}
+}
+
 func TestLaserDisappearanceWithoutRemovalStaysHazardous(t *testing.T) {
 	root := "../../workspace/runtime/q2go/baseq2"
 	if _, err := os.Stat(root + "/maps/base3.bsp"); err != nil {

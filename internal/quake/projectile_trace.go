@@ -68,6 +68,19 @@ func (m *MapInfo) TraceProjectileWithObservedMovers(from, to Vec3, movers []Move
 	if !result.Valid || result.StartSolid {
 		return result, 0
 	}
+	return m.traceObservedMoverProjectile(from, to, movers, result)
+}
+
+// ObservedMoverShotBlocked tests known solid inline models separately from world geometry.
+func (m *MapInfo) ObservedMoverShotBlocked(movers []Mover, from, to Vec3) bool {
+	if !m.HasCollision() {
+		return false
+	}
+	_, entity := m.traceObservedMoverProjectile(from, to, movers, PointTrace{Fraction: 1, End: to, Valid: true})
+	return entity != 0
+}
+
+func (m *MapInfo) traceObservedMoverProjectile(from, to Vec3, movers []Mover, result PointTrace) (PointTrace, int) {
 	entity := 0
 	for _, mover := range movers {
 		if !mover.SolidKnown || mover.Solid != 31 {

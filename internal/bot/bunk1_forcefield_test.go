@@ -1,10 +1,150 @@
 package bot
 
 import (
+	"os"
 	"testing"
 
 	"q2coopbot/internal/quake"
 )
+
+func TestBunk1RetreatsFromBerserkOnPostFieldHealthRoute(t *testing.T) {
+	const assets = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(assets + "/maps/bunk1.aas"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 BSP")
+	}
+	t.Setenv("Q2_BUNK1_COMBAT_FIRST", "1")
+	t.Setenv("Q2_BUNK1_WEST_SPACING", "1")
+	g, err := quake.LoadMap(assets, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	clear := true
+	s := quake.Snapshot{Map: "bunk1", Frame: 1040, Health: 17, OnGround: true,
+		Self: quake.Vec3{-732.5, 879.875, -39.875}, Enemies: []quake.Object{
+			{ID: 363, Class: "monster_berserk", Origin: quake.Vec3{-766.375, 798.375, -39.875}, ClearShot: &clear},
+		}}
+	p := Planner{campaignDestination: "ware1", bunk1ForcefieldCrossed: true,
+		World: World{Geometry: &g, Goal: "recover_health", Snapshot: s}}
+	cmd := quake.UserCmd{Pitch: -1464, Yaw: 13178, Forward: 92, Side: -119, Up: -400, Buttons: 1, Msec: 100}
+	move, ok := p.bunk1WestMeleeRetreat(s, cmd)
+	if !ok || move.Forward == 0 && move.Side == 0 || move.Yaw != cmd.Yaw || move.Pitch != cmd.Pitch || move.Buttons != cmd.Buttons || move.Up != 0 {
+		t.Fatalf("want a supported retreat preserving aim and attack, got %+v and %t", move, ok)
+	}
+	p.bunk1ForcefieldCrossed = false
+	if _, ok := p.bunk1WestMeleeRetreat(s, cmd); ok {
+		t.Fatal("enabled lower health-route retreat before crossing the field")
+	}
+}
+
+func TestBunk1DismountsTrainOntoWestLanding(t *testing.T) {
+	const assets = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(assets + "/maps/bunk1.aas"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 BSP/AAS")
+	}
+	g, err := quake.LoadMap(assets, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := quake.LoadAAS(assets + "/maps/bunk1.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	train := quake.Mover{ID: 349, Model: 78, SolidKnown: true, Solid: 31, Origin: quake.Vec3{1, 0, 1}}
+	s := quake.Snapshot{Map: "bunk1", Frame: 953, Health: 27, OnGround: true,
+		Self: quake.Vec3{-924.375, 1024.25, -26.5}, Movers: []quake.Mover{train}}
+	old := s
+	old.Frame--
+	old.Movers = []quake.Mover{train}
+	p := Planner{Nav: n, campaignDestination: "ware1", doorPrevious: old,
+		goalPoint: quake.Vec3{-3128, 1464, 152.125},
+		World:     World{Geometry: &g, Goal: "reach_level_exit", Snapshot: s}}
+	move, ok := p.bunk1TrainDismount(s, quake.UserCmd{})
+	west := quake.YawTo(s.Self, quake.Vec3{s.Self[0] - 1, s.Self[1], s.Self[2]}, 0)
+	if !ok || move.Yaw != west || move.Forward <= 0 || move.Side != 0 || move.Up != 0 {
+		t.Fatalf("want a grounded westward dismount, got %+v and %t", move, ok)
+	}
+	p.doorPrevious.Movers[0].Origin[0] -= 2
+	if _, ok := p.bunk1TrainDismount(s, quake.UserCmd{}); ok {
+		t.Fatal("attempted to dismount a moving train")
+	}
+}
+
+func TestBunk1CombatLineRespectsSolidExplosiveWall(t *testing.T) {
+	const assets = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(assets + "/maps/bunk1.aas"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 BSP/AAS")
+	}
+	g, err := quake.LoadMap(assets, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := Planner{World: World{Map: "bunk1", Geometry: &g}}
+	s := quake.Snapshot{Map: "bunk1", Frame: 2549, Health: 99, OnGround: true,
+		Self: quake.Vec3{-948, 386.5, 24.125},
+		Enemies: []quake.Object{
+			{ID: 334, Origin: quake.Vec3{-938.25, 302.25, 24}},
+			{ID: 520, Origin: quake.Vec3{-1120, 128, 24}},
+		},
+		Movers: []quake.Mover{{ID: 394, Model: 93, SolidKnown: true, Solid: 31}},
+	}
+	for _, solid := range []uint16{31, 0} {
+		s.Movers[0].Solid = solid
+		p.update(s, assets)
+		for _, enemy := range p.World.Snapshot.Enemies {
+			if enemy.ClearShot == nil {
+				t.Fatalf("soldier %d: missing line-of-fire decision", enemy.ID)
+			}
+			if want := solid == 0; *enemy.ClearShot != want {
+				t.Fatalf("soldier %d: clear shot=%t, want %t with wall solid=%d", enemy.ID, *enemy.ClearShot, want, solid)
+			}
+		}
+		s.Frame++
+	}
+}
+
+func TestBunk1ClosedFieldSelectsReachableWallRelease(t *testing.T) {
+	const assets = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(assets + "/maps/bunk1.aas"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 BSP/AAS")
+	}
+	t.Setenv("Q2_BUNK1_LIFT_RETURN", "1")
+	t.Setenv("Q2_BUNK1_WARE1_BUTTON", "1")
+	t.Setenv("Q2_BUNK1_WALL_ROUTE_LOOKAHEAD", "0")
+	g, err := quake.LoadMap(assets, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nav, err := quake.LoadAAS(assets + "/maps/bunk1.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var exit *quake.MapExit
+	for _, candidate := range g.Exits() {
+		if candidate.Model == 130 {
+			exit = &candidate
+			break
+		}
+	}
+	if exit == nil {
+		t.Fatal("missing authored ware1 exit")
+	}
+	p := Planner{Campaign: true, campaignDestination: "ware1", Nav: nav,
+		World: World{Geometry: &g, Campaign: &CampaignDecision{State: "approach_exit", Exit: exit}}}
+	s := quake.Snapshot{Map: "bunk1", Self: quake.Vec3{-1071.875, 801.875, -39.875}, Frame: 5602, Health: 85, OnGround: true,
+		Movers: []quake.Mover{{ID: 394, Model: 93, SolidKnown: true, Solid: 31}, {Model: 139, SolidKnown: true, Solid: 31}}}
+	d := p.bunk1WallButtonOnRoute(s)
+	if d == nil || d.DoorModel != 93 || d.Activation.Trigger.Model != 94 || d.ProbeFrom != s.Self {
+		t.Fatalf("expected the authored explosive wall release from the observed corridor, got %+v", d)
+	}
+	p.campaignDependency = d
+	if route, ok := p.campaignDependencyRoute(s, d.Goal); !ok || len(route) == 0 {
+		t.Fatalf("wall release has no reachable approach at %v", d.Goal)
+	}
+	s.Movers[1].Solid = 0
+	if d := p.bunk1WallButtonOnRoute(s); d != nil {
+		t.Fatalf("an open field unexpectedly selected a wall detour, got %+v", d)
+	}
+}
 
 func TestBunk1ForcefieldRecognizesPanelShotBeforeWallObjective(t *testing.T) {
 	t.Setenv("Q2_BUNK1_LIFT_RETURN", "1")

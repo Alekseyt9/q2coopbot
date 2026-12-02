@@ -65,6 +65,59 @@ func TestBunk1CombatFirstWaitsForClearShotsToEnd(t *testing.T) {
 	}
 }
 
+func TestBase3BlueKeyTravelResumesAfterOcclusion(t *testing.T) {
+	var gate campaignQuietTravel
+	clear := true
+	w := World{
+		Campaign: &CampaignDecision{State: "collect_base3_blue_key"}, Goal: "reach_level_exit", Navigation: "ready",
+		Snapshot: quake.Snapshot{
+			Map: "base3", Frame: 100, Health: 100,
+			Enemies: []quake.Object{{Origin: quake.Vec3{240, 0, 0}, ClearShot: &clear}},
+		},
+	}
+	if !campaignOcclusionTravel(w) || campaignTargetsOccluded(w.Snapshot) || gate.ready(w, 1) {
+		t.Fatal("visible target lost control of combat")
+	}
+	clear = false
+	if !campaignTargetsOccluded(w.Snapshot) {
+		t.Fatal("confirmed occlusion did not suppress blind fire")
+	}
+	for w.Snapshot.Frame = 101; w.Snapshot.Frame <= 108; w.Snapshot.Frame++ {
+		if got := gate.ready(w, 1); got != (w.Snapshot.Frame == 108) {
+			t.Fatalf("frame %d: quiet travel %t", w.Snapshot.Frame, got)
+		}
+	}
+	w.Snapshot.Enemies[0].ClearShot = nil
+	if campaignTargetsOccluded(w.Snapshot) {
+		t.Fatal("missing sight data treated as confirmed occlusion")
+	}
+	w.Campaign.State = "activate_base3_key_gate"
+	w.Snapshot.Enemies[0].ClearShot = &clear
+	w.Snapshot.Frame++
+	if !campaignOcclusionTravel(w) || !gate.ready(w, 1) {
+		t.Fatal("expected to continue to the gate when the last enemy is behind a wall")
+	}
+	clear = true
+	w.Snapshot.Frame++
+	if gate.ready(w, 1) {
+		t.Fatal("navigation kept control after a target reappeared on the way to the gate")
+	}
+}
+
+func TestBase2QuietTravelAppliesOnTheWayToBase3(t *testing.T) {
+	w := World{
+		Campaign: &CampaignDecision{State: "approach_exit", Exit: &quake.MapExit{Destination: "base3$base2b"}},
+		Snapshot: quake.Snapshot{Map: "base2", Health: 64},
+	}
+	if !campaignOcclusionTravel(w) {
+		t.Fatal("expected escape from blind combat while heading to base3")
+	}
+	w.Campaign.Exit.Destination = "bunk1"
+	if campaignOcclusionTravel(w) {
+		t.Fatal("applied the base3 approach behavior on the return visit")
+	}
+}
+
 func TestBunk1CombatPressureFallsBackOnlyAfterSustainedLoss(t *testing.T) {
 	t.Setenv("Q2_BUNK1_COMBAT_FIRST", "1")
 	t.Setenv("Q2_BUNK1_COMBAT_ADAPTIVE", "1")

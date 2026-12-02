@@ -965,7 +965,7 @@ func (d *Decoder) Snapshot(f Frame) Snapshot {
 			if entity.Solid != 0 {
 				s.Obstacles = append(s.Obstacles, Object{ID: entity.Number, Class: "monster_" + kind, Origin: entity.Origin, Frame: entity.Frame})
 			}
-			if monsterDeathAnimation(kind, entity.Frame) {
+			if MonsterDead(path, entity.Frame) {
 				s.Defeated = append(s.Defeated, Object{ID: entity.Number, Class: "monster_" + kind, ModelPath: path, Origin: entity.Origin, Frame: entity.Frame, Solid: entity.Solid, Angles: entity.Angles, Skin: entity.Skin})
 				continue
 			}

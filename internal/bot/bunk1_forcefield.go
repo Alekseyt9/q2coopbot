@@ -82,7 +82,7 @@ func (p *Planner) bunk1ForcefieldGapCombatMove(s quake.Snapshot, cmd quake.UserC
 // Register the wall button when the upcoming exit route crosses the observed
 // solid wall. The detour can begin before the bot is close enough to hit it.
 func (p *Planner) bunk1WallButtonOnRoute(s quake.Snapshot) *CampaignDependency {
-	if os.Getenv("Q2_BUNK1_WALL_ROUTE_LOOKAHEAD") != "1" || !bunk1ReturnEnabled() ||
+	if !bunk1ReturnEnabled() ||
 		s.Map != "bunk1" || s.Teammate != nil || p.campaignDestination != "ware1" ||
 		p.bunk1ExplosiveCleared || p.Nav == nil || p.World.Geometry == nil || !s.OnGround || s.Health <= 0 ||
 		p.World.Campaign == nil || p.World.Campaign.Exit == nil || s.Frame < p.campaignDependencyRetry ||
@@ -90,9 +90,30 @@ func (p *Planner) bunk1WallButtonOnRoute(s quake.Snapshot) *CampaignDependency {
 		s.Self[2] < -48 || s.Self[2] > 30 {
 		return nil
 	}
+	// The goal route can lead up to the closed field without intersecting the
+	// explosive wall. In that corridor, route to the observed wall release.
+	fieldClosed := false
+	if s.Self[1] >= 680 {
+		for _, mover := range s.Movers {
+			fieldClosed = fieldClosed || mover.Model == 139 && mover.SolidKnown && mover.Solid != 0
+		}
+	}
+	lookAhead := os.Getenv("Q2_BUNK1_WALL_ROUTE_LOOKAHEAD") == "1"
+	if !fieldClosed && !lookAhead {
+		return nil
+	}
 	for _, mover := range s.Movers {
 		if mover.Model != 93 || !mover.SolidKnown || mover.Solid == 0 {
 			continue
+		}
+		if fieldClosed {
+			if d := p.bunk1ButtonDependency(s, 93, mover); d != nil {
+				d.ProbeFrom, d.ProbeTo = s.Self, s.Self
+				return d
+			}
+		}
+		if !lookAhead {
+			return nil
 		}
 		route, ok := p.Nav.Route(s.Self, p.World.Campaign.Exit.Center)
 		if !ok {
@@ -321,17 +342,23 @@ func (p *Planner) bunk1WallLowerMeleeRetreat(s quake.Snapshot, cmd quake.UserCmd
 func (p *Planner) bunk1WestMeleeRetreat(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
 	if !bunk1CombatFirstTrial(s) || os.Getenv("Q2_BUNK1_WEST_SPACING") != "1" ||
 		p.campaignDestination != "ware1" || p.World.Geometry == nil || p.jump != nil ||
-		p.elevator != nil || !s.OnGround || s.Health <= 0 || p.World.Goal != "reach_level_exit" {
+		p.elevator != nil || !s.OnGround || s.Health <= 0 {
 		return cmd, false
 	}
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
-	if x < -1900 || x > -1575 || y < 108 || y > 975 || math.Abs(z-24.125) > 6 {
-		return cmd, false
-	}
-	switch p.World.Command.MoveLimitReason {
-	case "static_hull_blocked", "unsupported_motion_guard", "no_ground_support":
-	default:
-		return cmd, false
+	// Healing after the field can lead through the lower hall, where the bot
+	// can enter melee range before the normal movement guard reports a fault.
+	lowerHealthRoute := p.bunk1ForcefieldCrossed && p.World.Goal == "recover_health" && s.Health <= 40 &&
+		x >= -960 && x <= -620 && y >= 650 && y <= 925 && math.Abs(z+39.875) <= 4
+	if !lowerHealthRoute {
+		if p.World.Goal != "reach_level_exit" || x < -1900 || x > -1575 || y < 108 || y > 975 || math.Abs(z-24.125) > 6 {
+			return cmd, false
+		}
+		switch p.World.Command.MoveLimitReason {
+		case "static_hull_blocked", "unsupported_motion_guard", "no_ground_support":
+		default:
+			return cmd, false
+		}
 	}
 	var nearest *quake.Object
 	distance := 128.0

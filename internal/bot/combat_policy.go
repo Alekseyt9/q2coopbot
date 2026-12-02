@@ -162,10 +162,11 @@ func (c *Client) combatCommand(o policy.Observation, now time.Time) (quake.UserC
 		sel.ElapsedUS = time.Since(start).Microseconds()
 		return rules()
 	}
+	occlusionTravel := b.campaignEvaluation && b.mode == "learned" && campaignOcclusionTravel(c.planner.World)
 	if b.campaignEvaluation && b.mode == "learned" &&
 		(os.Getenv("Q2_CAMPAIGN_QUIET_TRAVEL") == "1" ||
 			bunk1CombatFirstTrial(c.planner.World.Snapshot) || ware1CubeTrial(c.planner.World.Snapshot) ||
-			c.planner.World.Snapshot.Map == "ware2") &&
+			c.planner.World.Snapshot.Map == "ware2" || occlusionTravel) &&
 		c.quietTravel.ready(c.planner.World, o.Identity.Life) {
 		sel.Fallback = "quiet_campaign_navigation"
 		sel.ElapsedUS = time.Since(start).Microseconds()
@@ -175,6 +176,16 @@ func (c *Client) combatCommand(o policy.Observation, now time.Time) (quake.UserC
 	var changes []policy.Intervention
 	if b.actionQualityGuard {
 		limited, changes = c.planner.guardLearnedCombatAim(o, c.planner.World.Snapshot, a, proposed)
+	}
+	if occlusionTravel && limited.Buttons&1 != 0 && campaignTargetsOccluded(c.planner.World.Snapshot) {
+		limited.Buttons &^= 1
+		changes = append(changes, policy.Intervention{Component: "attack", Reason: "campaign_route_occluded"})
+	}
+	if b.campaignEvaluation && b.mode == "learned" {
+		if aimed, ok := c.planner.base3BlasterAim(c.planner.World.Snapshot, a.TargetEntity, limited); ok {
+			limited = aimed
+			changes = append(changes, policy.Intervention{Component: "aim", Reason: "base3_blaster_clear_launch"})
+		}
 	}
 	if focused {
 		changes = append(changes, policy.Intervention{Component: "target", Reason: "bunk1_corridor_focus"})

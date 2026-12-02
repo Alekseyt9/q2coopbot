@@ -1,0 +1,82 @@
+package bot
+
+import (
+	"os"
+	"testing"
+
+	"q2coopbot/internal/quake"
+)
+
+func TestBase2ShuttleRouteAndButtons(t *testing.T) {
+	const assets = "../../workspace/runtime/q2go/baseq2"
+	const aas = assets + "/maps/base2.aas"
+	if _, err := os.Stat(aas); os.IsNotExist(err) {
+		t.Skip("requires base2 BSP/AAS")
+	}
+	g, err := quake.LoadMap(assets, "base2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nav, err := quake.LoadAAS(aas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := Planner{Campaign: true, CampaignRoute: []string{"base2", "bunk1"}, Nav: nav, World: World{Geometry: &g, Goal: "reach_level_exit"}}
+	s := quake.Snapshot{Map: "base2", Self: quake.Vec3{8, -800, 8.125}, Health: 49, OnGround: true, PMStateKnown: true, PMFlags: 4, Gravity: 800}
+	goal, ok := p.campaignGoal(s)
+	if !ok || p.World.Campaign.State != "release_base2_shuttle_doors" {
+		t.Fatalf("expected the shuttle release objective, got %+v", p.World.Campaign)
+	}
+	if _, ok := nav.Route(s.Self, goal); !ok {
+		t.Fatalf("no route from the return spawn to the release point %v", goal)
+	}
+	s.Self = quake.Vec3{-113, -771.75, 8.125}
+	s.SelfVelocity = quake.Vec3{-164.75, -134, 0}
+	retreat := quake.UserCmd{Pitch: -380, Yaw: 10015, Forward: -259, Side: -143, Msec: 100, Buttons: 1}
+	if move, ok := p.avoidBase2ShuttleBacktrack(s, retreat); !ok || move.Buttons != retreat.Buttons || move.Yaw != retreat.Yaw || move.Pitch != retreat.Pitch {
+		t.Fatalf("expected to steer away from the return trigger while keeping the shot, got %+v and %t", move, ok)
+	}
+	s.SelfVelocity = quake.Vec3{}
+	s.Self = quake.Vec3{20.875, -759.125, 8.125}
+	p.World.Route = []quake.Waypoint{{Position: quake.Vec3{21.1, -771, 8}, Kind: 2, ToArea: 2604}}
+	p.World.Command.MoveLimitReason = "static_hull_blocked"
+	blocked := quake.UserCmd{Pitch: -1066, Yaw: 11006, Buttons: 1, Msec: 100}
+	if got := p.base2ShuttleCombatStep(s, blocked); got == blocked || got.Pitch != blocked.Pitch || got.Yaw != blocked.Yaw || got.Buttons != blocked.Buttons {
+		t.Fatalf("expected a verified route step away from the wall without changing the shot, got %+v", got)
+	}
+	clear := true
+	s.Enemies = []quake.Object{{ID: 217, Class: "monster_infantry", Origin: quake.Vec3{120, -759, 8}, ClearShot: &clear}}
+	if got := p.base2ShuttleCombatStep(s, blocked); got != blocked {
+		t.Fatalf("route step displaced a visible fight, got %+v", got)
+	}
+	s.Enemies = nil
+	cmd := quake.UserCmd{Msec: 100, Buttons: 1}
+	s.Self = quake.Vec3{-78.75, -852.875, 8.125}
+	if move, ok := p.base2ShuttleStep(s, cmd); !ok || move.Up >= 0 || move.Buttons != cmd.Buttons {
+		t.Fatalf("expected a crouched rejoin step from the observed return pocket, got %+v", move)
+	}
+	for _, model := range []int{54, 55, 56, 57, 59} {
+		s.Movers = append(s.Movers, quake.Mover{ID: model, Model: model, Solid: 31, SolidKnown: true})
+	}
+	s.Self = quake.Vec3{590.875, -1887.75, 24.125}
+	p.campaignGoal(s)
+	if p.World.Campaign.Preparation == nil || !p.preparingForExit(s) {
+		t.Fatal("the shuttle exit did not start supply preparation")
+	}
+	p.World.Goal = "recover_health"
+	if move, ok := p.base2ShuttleStep(s, cmd); ok || move != cmd {
+		t.Fatalf("the shuttle button interrupted health recovery, got %+v and %t", move, ok)
+	}
+	p.World.Goal = "reach_level_exit"
+	if move, ok := p.base2ShuttleStep(s, cmd); !ok || move.Forward <= 0 || move.Buttons != cmd.Buttons {
+		t.Fatalf("expected to move toward the release button, got %+v", move)
+	}
+	s.Movers[1].Origin[1], s.Movers[2].Origin[1] = -66, 66
+	s.Self = quake.Vec3{821.125, -1760.5, 24.125}
+	if _, ok := p.campaignGoal(s); !ok || p.World.Campaign.State != "approach_base2_shuttle" {
+		t.Fatalf("expected the shuttle objective after both doors opened, got %+v", p.World.Campaign)
+	}
+	if move, ok := p.base2ShuttleStep(s, cmd); !ok || move.Forward <= 0 || move.Buttons != cmd.Buttons {
+		t.Fatalf("expected to move into contact with the exit button, got %+v", move)
+	}
+}

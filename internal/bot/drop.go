@@ -15,12 +15,21 @@ func (p *Planner) planShortWalkDown() bool {
 		return false
 	}
 	target := p.World.Route[0].Position
+	steps := []float64{40, 48, 56, 64}
+	if s.Map == "base2" && p.campaignExitOverride == 38 &&
+		s.Self[0] >= -452 && s.Self[0] <= -442 && s.Self[1] >= 124 && s.Self[1] <= 142 &&
+		math.Abs(s.Self[2]+127.875) <= 2 {
+		// The AAS point on top of the bevel falls inside the arrival
+		// radius. Step south into the supported lower passage instead.
+		target = quake.Vec3{s.Self[0], 96, s.Self[2]}
+		steps = []float64{32, 40}
+	}
 	dx, dy := target[0]-s.Self[0], target[1]-s.Self[1]
 	distance := math.Hypot(dx, dy)
 	if distance < 24 {
 		return false
 	}
-	for _, step := range []float64{40, 48, 56, 64} {
+	for _, step := range steps {
 		probe := s.Self
 		probe[0] += dx / distance * step
 		probe[1] += dy / distance * step
@@ -162,8 +171,10 @@ func (p *Planner) planWalkOffRoute(r []quake.Waypoint) bool {
 			}
 		}
 		damage := estimatedDropDamage(s.Self[2]-landing[2], s.SelfVelocity[2], s.Gravity)
+		exitCrossing := p.affordableBase2FallExit(s, landing, damage)
 		if s.Self[2]-landing[2] < 24 || s.Self[2]-landing[2] > 320 ||
-			(!affordableDrop(s.Health, damage) && !p.affordableBunk1BridgeDrop(s, r, landing, damage)) {
+			(!affordableDrop(s.Health, damage) && !p.affordableBunk1BridgeDrop(s, r, landing, damage) &&
+				!exitCrossing) {
 			continue
 		}
 		if s.Map == "base1" && r[1].ToArea == 1898 && len(r) > 2 {
@@ -219,6 +230,16 @@ func (p *Planner) planWalkOffRoute(r []quake.Waypoint) bool {
 			at[0] += (landing[0] - s.Self[0]) * float64(i) / 12
 			at[1] += (landing[1] - s.Self[1]) * float64(i) / 12
 			drop, ok := g.GroundDrop(at, 320)
+			if !ok && exitCrossing {
+				// The sloped floor has a seam below the trigger. Verify
+				// the exit column there, while retaining the landing checks.
+				through := at
+				through[2] = p.World.Campaign.Exit.Min[2]
+				trace := g.TracePlayerWithEntities(at, through, false, s.Movers, s.CollisionBodies)
+				if trace.Valid && !trace.StartSolid && trace.Fraction == 1 && !g.PlayerTouchesHazard(through) {
+					continue
+				}
+			}
 			// Keep the probe just above the BSP/AAS floor rounding boundary.
 			at[2] -= drop - 0.5
 			area := p.Nav.AreaFor(at)

@@ -10,7 +10,14 @@ func MonsterDead(modelPath string, frame int) bool {
 	if !strings.HasPrefix(modelPath, prefix) {
 		return false
 	}
-	model := strings.SplitN(strings.TrimPrefix(modelPath, prefix), "/", 2)[0]
+	relative := strings.TrimPrefix(modelPath, prefix)
+	switch relative {
+	case "boss3/jorg/tris.md2":
+		return frame >= 31 && frame <= 80
+	case "boss3/rider/tris.md2":
+		return frame >= 251 && frame <= 365
+	}
+	model := strings.SplitN(relative, "/", 2)[0]
 	return monsterDeathAnimation(model, frame)
 }
 

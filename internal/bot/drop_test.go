@@ -2,9 +2,52 @@ package bot
 
 import (
 	"os"
-	"q2coopbot/internal/quake"
+	"path/filepath"
 	"testing"
+
+	"q2coopbot/internal/quake"
 )
+
+func TestBase2FallExitFromObservedFlapRim(t *testing.T) {
+	assets := filepath.Join("..", "..", "workspace", "runtime", "q2go", "baseq2")
+	aas := filepath.Join(assets, "maps", "base2.aas")
+	if _, err := os.Stat(aas); os.IsNotExist(err) {
+		t.Skip("requires base2 BSP/AAS")
+	}
+	nav, err := quake.LoadAAS(aas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := quake.LoadMap(assets, "base2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "base2", Self: quake.Vec3{-884.375, 143.875, -127.875}, OnGround: true, Health: 37, Gravity: 800,
+		Movers: []quake.Mover{
+			{Model: 47, Origin: quake.Vec3{-888, 180, -156}, Angles: quake.Vec3{0, 0, 270}, Solid: 31, SolidKnown: true},
+			{Model: 48, Origin: quake.Vec3{-888, 12, -156}, Angles: quake.Vec3{0, 0, 90}, Solid: 31, SolidKnown: true},
+		}}
+	exit := quake.MapExit{Model: 38, Min: quake.Vec3{-952, 32, -272}, Max: quake.Vec3{-816, 160, -256}}
+	p := Planner{Nav: nav, campaignExitOverride: 38, goalPoint: quake.Vec3{-884, 96, -407.875}, World: World{
+		Geometry: &g, Goal: "reach_level_exit", Snapshot: s, Campaign: &CampaignDecision{Exit: &exit}}}
+	route, ok := nav.Route(s.Self, p.goalPoint)
+	if !ok || !p.planWalkOffRoute(route) || !p.jump.drop || affordableDrop(s.Health, p.jump.expectedDamage) {
+		t.Fatalf("expected verified exit drop within the trigger, got %+v", p.jump)
+	}
+	p.jump = nil
+	p.World.Snapshot.Movers[0].Angles[2] = 0
+	if p.planWalkOffRoute(route) {
+		t.Fatal("accepted the descent while the flap was closed")
+	}
+
+	p.World.Snapshot = quake.Snapshot{
+		Map: "base2", Self: quake.Vec3{-447.875, 129.25, -127.875}, OnGround: true, Health: 69, Gravity: 800,
+	}
+	p.World.Route, ok = nav.Route(p.World.Snapshot.Self, p.goalPoint)
+	if !ok || !p.planShortWalkDown() || p.jump.landing[2] != -151.875 || p.jump.landing[1] >= 100 {
+		t.Fatalf("expected the verified southward step down to the exit passage, got %+v", p.jump)
+	}
+}
 
 func TestBase3WalkOffOntoObservedPlatform(t *testing.T) {
 	root := os.Getenv("Q2_SEARCH_SCAN_ROOT")

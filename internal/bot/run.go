@@ -1,6 +1,7 @@
 package bot
 
 import (
+	"compress/gzip"
 	"context"
 	"fmt"
 	"log"
@@ -607,11 +608,28 @@ func Run(ctx context.Context, cfg Config) (runErr error) {
 	client.planner.TestDisableProbe = cfg.TestDisableProbe
 	client.planner.testCampaignGoals = testCampaignGoals
 	if cfg.TracePath != "" {
-		client.traceFile, err = os.Create(cfg.TracePath)
+		file, err := os.Create(cfg.TracePath)
 		if err != nil {
 			return err
 		}
-		defer client.traceFile.Close()
+		defer func() {
+			if err := file.Close(); err != nil && runErr == nil {
+				runErr = fmt.Errorf("close trace: %w", err)
+			}
+		}()
+		client.traceFile = file
+		if strings.HasSuffix(cfg.TracePath, ".jsonl.gz") {
+			compressed, err := gzip.NewWriterLevel(file, gzip.BestSpeed)
+			if err != nil {
+				return err
+			}
+			client.traceFile = compressed
+			defer func() {
+				if err := compressed.Close(); err != nil && runErr == nil {
+					runErr = fmt.Errorf("finish compressed trace: %w", err)
+				}
+			}()
+		}
 	}
 	if cfg.DemoPath != "" {
 		client.demo = &quake.DemoRecorder{Path: cfg.DemoPath}

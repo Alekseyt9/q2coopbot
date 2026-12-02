@@ -10,6 +10,45 @@ import (
 var bunk1ReturnDock = quake.Vec3{-520, -118, -167.875}
 var bunk1SpawnLiftLanding = quake.Vec3{124, -798, 24.125}
 
+// On the ramp-shaped train, AAS can point to the stairs underneath the brush.
+// Follow the train downhill to the west landing before resuming the route.
+func (p *Planner) bunk1TrainDismount(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	g := p.World.Geometry
+	if s.Map != "bunk1" || p.campaignDestination != "ware1" || s.Teammate != nil || !s.OnGround || s.Health <= 0 ||
+		p.Nav == nil || !g.HasCollision() || (p.World.Goal != "reach_level_exit" && p.World.Goal != "recover_health") {
+		return cmd, false
+	}
+	for _, mover := range s.Movers {
+		if mover.Model != 78 || !mover.SolidKnown || mover.Solid != 31 || mover.Angles != (quake.Vec3{}) ||
+			!p.stationaryBridge(mover.Model, mover.Origin) {
+			continue
+		}
+		model, ok := g.Model(mover.Model)
+		if !ok || s.Self[0] > (model.Min[0]+model.Max[0])/2+mover.Origin[0] {
+			continue
+		}
+		// Hull contact on the sloped train puts the center above its surface.
+		if _, supported := g.MoverFooting(mover, s.Self, 4); !supported {
+			continue
+		}
+		target := quake.Vec3{model.Min[0] + mover.Origin[0] - 24, s.Self[1], s.Self[2]}
+		floor := target
+		floor[2] -= 18.5
+		support := g.TracePlayer(target, floor, false)
+		if !support.Valid || support.StartSolid || support.Fraction >= 1 || support.Normal[2] < .7 ||
+			g.PlayerTouchesHazard(support.End) || g.LaserMoveHazard(s.Self, target) {
+			return cmd, false
+		}
+		landing := support.End
+		landing[2] += .125
+		if _, reachable := p.Nav.Route(landing, p.goalPoint); !reachable {
+			return cmd, false
+		}
+		return p.bunk1SupportedRouteMove(s, cmd, target, "bunk1_train_dismount")
+	}
+	return cmd, false
+}
+
 func bunk1ReturnEnabled() bool {
 	return os.Getenv("Q2_BUNK1_LIFT_RETURN") == "1"
 }

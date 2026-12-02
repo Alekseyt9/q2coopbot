@@ -71,7 +71,7 @@ func (p *Planner) holdBase2LiftAscent(s quake.Snapshot, cmd quake.UserCmd) (quak
 		return cmd, false
 	}
 	for _, mover := range s.Movers {
-		if mover.Model != 50 || mover.Origin[2] <= model.Origin[2]-190 || mover.Origin[2] >= model.Origin[2] {
+		if mover.Model != 50 || mover.Origin[2] <= model.Origin[2]-190 || mover.Origin[2] >= model.Origin[2]-.125 {
 			continue
 		}
 		if _, grounded := g.MoverFooting(mover, s.Self, 1); !grounded {
@@ -92,7 +92,7 @@ func (p *Planner) holdBase2LiftAscent(s quake.Snapshot, cmd quake.UserCmd) (quak
 	return cmd, false
 }
 
-// The east landing adjoins the outer rim of the lowered lift. Stepping back
+// The east landing adjoins the outer rim of the lift. Stepping back
 // across the rim can carry the player onto the roof of the rising brush.
 func (p *Planner) clearBase2LiftRim(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
 	if s.Map != "base2" || p.campaignDestination != "base3" || s.Teammate != nil ||
@@ -105,11 +105,11 @@ func (p *Planner) clearBase2LiftRim(s quake.Snapshot, cmd quake.UserCmd) (quake.
 	if !ok || x < model.Max[0]-36 || x > edge+48 || y < model.Min[1]+16 || y > model.Max[1]-16 {
 		return cmd, false
 	}
-	lowered := false
+	observed := false
 	for _, mover := range s.Movers {
-		lowered = lowered || mover.Model == 50 && mover.Origin[2] < model.Origin[2]-80
+		observed = observed || mover.Model == 50
 	}
-	if !lowered {
+	if !observed {
 		return cmd, false
 	}
 	probe := cmd
@@ -148,7 +148,7 @@ func (p *Planner) leaveBase2Lift(cmd quake.UserCmd) (quake.UserCmd, bool) {
 	}
 	var platform *quake.Mover
 	for i := range s.Movers {
-		if s.Movers[i].Model == 50 && s.Movers[i].Origin == model.Origin {
+		if s.Movers[i].Model == 50 && quake.Distance(s.Movers[i].Origin, model.Origin) <= .125 {
 			platform = &s.Movers[i]
 			break
 		}

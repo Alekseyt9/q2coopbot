@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"math"
 	"math/rand"
@@ -23,6 +24,8 @@ import (
 
 type Client struct {
 	exitWall                                campaignWallRecovery
+	finalCinematic                          bool
+	campaignWon                             bool
 	quietTravel                             campaignQuietTravel
 	combatPressure                          campaignCombatPressure
 	combatControl                           combatControl
@@ -108,7 +111,7 @@ type Client struct {
 	frames, moves                           int
 	attacks                                 int
 	worldFile                               string
-	traceFile                               *os.File
+	traceFile                               io.Writer
 	demo                                    *quake.DemoRecorder
 	demoErr                                 error
 	stopFile                                string
@@ -318,6 +321,14 @@ func (c *Client) handle(packet []byte) {
 		c.previous = quake.UserCmd{}
 		c.firstMoveFrame = -1
 		c.lastMoveFrame = -1
+		if e == nil && c.decoder.PlayerNumber == 0 && c.combatControl.campaignEvaluation {
+			if c.observeCampaignFinale(c.decoder.LevelName) {
+				log.Printf("campaign_victory map=boss2 cinematic=end.cin screen=victory.pcx spawncount=%d", c.spawncount)
+				return
+			}
+		} else {
+			c.finalCinematic = false
+		}
 		c.planner.setMap("", c.root)
 		c.weaponSwitch = weaponSwitch{}
 		c.inventoryWatch = inventoryWatch{}
@@ -479,7 +490,7 @@ func (c *Client) run(ctx context.Context) error {
 	_ = c.oob("getchallenge\n")
 	buffer := make([]byte, 65535)
 	for {
-		if ctx.Err() != nil || c.stopOnReconnect || c.duration > 0 && time.Since(c.start) >= c.duration || c.stopFile != "" && exists(c.stopFile) {
+		if ctx.Err() != nil || c.campaignWon || c.stopOnReconnect || c.duration > 0 && time.Since(c.start) >= c.duration || c.stopFile != "" && exists(c.stopFile) {
 			if c.connected {
 				_ = c.command("disconnect")
 			}
@@ -1128,6 +1139,10 @@ func (c *Client) run(ctx context.Context) error {
 			}
 			if !safetyStop && !holdPosition && !c.idle && c.combatControl.campaignEvaluation {
 				snapshot := c.planner.World.Snapshot
+				if move, ok := c.planner.avoidBase2ShuttleBacktrack(snapshot, cmd); ok {
+					cmd = move
+					c.planner.World.Command.MoveSource = "base2_shuttle_backtrack_guard"
+				}
 				fighting := bunk1CombatFirstFighting(snapshot)
 				fallingBack := c.combatPressure.fallBack(snapshot, c.combatControl.life, fighting)
 				deferObjective := fighting && os.Getenv("Q2_BUNK1_DEFER_OBJECTIVE_IN_COMBAT") == "1"
@@ -1190,7 +1205,9 @@ func (c *Client) run(ctx context.Context) error {
 					cmd = c.planner.ware1TrackEdgeBrake(c.planner.World.Snapshot, cmd)
 					if directCombat {
 						cmd = c.planner.avoidBase2ReturnLift(c.planner.World.Snapshot, cmd)
+						cmd = c.planner.base2ShuttleCombatStep(c.planner.World.Snapshot, cmd)
 						cmd = c.planner.base3KeyRouteCombatStep(c.planner.World.Snapshot, cmd)
+						cmd = c.planner.base3KeyLedgeBrake(c.planner.World.Snapshot, cmd)
 						cmd = c.planner.bunk1WarehouseLandingBrake(c.planner.World.Snapshot, cmd)
 					}
 					if move, ok := c.planner.holdBase2LiftAscent(c.planner.World.Snapshot, cmd); ok {

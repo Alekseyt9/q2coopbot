@@ -16,7 +16,7 @@ type laserMemory struct {
 	pendingSelf  quake.Vec3
 	offUntil     int
 	lastOn       int
-	ware1FuseOff bool
+	offReason    string
 }
 
 func sameNearbyMovers(a, b []quake.Mover, self, emitter quake.Vec3) bool {
@@ -86,6 +86,7 @@ func (p *Planner) observeLasers(previous, s quake.Snapshot) {
 		p.laserEvidence = make(map[quake.Vec3]*laserMemory)
 	}
 	fuseTransition := p.ware1FuseLaserTransition(previous, s)
+	base3Transition := p.base3KeyLaserTransition(previous, s)
 	for _, origin := range p.World.Geometry.StaticLethalLaserOrigins() {
 		continuous := previous.Map == s.Map && previous.Frame > 0 && s.Frame == previous.Frame+1 &&
 			previous.Suppressed == 0 && s.Suppressed == 0 && sameNearbyMovers(previous.Movers, s.Movers, s.Self, origin)
@@ -102,12 +103,17 @@ func (p *Planner) observeLasers(previous, s quake.Snapshot) {
 		reason := "unstable_view"
 		if _, on := beamAt(s.Beams, origin); on {
 			memory.pendingFrame, memory.offUntil, memory.lastOn = 0, 0, s.Frame
-			memory.ware1FuseOff = false
+			memory.offReason = ""
 			state = "on"
 			reason = "network_beam"
-		} else if fuseTransition[origin] || memory.ware1FuseOff {
-			memory.ware1FuseOff = true
-			state, reason = "off", "ware1_fuse_relay"
+		} else if fuseTransition[origin] || base3Transition[origin] || memory.offReason != "" {
+			if fuseTransition[origin] {
+				memory.offReason = "ware1_fuse_relay"
+			}
+			if base3Transition[origin] {
+				memory.offReason = "base3_key_gunner_defeated"
+			}
+			state, reason = "off", memory.offReason
 		} else if stable && memory.pendingFrame == previous.Frame && quake.Distance(memory.pendingSelf, s.Self) < 4 {
 			memory.pendingFrame = 0
 			memory.offUntil = s.Frame + 6
@@ -136,9 +142,48 @@ func (p *Planner) observeLasers(previous, s quake.Snapshot) {
 func (p *Planner) laserOffOrigins(frame int) []quake.Vec3 {
 	var off []quake.Vec3
 	for origin, memory := range p.laserEvidence {
-		if memory.ware1FuseOff || memory.offUntil >= frame && memory.offUntil > 0 {
+		if memory.offReason != "" || memory.offUntil >= frame && memory.offUntil > 0 {
 			off = append(off, origin)
 		}
+	}
+	return off
+}
+
+// On base3 the key-corridor gunner can pursue the player outside the corridor.
+// Match its death to the loss of both beams across consecutive observations.
+func (p *Planner) base3KeyLaserTransition(previous, s quake.Snapshot) map[quake.Vec3]bool {
+	if s.Map != "base3" || previous.Map != s.Map || previous.Frame+1 != s.Frame ||
+		previous.Suppressed != 0 || s.Suppressed != 0 {
+		return nil
+	}
+	deadNearSpawn, diedThisFrame := false, false
+	for _, enemy := range s.Defeated {
+		if enemy.Class != "monster_gunner" {
+			continue
+		}
+		deadNearSpawn = deadNearSpawn || quake.Distance(enemy.Origin, quake.Vec3{-536, -472, -272}) <= 144
+		for _, alive := range previous.Enemies {
+			diedThisFrame = diedThisFrame || alive.ID == enemy.ID && alive.Class == enemy.Class
+		}
+	}
+	diedThisFrame = diedThisFrame && quake.Distance(previous.Self, s.Self) <= 32
+	stable := deadNearSpawn && quake.Distance(previous.Self, s.Self) < 4
+	if !stable && !diedThisFrame {
+		return nil
+	}
+	off := make(map[quake.Vec3]bool, 2)
+	for _, origin := range base3KeyLaserOrigins {
+		memory := p.laserEvidence[origin]
+		_, on := beamAt(s.Beams, origin)
+		before, wasOn := beamAt(previous.Beams, origin)
+		removedOnDeath := diedThisFrame && wasOn && (s.DeltaFrame <= 0 || removedID(s.RemovedEntities, before.ID))
+		confirmedStable := stable && memory != nil &&
+			memory.pendingFrame == previous.Frame && memory.lastOn == previous.Frame-1
+		if on || !sameNearbyMovers(previous.Movers, s.Movers, s.Self, origin) ||
+			(!removedOnDeath && !confirmedStable) {
+			return nil
+		}
+		off[origin] = true
 	}
 	return off
 }

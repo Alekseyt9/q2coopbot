@@ -130,6 +130,9 @@ func (p *Planner) campaignGoal(s quake.Snapshot) (quake.Vec3, bool) {
 		}
 		d.RouteIndex, d.CompletedLevels = index, index
 		if index == len(p.CampaignRoute)-1 {
+			if s.Map == "boss2" {
+				return p.campaignBoss2Goal(s, d)
+			}
 			d.State = "campaign_completed"
 			return quake.Vec3{}, false
 		}
@@ -140,6 +143,8 @@ func (p *Planner) campaignGoal(s quake.Snapshot) (quake.Vec3, bool) {
 			d.State = "level_completed"
 		}
 		return quake.Vec3{}, false
+	} else if s.Map == "boss2" && next == "" {
+		return p.campaignBoss2Goal(s, d)
 	}
 	if !unitTravel && next == "ware2" {
 		if goal, ok := p.bunk1WarehouseGoal(s); ok {
@@ -261,10 +266,30 @@ func (p *Planner) campaignGoal(s quake.Snapshot) (quake.Vec3, bool) {
 		}
 	}
 	if !unitTravel && s.Map == "base3" && destination == "base2" {
+		if dependency := p.base3KeyButtonDependency(s); dependency != nil {
+			p.campaignDependency = dependency
+			p.routeKnown = false
+			if goal, ok, active := p.campaignDependencyGoal(s); active {
+				return goal, ok
+			}
+		}
 		if goal, state, ok := p.base3ProgressGoal(s); ok {
 			d.State = state
 			return goal, true
 		}
+		// The return trigger's center is beyond the AAS boundary. A standing
+		// hull on the west side can still touch it from the lift corridor.
+		if selected.Model == 35 && contact == nil {
+			if at, ok := p.campaignExitContact(*selected, s.Self); ok {
+				contact = &at
+			}
+		}
+	}
+	if !unitTravel && s.Map == "base2" && destination == "bunk1" && selected.Model == 54 {
+		goal, state := p.base2ShuttleGoal(s)
+		d.State = state
+		p.updateExitPreparation(s)
+		return goal, true
 	}
 	p.updateExitPreparation(s)
 	if fallGoal != nil {

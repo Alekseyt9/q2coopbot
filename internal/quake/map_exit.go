@@ -15,17 +15,15 @@ func (m *MapInfo) Exits() []MapExit {
 	}
 	var out []MapExit
 	for _, e := range m.Entities {
-		if e.Class != "trigger_changelevel" && e.Class != "trigger_multiple" && e.Class != "trigger_once" {
-			continue
-		}
-		destination := e.Map
-		if e.Class != "trigger_changelevel" {
-			destination = ""
-			for _, target := range m.Entities {
-				if e.Target != "" && target.TargetName == e.Target && target.Class == "target_changelevel" {
-					destination = target.Map
-					break
-				}
+		var destination string
+		switch e.Class {
+		case "trigger_changelevel":
+			destination = e.Map
+		case "trigger_multiple", "trigger_once":
+			destination = m.exitThroughRelay(e.Target, nil)
+		case "func_button":
+			if e.Health <= 0 && e.TargetName == "" {
+				destination = m.exitThroughRelay(e.Target, nil)
 			}
 		}
 		if destination == "" {
@@ -48,4 +46,30 @@ func (m *MapInfo) Exits() []MapExit {
 		}
 	}
 	return out
+}
+
+func (m *MapInfo) exitThroughRelay(name string, path []string) string {
+	if name == "" || len(path) >= 8 {
+		return ""
+	}
+	for _, previous := range path {
+		if previous == name {
+			return ""
+		}
+	}
+	path = append(path, name)
+	for _, e := range m.Entities {
+		if e.TargetName != name {
+			continue
+		}
+		if e.Class == "target_changelevel" && e.Map != "" {
+			return e.Map
+		}
+		if e.Class == "trigger_relay" {
+			if destination := m.exitThroughRelay(e.Target, path); destination != "" {
+				return destination
+			}
+		}
+	}
+	return ""
 }

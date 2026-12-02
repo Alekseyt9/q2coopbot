@@ -52,6 +52,7 @@ type Planner struct {
 	campaignMap               string
 	campaignDestination       string
 	campaignTransition        string
+	campaignFinalBoss         campaignFinalBoss
 	Campaign                  bool
 	CampaignNextMap           string
 	CampaignLeader            bool
@@ -252,6 +253,7 @@ func (p *Planner) setMap(name, root string) {
 	}
 	p.World = World{Map: name, Navigation: "aas_missing", GeometryStatus: "unavailable"}
 	p.laserEvidence = nil
+	p.campaignFinalBoss = campaignFinalBoss{}
 	p.Nav = nil
 	p.cover = nil
 	p.coverRetry = 0
@@ -396,7 +398,9 @@ func (p *Planner) update(s quake.Snapshot, root string) {
 	if p.World.Geometry.HasCollision() {
 		for i := range s.Enemies {
 			from, to := s.EyePoint(), s.Enemies[i].AimPoint()
-			clear := p.World.Geometry.ClearShot(from, to) && !p.World.Geometry.DoorShotBlocked(s.Movers, from, to)
+			clear := p.World.Geometry.ClearShot(from, to) &&
+				!p.World.Geometry.DoorShotBlocked(s.Movers, from, to) &&
+				!p.World.Geometry.ObservedMoverShotBlocked(s.Movers, from, to)
 			s.Enemies[i].ClearShot = &clear
 		}
 	}
@@ -995,6 +999,30 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	if detour, ok := p.cornerDetourCommand(s, cmd); ok {
 		return detour
 	}
+	if move, ok := p.base3KeyHallCorner(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.base3KeyShallowWater(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.rejoinBase3KeyDeck(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.leaveBase3KeyPlatform(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.leaveBase3ReturnLift(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.base2ShuttleStep(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.stepBase2ExitFlap(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.rejoinBase2LowerExit(s, cmd); ok {
+		return move
+	}
 	if move, ok := p.ware1LeaveShortcutLift(s, cmd); ok {
 		return move
 	}
@@ -1061,6 +1089,9 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	if move, ok := p.bunk1WarehouseLiftMove(s, cmd); ok {
 		return move
 	}
+	if move, ok := p.bunk1TrainDismount(s, cmd); ok {
+		return move
+	}
 	if p.planWalkOff() || p.planNearbyWalkOff() {
 		flight, _ := p.jumpCommand(quake.UserCmd{Yaw: cmd.Yaw})
 		return flight
@@ -1100,6 +1131,10 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 		p.World.Command.Skill = "route_corner_escape"
 	}
 	contactButton := p.button != nil && p.button.campaign && p.button.phase == "touch"
+	if !contactButton && p.planBase3EntryWalkOff(s) {
+		flight, _ := p.jumpCommand(cmd)
+		return flight
+	}
 	if !contactButton && s.OnGround && len(p.World.Route) > 0 && p.World.Route[0].Kind == 7 && quake.Horizontal(s.Self, p.World.Route[0].Position) < 10 && p.planWalkOff() {
 		flight, _ := p.jumpCommand(cmd)
 		return flight
@@ -1146,6 +1181,48 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	hazard := p.World.Geometry.GroundMoveHazardStep(p.Nav, s.Self, dx, dy, probeDistance)
 	if hazard == "no_ground_support" && p.campaignButtonStep(s, dx, dy, probeDistance) {
 		hazard = ""
+	}
+	if hazard == "static_hull_blocked" && base3KeyRouteActive(p.World) && s.OnGround && len(p.World.Route) > 0 &&
+		p.World.Route[0].ToArea == 490 && p.World.Route[0].Kind == 2 &&
+		s.Self[0] > 1420 && s.Self[0] < 1490 && s.Self[1] > 1290 && s.Self[1] < 1370 && math.Abs(s.Self[2]+839.875) < 3 {
+		move := worldMove(cmd, s, dx, dy, 80, cmd.Buttons&1 != 0)
+		move.Up = -200
+		probe := move
+		probe.Msec = max(100, move.Msec)
+		if p.ware1GroundMoveClear(s, probe, s.Movers) {
+			p.World.Command.MoveSource = "base3_key_entry_crouch"
+			return move
+		}
+	}
+	if hazard == "static_hull_blocked" && s.Map == "base1" && p.campaignDestination == "base2" && s.OnGround &&
+		len(p.World.Route) > 0 && p.World.Route[0].ToArea == 3053 && p.World.Route[0].Kind == 2 &&
+		s.Self[0] >= -436 && s.Self[0] <= -416 && s.Self[1] > 8 && s.Self[1] <= 76 && math.Abs(s.Self[2]+15.875) < 2 {
+		// Follow the low wall toward its opening before turning west.
+		move := worldMove(cmd, s, 0, -1, 100, cmd.Buttons&1 != 0)
+		probe := move
+		probe.Msec = max(100, move.Msec)
+		if p.ware1GroundMoveClear(s, probe, s.Movers) {
+			p.World.Command.MoveSource = "base1_wall_exit_step"
+			return move
+		}
+	}
+	if hazard == "no_ground_support" && s.Map == "base2" && p.campaignDestination == "base3" && s.OnGround &&
+		len(p.World.Route) > 0 && p.World.Route[0].ToArea == 1373 && p.World.Route[0].Kind == 2 &&
+		s.Self[0] >= 144 && s.Self[0] <= 160 && s.Self[1] >= 174 && dy > 4 && dy <= 32 &&
+		math.Abs(s.Self[2]-24.125) < 2 && p.World.Geometry.GroundMoveHazardStep(p.Nav, s.Self, 0, dy, 8) == "" {
+		// Follow the supporting strip to the corner before turning west.
+		dx, moveSpeedLimit, probeDistance, hazard = 0, 80, 8, ""
+	}
+	if hazard == "static_hull_blocked" && s.Map == "base2" && p.campaignDestination == "base3" && s.OnGround &&
+		len(p.World.Route) > 0 && p.World.Route[0].ToArea == 1630 && p.World.Route[0].Kind == 2 &&
+		quake.Horizontal(s.Self, target) < 32 && target[2]-s.Self[2] > 1 && target[2]-s.Self[2] <= 18 {
+		move := worldMove(cmd, s, dx, dy, 80, cmd.Buttons&1 != 0)
+		probe := move
+		probe.Msec = max(100, move.Msec)
+		if p.ware1StepUpClear(s, probe) {
+			p.World.Command.MoveSource = "base2_ramp_step"
+			return move
+		}
 	}
 	// At the measured base1 second rise, a full-speed tick skips beyond a
 	// nearby grounded AAS walking reach. Other ramps must keep their existing
@@ -1236,6 +1313,11 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 		if hazard == "static_hull_blocked" && probeStep > 16 && p.World.Geometry.GroundMoveHazardStep(p.Nav, s.Self, dx, dy, 16) == "" {
 			hazard = ""
 			moveSpeedLimit = 160
+		}
+		if hazard == "static_hull_blocked" && probeStep > 8 {
+			if move, ok := p.base3GateApproachStep(s, cmd, target); ok {
+				return move
+			}
 		}
 		if hazard != "" {
 			if hazard == "static_hull_blocked" {

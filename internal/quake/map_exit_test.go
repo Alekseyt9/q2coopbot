@@ -31,3 +31,19 @@ func TestMapExitsResolveTouchTriggerInsteadOfTargetOrigin(t *testing.T) {
 		t.Fatal("nil geometry")
 	}
 }
+
+func TestMapExitsResolveButtonThroughRelay(t *testing.T) {
+	m := &MapInfo{Models: []BSPModel{{}, {Min: Vec3{0, 0, 0}, Max: Vec3{8, 32, 64}}}}
+	m.Entities = parseMapEntities(`
+{"classname" "func_button" "model" "*1" "target" "t4"}
+{"classname" "func_door" "targetname" "t4"}
+{"classname" "trigger_relay" "targetname" "t4" "target" "t4"}
+{"classname" "trigger_relay" "targetname" "t4" "target" "t69"}
+{"classname" "target_changelevel" "targetname" "t69" "map" "eou1_.cin+*bunk1$start"}
+{"classname" "func_button" "model" "*1" "target" "t4" "health" "10"}
+{"classname" "func_button" "model" "*1" "target" "t4" "targetname" "remote"}`)
+	exits := m.Exits()
+	if len(exits) != 1 || exits[0].Destination != "eou1_.cin+*bunk1$start" || exits[0].Model != 1 {
+		t.Fatal(exits)
+	}
+}

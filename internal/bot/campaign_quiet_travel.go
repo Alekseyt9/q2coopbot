@@ -103,6 +103,32 @@ func campaignCombatRadius(s quake.Snapshot) float64 {
 	return 650
 }
 
+func campaignOcclusionTravel(w World) bool {
+	s := w.Snapshot
+	if s.Teammate != nil || w.Campaign == nil {
+		return false
+	}
+	if s.Map == "base3" {
+		return base3KeyRouteActive(w) || w.Campaign.State == "activate_base3_key_gate" ||
+			w.Campaign.State == "clear_base3_key_lasers" ||
+			w.Campaign.Dependency != nil && w.Campaign.Dependency.Activation.Trigger.Model == 45
+	}
+	return s.Map == "base2" && w.Campaign.State == "approach_exit" && w.Campaign.Exit != nil &&
+		w.Campaign.Exit.Destination == "base3$base2b"
+}
+
+func campaignTargetsOccluded(s quake.Snapshot) bool {
+	if len(s.Enemies) == 0 {
+		return false
+	}
+	for _, enemy := range s.Enemies {
+		if enemy.ClearShot == nil || *enemy.ClearShot {
+			return false
+		}
+	}
+	return true
+}
+
 // Give the planner quiet campaign frames while leaving U1 in control during
 // fights. A short hold after danger prevents alternating controllers.
 type campaignQuietTravel struct {
@@ -113,7 +139,8 @@ type campaignQuietTravel struct {
 
 func (g *campaignQuietTravel) ready(w World, life int) bool {
 	s := w.Snapshot
-	requireClearShot := bunk1CombatFirstTrial(s) || ware1CubeTrial(s) || s.Map == "ware2"
+	requireClearShot := bunk1CombatFirstTrial(s) || ware1CubeTrial(s) || s.Map == "ware2" ||
+		s.Map == "base3" && campaignOcclusionTravel(w)
 	if w.Campaign == nil || s.Teammate != nil || s.Health <= 0 ||
 		(s.Map != "base1" && s.Map != "base2" && !requireClearShot) {
 		*g = campaignQuietTravel{}

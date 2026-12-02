@@ -114,10 +114,14 @@ func (p *Planner) elevatorCommand(cmd quake.UserCmd, board quake.Waypoint) quake
 		log.Printf("elevator model=%d replan from lower floor map=%s frame=%d", ride.model, s.Map, s.Frame)
 		return cmd
 	}
-	if route, ok := p.warehouseLiftLandingRoute(s, ride, model, *mover); ok {
+	landingRoute, landed := p.warehouseLiftLandingRoute(s, ride, model, *mover)
+	if !landed {
+		landingRoute, landed = p.base3KeyLiftLandingRoute(s, ride)
+	}
+	if landed {
 		p.completeElevator(cmd, ride, s)
-		p.route, p.routeOK, p.routeIndex = route, true, 0
-		p.World.Route = route
+		p.route, p.routeOK, p.routeIndex = landingRoute, true, 0
+		p.World.Route = landingRoute
 		return cmd
 	}
 	if move, active := p.bunk1SpawnLiftExit(s, cmd, ride, *mover); active {
@@ -186,7 +190,7 @@ func (p *Planner) elevatorCommand(cmd quake.UserCmd, board quake.Waypoint) quake
 		if bunk1ReturnEnabled() && s.Map == "bunk1" && ride.model == 62 && mover.Origin[2] < model.Origin[2]-4 {
 			return cmd
 		}
-		if s.Map == "base2" && ride.model == 50 && p.campaignDestination == "base3" && s.Teammate == nil && mover.Origin != model.Origin {
+		if s.Map == "base2" && ride.model == 50 && p.campaignDestination == "base3" && s.Teammate == nil && mover.Origin[2] < model.Origin[2]-.125 {
 			return cmd
 		}
 		// These warehouse lifts open onto their AAS landing at the upper stop.

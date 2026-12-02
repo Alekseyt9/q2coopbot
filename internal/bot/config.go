@@ -192,7 +192,11 @@ func LoadConfig(path string) (Config, error) {
 	cfg.WorldFile, cfg.TracePath, cfg.StopFile = resolve(file.Output.WorldJSON), resolve(file.Output.TraceJSONL), resolve(file.Output.StopFile)
 	cfg.DemoPath = resolve(file.Output.DemoDM2)
 	if cfg.DemoPath == "" && cfg.TracePath != "" && (file.Output.RecordDemo == nil || *file.Output.RecordDemo) {
-		cfg.DemoPath = strings.TrimSuffix(cfg.TracePath, filepath.Ext(cfg.TracePath)) + ".dm2"
+		tracePath := cfg.TracePath
+		if strings.HasSuffix(tracePath, ".jsonl.gz") {
+			tracePath = strings.TrimSuffix(tracePath, ".gz")
+		}
+		cfg.DemoPath = strings.TrimSuffix(tracePath, filepath.Ext(tracePath)) + ".dm2"
 	}
 	if file.Output.RecordDemo != nil && !*file.Output.RecordDemo {
 		cfg.DemoPath = ""

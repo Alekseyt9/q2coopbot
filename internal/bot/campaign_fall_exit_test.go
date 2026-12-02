@@ -7,6 +7,54 @@ import (
 	"time"
 )
 
+func TestBase2ClosedExitFlapClimbsBevel(t *testing.T) {
+	const assets = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(assets + "/maps/base2.aas"); os.IsNotExist(err) {
+		t.Skip("requires base2 BSP")
+	}
+	g, err := quake.LoadMap(assets, "base2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "base2", Frame: 14138, Health: 46, Gravity: 800, OnGround: true, PMStateKnown: true, PMFlags: 4,
+		Self: quake.Vec3{-874.625, 97, -127.875}, Movers: []quake.Mover{
+			{ID: 47, Model: 47, Solid: 31, SolidKnown: true, Origin: quake.Vec3{-888, 180, -156}},
+			{ID: 48, Model: 48, Solid: 31, SolidKnown: true, Origin: quake.Vec3{-888, 12, -156}},
+			{ID: 46, Model: 46, Solid: 31, SolidKnown: true},
+		}}
+	p := Planner{campaignExitOverride: 38, World: World{Geometry: &g, Goal: "approach_button"}, button: &buttonTask{buttonModel: 46}}
+	cmd := quake.UserCmd{Yaw: 28289, Msec: 100, Buttons: 1}
+	move, ok := p.stepBase2ExitFlap(s, cmd)
+	if !ok || move.Forward == 0 && move.Side == 0 || move.Buttons != cmd.Buttons || move.Yaw != cmd.Yaw {
+		t.Fatalf("expected to climb the bevel without losing the shot, got %+v and %t", move, ok)
+	}
+}
+
+func TestBase2LowerExitRejoinsFromBevel(t *testing.T) {
+	const assets = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(assets + "/maps/base2.aas"); os.IsNotExist(err) {
+		t.Skip("requires base2 BSP/AAS")
+	}
+	g, err := quake.LoadMap(assets, "base2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nav, err := quake.LoadAAS(assets + "/maps/base2.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "base2", Self: quake.Vec3{-627.25, 75.5, -139.375}, Health: 47,
+		OnGround: true, PMStateKnown: true, PMFlags: 4, Gravity: 800, Frame: 5821}
+	p := Planner{Campaign: true, campaignExitOverride: 38, goalPoint: quake.Vec3{-884, 96, -407.875}, Nav: nav,
+		World: World{Geometry: &g, Goal: "reach_level_exit", Navigation: "unreachable",
+			Campaign: &CampaignDecision{Exit: &quake.MapExit{Model: 38}}}}
+	cmd := quake.UserCmd{Msec: 100, Buttons: 1}
+	move, ok := p.rejoinBase2LowerExit(s, cmd)
+	if !ok || move.Side >= 0 || move.Buttons != cmd.Buttons || move.Yaw != cmd.Yaw {
+		t.Fatalf("expected a verified northward move onto the exit route, got %+v and %t", move, ok)
+	}
+}
+
 func TestBase2DeepExitStartsVerifiedDropAtEntry(t *testing.T) {
 	root := os.Getenv("Q2_SEARCH_SCAN_ROOT")
 	if root == "" {
@@ -47,7 +95,7 @@ func TestBase2CampaignFallsThroughAlternateExit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := quake.Snapshot{Map: "base2", Frame: 800, Health: 100, Gravity: 800, OnGround: true, Self: quake.Vec3{96, -213.25, 8.125}, Movers: []quake.Mover{{Model: 53}}}
+	s := quake.Snapshot{Map: "base2", Frame: 800, Health: 28, Gravity: 800, OnGround: true, Self: quake.Vec3{96, -213.25, 8.125}, Movers: []quake.Mover{{Model: 53}}}
 	p := &Planner{Campaign: true, CampaignRoute: []string{"base1", "base2", "base3"}, campaignRouteIndex: 1, Nav: n, World: World{Map: "base2", Geometry: &g, Goal: "reach_level_exit"}}
 	p.discoverCampaignDependency(s, 0, -1)
 	goal, _ := p.campaignGoal(s)
