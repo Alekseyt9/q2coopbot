@@ -6,12 +6,16 @@ import "math"
 // server tick's vertical velocity squared, scaled by .0001. Include a full
 // 100 ms gravity tick as a margin; do not credit armour or water mitigation.
 func estimatedDropDamage(height, verticalSpeed float64, gravity int16) int {
+	return estimatedDropDamageAtScale(height, verticalSpeed, gravity, 1)
+}
+
+func estimatedDropDamageAtScale(height, verticalSpeed float64, gravity int16, scale float64) int {
 	if gravity <= 0 || math.IsNaN(height) || math.IsInf(height, 0) || math.IsNaN(verticalSpeed) || math.IsInf(verticalSpeed, 0) || height < 0 {
 		return 32767
 	}
 	g := float64(gravity)
 	speed := math.Sqrt(verticalSpeed*verticalSpeed+2*g*height) + g*.1
-	delta := speed * speed * .0001
+	delta := speed * speed * .0001 * scale
 	if math.IsInf(delta, 0) || delta > 65534 {
 		return 32767
 	}

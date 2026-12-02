@@ -546,6 +546,34 @@ func (p *Planner) bunk1BridgeEntryRoute(s quake.Snapshot) ([]quake.Waypoint, boo
 	return route, ok
 }
 
+// The narrow lip above the bridge has an AAS area with no outgoing path.
+// Step back onto the connected strip before following the walk-off reach.
+func (p *Planner) bunk1BridgeLipRejoin(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	if !bunk1ReturnEnabled() || s.Map != "bunk1" || s.Teammate != nil || p.campaignDestination != "ware1" ||
+		p.bunk1LavaBridgeCrossed || p.campaignDependency != nil || p.jump != nil || p.elevator != nil ||
+		p.World.Navigation != "unreachable" || (p.World.Goal != "recover_health" && p.World.Goal != "reach_level_exit") ||
+		!s.OnGround || s.Health <= 0 || p.Nav == nil || !p.World.Geometry.MovementComplete() ||
+		math.Abs(s.Self[2]-240.125) > 2 || p.Nav.ExactAreaFor(s.Self) != 3917 || !p.bunk1BridgeOpen(s) {
+		return cmd, false
+	}
+	rejoin := s
+	rejoin.Self[1] = 20
+	if _, ok := p.bunk1BridgeEntryRoute(rejoin); !ok {
+		return cmd, false
+	}
+	decision := p.World.Command
+	move, _ := p.bunk1SupportedRouteMoveAtSpeed(s, cmd, rejoin.Self, "bunk1_bridge_lip_rejoin", false, 70)
+	if move.Forward == 0 && move.Side == 0 {
+		p.World.Command = decision
+		return cmd, false
+	}
+	p.routeKnown = false
+	if p.healthActive {
+		p.abandonHealthGoal(p.healthTarget, s.Frame)
+	}
+	return move, true
+}
+
 func (p *Planner) bunk1BridgeHealthDropRoute(s quake.Snapshot, route []quake.Waypoint) bool {
 	return os.Getenv("Q2_BUNK1_BRIDGE_HEALTH_DROP") == "1" && bunk1ReturnEnabled() &&
 		s.Map == "bunk1" && s.Teammate == nil && p.campaignDestination == "ware1" &&

@@ -853,7 +853,7 @@ var (
 	bunk1DescentLip           = quake.Vec3{-2308, 1920, 296.125}
 	bunk1DescentPlatform      = quake.Vec3{-2368, 1920, 296.125}
 	bunk1LavaBridgeEntry      = quake.Vec3{-2072, 2304, 24.125}
-	bunk1LavaBridgeExit       = quake.Vec3{-1518, 2304, 88.125}
+	bunk1LavaBridgeExit       = quake.Vec3{-1448, 2304, 88.125}
 	bunk1PoolButtonStand      = quake.Vec3{-1320, 1280, 88.125}
 )
 
@@ -870,8 +870,8 @@ func (p *Planner) bunk1CrateLaneBrake(s quake.Snapshot, cmd quake.UserCmd) quake
 	return p.checkedCombatLedgeMove(s, cmd, true, "bunk1_crate_lane_brake")
 }
 
-// A respawn loses the bot's position and temporary lift access. The opened
-// wall and cleared forcefield belong to the level and retain their evidence.
+// A respawn loses the bot's position and temporary lift access. Permanent
+// changes such as the opened pool gate belong to the level.
 func (p *Planner) resetBunk1Ware1Traversal() {
 	p.bunk1ForcefieldCrossed = false
 	p.bunk1ForcefieldEgressed = false
@@ -880,8 +880,11 @@ func (p *Planner) resetBunk1Ware1Traversal() {
 	p.bunk1DescentDoorOpened = false
 	p.bunk1DescentLanded = false
 	p.bunk1LavaBridgeCrossed = false
-	p.bunk1PoolButtonPressed = false
 	p.bunk1PoolLiftLanded = false
+}
+
+func (p *Planner) bunk1PoolGateReady() bool {
+	return p.bunk1LavaBridgeCrossed && p.bunk1PoolButtonPressed
 }
 
 func (p *Planner) bunk1CrateRoomGoal(s quake.Snapshot) (quake.Vec3, bool) {
@@ -904,7 +907,14 @@ func (p *Planner) bunk1CrateRoomGoal(s quake.Snapshot) (quake.Vec3, bool) {
 	}
 	if p.bunk1LavaBridgeCrossed {
 		if p.bunk1PoolLiftLanded {
-			return quake.Vec3{}, false
+			x, y, z := s.Self[0], s.Self[1], s.Self[2]
+			// Combat can take the bot back to the lower floor after a
+			// successful ascent. Allow the same lift to be called again.
+			if !s.OnGround || x < -160 || x > 190 || y < 516 || y > 860 || math.Abs(z-88.125) > 4 {
+				return quake.Vec3{}, false
+			}
+			p.bunk1PoolLiftLanded = false
+			p.routeKnown = false
 		}
 		if p.bunk1PoolButtonPressed {
 			return bunk1PoolLiftStand, true
@@ -961,6 +971,41 @@ func (p *Planner) bunk1CrateLiftNeedsReopen(s quake.Snapshot) bool {
 	return left && right
 }
 
+// Lower doors can close after the bot enters the lift recess. The button
+// is then on the other side, while the platform is still reachable.
+func (p *Planner) bunk1BoardCrateLiftFromRecess(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	g := p.World.Geometry
+	if !bunk1ReturnEnabled() || s.Map != "bunk1" || p.campaignDestination != "ware1" ||
+		!p.bunk1CrateRoomReached || p.bunk1DescentDoorOpened || p.World.Goal != "reach_level_exit" ||
+		p.jump != nil || !s.OnGround || s.Health <= 0 || !g.MovementComplete() ||
+		s.Self[0] < -1473 || s.Self[0] > -1406 || math.Abs(s.Self[1]-1920) > 28 ||
+		math.Abs(s.Self[2]+97.875) > 2 {
+		return cmd, false
+	}
+	left, right, bottom := false, false, false
+	for _, mover := range s.Movers {
+		if !mover.SolidKnown || mover.Solid != 31 || mover.Angles != (quake.Vec3{}) {
+			continue
+		}
+		switch mover.Model {
+		case 62:
+			bottom = mover.Origin == (quake.Vec3{0, 0, -394})
+		case 63:
+			left = mover.Origin == (quake.Vec3{})
+		case 64:
+			right = mover.Origin == (quake.Vec3{})
+		}
+	}
+	if !bottom || !left || !right {
+		return cmd, false
+	}
+	move, ok := p.bunk1SupportedRouteMove(s, cmd, quake.Vec3{-1408, 1920, -97.875}, "bunk1_crate_lift_reboard")
+	if move.Forward != 0 || move.Side != 0 {
+		p.bunk1CrateLiftOpened = true
+	}
+	return move, ok
+}
+
 // The AAS area over the lift shaft belongs to the lower floor. Walk onto
 // the upper west gallery while the live lift still supports the crossing.
 func (p *Planner) bunk1LeaveCrateLift(s quake.Snapshot, cmd quake.UserCmd, keepAim bool) (quake.UserCmd, bool) {
@@ -969,7 +1014,7 @@ func (p *Planner) bunk1LeaveCrateLift(s quake.Snapshot, cmd quake.UserCmd, keepA
 		!p.bunk1CrateLiftOpened || p.bunk1DescentDoorOpened || (!keepAim && p.World.Goal != "reach_level_exit") ||
 		!s.OnGround || s.Health <= 0 || p.Nav == nil || !p.World.Geometry.MovementComplete() ||
 		(p.elevator != nil && p.elevator.model != 62) || p.jump != nil ||
-		s.Self[0] < galleryX-8 || s.Self[0] > -1368 || math.Abs(s.Self[1]-1920) > 24 ||
+		s.Self[0] < galleryX-8 || s.Self[0] > -1368 || math.Abs(s.Self[1]-1920) > 52 ||
 		math.Abs(s.Self[2]-296.125) > 2 {
 		return cmd, false
 	}
@@ -981,7 +1026,7 @@ func (p *Planner) bunk1LeaveCrateLift(s quake.Snapshot, cmd quake.UserCmd, keepA
 	}
 	// Continue through the upper doors before handing movement back to
 	// combat. The lip outside the lift still borders the shaft.
-	if s.Self[0] > -1480 {
+	if s.Self[0] > -1464 {
 		atUpperStop := false
 		for _, lift := range s.Movers {
 			if lift.Model == 62 && lift.SolidKnown && lift.Solid == 31 &&
@@ -995,14 +1040,28 @@ func (p *Planner) bunk1LeaveCrateLift(s quake.Snapshot, cmd quake.UserCmd, keepA
 		}
 	}
 	landing := quake.Vec3{galleryX, s.Self[1], 296.125}
+	if math.Abs(s.Self[1]-1920) > 20 {
+		landing[1] = 1920
+	}
 	next, ok := p.campaignDependencyNavigator(s).Route(landing, bunk1DescentButtonStand)
 	if !ok || len(next) == 0 || math.Abs(next[0].Position[2]-landing[2]) > 4 {
 		return cmd, false
 	}
-	if keepAim {
-		return p.bunk1SupportedCombatMove(s, cmd, landing, "bunk1_crate_lift_upper_exit")
+	moveTo := landing
+	if math.Abs(s.Self[1]-1920) > 20 {
+		// Align on the live deck before walking toward the door jamb.
+		moveTo[0] = s.Self[0]
 	}
-	return p.bunk1SupportedRouteMove(s, cmd, landing, "bunk1_crate_lift_upper_exit")
+	const source = "bunk1_crate_lift_upper_exit"
+	if keepAim {
+		if move, ok := p.bunk1SupportedCombatMove(s, cmd, moveTo, source); ok {
+			return move, true
+		}
+		cmd.Forward, cmd.Side, cmd.Up = 0, 0, 0
+		p.World.Command.MoveSource = source + "_hold"
+		return cmd, true
+	}
+	return p.bunk1SupportedRouteMove(s, cmd, moveTo, source)
 }
 
 // The low crate and the descent button can share an AAS area, so routing
@@ -1026,30 +1085,125 @@ func (p *Planner) planBunk1GalleryWalkOff(s quake.Snapshot) bool {
 	})
 }
 
-func (p *Planner) bunk1LavaBridgeCommand(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
-	if !bunk1ReturnEnabled() || s.Map != "bunk1" || !p.bunk1DescentLanded || p.bunk1LavaBridgeCrossed ||
-		p.World.Goal != "reach_level_exit" || p.jump != nil || p.World.Geometry == nil ||
-		s.Self[0] < -2080 || s.Self[0] > -1500 || math.Abs(s.Self[1]-2304) > 18 || s.Self[2] < 20 {
+// Combat on the west bank can carry the bot past the lip before a neutral
+// command stops it. Reserve braking distance on the approach to the bridge.
+func (p *Planner) bunk1LavaBankBrake(s quake.Snapshot, cmd quake.UserCmd) quake.UserCmd {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "bunk1" || !p.bunk1DescentLanded || p.bunk1LavaBridgeCrossed ||
+		!s.OnGround || s.Health <= 0 || p.jump != nil || !p.World.Geometry.MovementComplete() ||
+		x < -2240 || x > -2000 || y < 2272 || y > 2464 || math.Abs(z-24.125) > 2 {
+		return cmd
+	}
+	cmd.Up = min(cmd.Up, 0)
+	return p.checkedCombatLedgeMove(s, cmd, true, "bunk1_lava_bank_brake")
+}
+
+func (p *Planner) bunk1LavaBridgeCommand(s quake.Snapshot, cmd quake.UserCmd, keepAim bool) (quake.UserCmd, bool) {
+	x, yOffset := s.Self[0], math.Abs(s.Self[1]-2304)
+	if !bunk1ReturnEnabled() || s.Map != "bunk1" || !p.bunk1DescentLanded ||
+		p.bunk1PoolLiftLanded ||
+		(!keepAim && p.World.Goal != "reach_level_exit") || p.jump != nil || p.World.Geometry == nil ||
+		x < -2080 || x > -1390 || yOffset > 80 || s.Self[2] < 20 ||
+		(p.bunk1LavaBridgeCrossed && (x < -2040 || x >= -1460 ||
+			p.World.Navigation != "unreachable" && (x < -1572 || s.Self[2] < 84))) {
 		return cmd, false
 	}
-	if s.OnGround && s.Self[0] >= -1534 && math.Abs(s.Self[2]-bunk1LavaBridgeExit[2]) < 4 {
+	if keepAim && x < -2040 {
+		// Still on the bank, where combat can choose its own movement.
+		return cmd, false
+	}
+	if s.OnGround && x >= -1460 && yOffset <= 18 && math.Abs(s.Self[2]-bunk1LavaBridgeExit[2]) < 4 {
 		p.bunk1LavaBridgeCrossed = true
 		p.routeKnown = false
 		return cmd, true
 	}
+	const source = "bunk1_lava_bridge_cross"
 	for _, bridge := range s.Movers {
-		if bridge.Model == 30 && bridge.Origin == (quake.Vec3{}) {
-			return p.bunk1SupportedRouteMove(s, cmd, bunk1LavaBridgeExit, "bunk1_lava_bridge_cross")
+		if bridge.Model == 30 && bridge.SolidKnown && bridge.Solid == 31 &&
+			bridge.Origin == (quake.Vec3{}) && bridge.Angles == (quake.Vec3{}) {
+			if yOffset > 18 {
+				// Knockback can move the bot away from the centerline
+				// without losing contact with the bridge's wider deck.
+				below := s.Self
+				below[2] -= .5
+				floor := p.World.Geometry.TracePlayerWithEntities(s.Self, below, s.Ducked, []quake.Mover{bridge}, nil)
+				if !s.OnGround || !floor.Valid || floor.StartSolid || floor.Fraction >= 1 || floor.Normal[2] < .7 {
+					return cmd, false
+				}
+			}
+			if !keepAim {
+				return p.bunk1SupportedRouteMove(s, cmd, bunk1LavaBridgeExit, source)
+			}
+			if move, ok := p.bunk1SupportedCombatMove(s, cmd, bunk1LavaBridgeExit, source); ok {
+				return move, true
+			}
+			break
 		}
 	}
+	if yOffset > 18 {
+		return cmd, false
+	}
 	cmd.Forward, cmd.Side, cmd.Up = 0, 0, 0
-	p.World.Command = CommandDecision{MoveSource: "none", AimSource: "none", LimitReason: "bunk1_lava_bridge_wait"}
+	if keepAim {
+		p.World.Command.MoveSource = "bunk1_lava_bridge_wait"
+	} else {
+		p.World.Command = CommandDecision{MoveSource: "none", AimSource: "none", LimitReason: "bunk1_lava_bridge_wait"}
+	}
 	return cmd, true
+}
+
+// Combat can push the bot below the east gallery. The connected lower
+// corridor starts a few steps north, under the same low ceiling.
+func (p *Planner) bunk1RejoinPoolHall(s quake.Snapshot, cmd quake.UserCmd, keepAim bool) (quake.UserCmd, bool) {
+	g := p.World.Geometry
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "bunk1" || !p.bunk1LavaBridgeCrossed || p.bunk1PoolLiftLanded ||
+		(p.World.Goal != "reach_level_exit" && (!keepAim || p.World.Goal != "recover_health")) ||
+		!s.OnGround || !s.Ducked || s.Health <= 0 || p.jump != nil || p.Nav == nil || !g.MovementComplete() ||
+		x < -1464 || x > -1432 || y < 2190 || y >= 2226 || math.Abs(z+7.875) > 2 {
+		return cmd, false
+	}
+	landing := quake.Vec3{x, 2228, z}
+	movers := p.campaignDoorMovers(s)
+	path := g.TracePlayerWithEntities(s.Self, landing, true, movers, s.CollisionBodies)
+	if !path.Valid || path.StartSolid || path.Fraction < 1 || g.PlayerTouchesHazard(landing) ||
+		g.LaserMoveHazard(s.Self, landing) {
+		return cmd, false
+	}
+	goal := bunk1PoolButtonStand
+	if p.bunk1PoolGateReady() {
+		goal = bunk1PoolLiftStand
+	}
+	if _, ok := p.campaignDependencyNavigator(s).Route(landing, goal); !ok {
+		return cmd, false
+	}
+	move := worldMove(cmd, s, 0, 1, 100, keepAim)
+	move.Up = -200
+	probe := move
+	probe.Msec = max(100, move.Msec)
+	if !p.ware1GroundMoveClear(s, probe, movers) {
+		return cmd, false
+	}
+	p.routeKnown = false
+	p.World.Command.MoveSource = "bunk1_pool_hall_rejoin"
+	return move, true
+}
+
+// Keep combat movement on the upper approach until the checked jump takes over.
+func (p *Planner) bunk1PoolTakeoffBrake(s quake.Snapshot, cmd quake.UserCmd) quake.UserCmd {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "bunk1" || !p.bunk1LavaBridgeCrossed || p.bunk1PoolLiftLanded ||
+		!s.OnGround || s.Health <= 0 || p.jump != nil || !p.World.Geometry.MovementComplete() ||
+		x < -1124 || x > -1016 || y < 1500 || y > 1680 || math.Abs(z-88.125) > 3 {
+		return cmd
+	}
+	cmd.Up = min(cmd.Up, 0)
+	return p.checkedCombatLedgeMove(s, cmd, true, "bunk1_pool_takeoff_brake")
 }
 
 func (p *Planner) bunk1PoolCrateCommand(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
 	g := p.World.Geometry
-	if !p.bunk1PoolButtonPressed || s.Map != "bunk1" || p.World.Goal != "reach_level_exit" || p.jump != nil ||
+	if !p.bunk1PoolGateReady() || s.Map != "bunk1" || p.World.Goal != "reach_level_exit" || p.jump != nil ||
 		g == nil || !s.OnGround || s.Self[0] < -720 || s.Self[0] > -646 || s.Self[1] < 1280 || s.Self[1] > 1344 ||
 		s.Self[2] < -12 || s.Self[2] > 18 {
 		return cmd, false
@@ -1127,7 +1281,7 @@ func (p *Planner) bunk1RouteButtonDependency(s quake.Snapshot) *CampaignDependen
 	}
 	stand, doorModel, buttonModel := bunk1CrateLiftButtonStand, 63, 65
 	from, to := quake.Vec3{-1550, 1920, -103.875}, quake.Vec3{-1466, 1920, -103.875}
-	if p.bunk1PoolButtonPressed {
+	if p.bunk1PoolGateReady() {
 		stand, doorModel, buttonModel = bunk1PoolLiftStand, 79, 80
 		from, to = stand, stand
 	} else if p.bunk1LavaBridgeCrossed {

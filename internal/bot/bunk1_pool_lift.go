@@ -11,6 +11,36 @@ var (
 	bunk1PoolLiftDock  = quake.Vec3{64, 602, 88.125}
 )
 
+// Leave the lift landing along the upper corridor while keeping the
+// combat policy's aim and attack. Retreating toward the lift exposes a drop.
+func (p *Planner) bunk1PoolLiftLandingCombatMove(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	route := p.World.Route
+	if !p.bunk1PoolLiftLanded || s.Map != "bunk1" || p.World.Goal != "reach_level_exit" || p.jump != nil ||
+		!s.OnGround || s.Health <= 0 || !p.World.Geometry.MovementComplete() || len(route) == 0 ||
+		x < -118 || x > 82 || y < 275 || y > 510 || math.Abs(z-296.125) > 2 {
+		return cmd, false
+	}
+	next := route[0]
+	if next.Kind != 2 || (next.ToArea != 2141 && next.ToArea != 2149 && next.ToArea != 2163 && next.ToArea != 2170) {
+		return cmd, false
+	}
+	return p.bunk1SupportedCombatMove(s, cmd, next.Position, "bunk1_pool_lift_landing")
+}
+
+// The gallery west of the lift borders a deep shaft. Keep enough floor
+// ahead to stop while engaging monsters on the levels below.
+func (p *Planner) bunk1UpperGalleryBrake(s quake.Snapshot, cmd quake.UserCmd) quake.UserCmd {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if !p.bunk1PoolLiftLanded || s.Map != "bunk1" || !s.OnGround || s.Health <= 0 ||
+		p.jump != nil || p.elevator != nil || !p.World.Geometry.MovementComplete() ||
+		x < -528 || x > -290 || y < 270 || y > 410 || z < 294 || z > 306 {
+		return cmd
+	}
+	cmd.Up = min(cmd.Up, 0)
+	return p.checkedCombatLedgeMove(s, cmd, true, "bunk1_upper_gallery_brake")
+}
+
 func (p *Planner) bunk1PoolLiftCommand(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
 	d := p.campaignDependency
 	if s.Map != "bunk1" || !bunk1ReturnEnabled() || d == nil || d.DoorModel != 79 || !d.ButtonMoved ||

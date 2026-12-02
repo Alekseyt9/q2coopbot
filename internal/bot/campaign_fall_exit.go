@@ -2,6 +2,37 @@ package bot
 
 import "q2coopbot/internal/quake"
 
+// The AAS has a dead strip on the rim, and its nearest recorded drop ends
+// too close to the lip. Use the same verified walk-off into the water below.
+func (p *Planner) planBase2PoolWalkOff(s quake.Snapshot) bool {
+	d := p.World.Campaign
+	if s.Map != "base2" || d == nil || d.Exit == nil || d.Exit.Model != 38 ||
+		p.World.Goal != "reach_level_exit" || p.jump != nil || p.Nav == nil ||
+		s.Self[0] < -99 || s.Self[0] > -86 || s.Self[1] < 76 || s.Self[1] > 112 ||
+		s.Self[2] < 23 || s.Self[2] > 25 {
+		return false
+	}
+	landing := quake.Vec3{-121, s.Self[1], -168}
+	return p.planWalkOffRoute([]quake.Waypoint{
+		{Position: s.Self, Kind: 7, ToArea: 1442},
+		{Position: landing, Kind: 7, ToArea: 1442},
+	})
+}
+
+func base2PoolCushionsDrop(g *quake.MapInfo, at quake.Vec3) bool {
+	// Native pmove samples at origin minus 23. Require clean water
+	// around the whole footing with a margin above that sample.
+	at[2] -= 19
+	for _, offset := range [...]quake.Vec3{{}, {16, 16, 0}, {16, -16, 0}, {-16, 16, 0}, {-16, -16, 0}} {
+		point := quake.Vec3{at[0] + offset[0], at[1] + offset[1], at[2]}
+		contents, ok := g.StaticPointContents(point)
+		if !ok || contents&32 == 0 || contents&24 != 0 {
+			return false
+		}
+	}
+	return true
+}
+
 // Combat on the Base3 approach can leave the player crouched below a low
 // beam, in a strip omitted from the standing AAS. Move onto its north side.
 func (p *Planner) rejoinBase2PoolHall(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {

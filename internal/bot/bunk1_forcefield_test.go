@@ -1,6 +1,7 @@
 package bot
 
 import (
+	"math"
 	"os"
 	"testing"
 
@@ -177,6 +178,21 @@ func TestBunk1LeaveCrateLiftUsesUpperGallery(t *testing.T) {
 	if _, ok := p.bunk1LeaveCrateLift(s, cmd, true); ok || p.elevator != nil || p.routeKnown {
 		t.Fatal("want to release movement and clear the old elevator route on the gallery")
 	}
+	s.Self = quake.Vec3{-1390.875, 1967.875, 296.125}
+	s.Movers[0].Origin[2] = 0
+	move, ok = p.bunk1LeaveCrateLift(s, cmd, true)
+	step := predictCombatGroundStep(s, move)
+	if !ok || step == nil || step.Displacement[1] >= 0 || math.Abs(step.Displacement[0]) > 1 || move.Buttons != 1 {
+		t.Fatalf("want to align with the upper doors on the deck, got %+v and %t", move, ok)
+	}
+	s.Self = quake.Vec3{-1473.75, 1921.875, 296.125}
+	s.CollisionBodies = []quake.Object{{ID: 125, Solid: 8290, Origin: quake.Vec3{-1504, 1922, 296.125}}}
+	cmd.Forward, cmd.Side = -206, 367
+	move, ok = p.bunk1LeaveCrateLift(s, cmd, true)
+	if !ok || move.Forward != 0 || move.Side != 0 || move.Buttons != 1 || move.Yaw != cmd.Yaw ||
+		p.World.Command.MoveSource != "bunk1_crate_lift_upper_exit_hold" {
+		t.Fatalf("want to hold and fire behind a blocked doorway, got %+v and %t", move, ok)
+	}
 }
 
 func TestBunk1CrateRoomRevisitsClosedLiftDoors(t *testing.T) {
@@ -226,6 +242,28 @@ func TestBunk1DescentHoldsPositionDuringCombat(t *testing.T) {
 	}
 }
 
+func TestBunk1CrateLiftReboardsBehindClosedDoors(t *testing.T) {
+	const assets = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(assets + "/pak0.pak"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 BSP")
+	}
+	t.Setenv("Q2_BUNK1_LIFT_RETURN", "1")
+	g, err := quake.LoadMap(assets, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "bunk1", Self: quake.Vec3{-1471.75, 1940, -97.875}, Health: 98, OnGround: true,
+		Movers: []quake.Mover{{ID: 62, Model: 62, Origin: quake.Vec3{0, 0, -394}, Solid: 31, SolidKnown: true},
+			{ID: 63, Model: 63, Solid: 31, SolidKnown: true}, {ID: 64, Model: 64, Solid: 31, SolidKnown: true}}}
+	p := Planner{campaignDestination: "ware1", bunk1CrateRoomReached: true,
+		World: World{Geometry: &g, Goal: "reach_level_exit"}}
+	cmd := quake.UserCmd{Msec: 100}
+	if move, ok := p.bunk1BoardCrateLiftFromRecess(s, cmd); !ok || move.Forward <= 0 ||
+		p.World.Command.MoveSource != "route" || !p.bunk1CrateLiftOpened {
+		t.Fatalf("want to step onto the platform from inside the closed doors, got %+v and %t", move, ok)
+	}
+}
+
 func TestBunk1GalleryStepsOffCrateInsideGoalArea(t *testing.T) {
 	const assets = "../../workspace/runtime/q2go/baseq2"
 	if _, err := os.Stat(assets + "/maps/bunk1.aas"); os.IsNotExist(err) {
@@ -254,6 +292,330 @@ func TestBunk1GalleryStepsOffCrateInsideGoalArea(t *testing.T) {
 	if !p.planBunk1GalleryWalkOff(s) || p.jump == nil || !p.jump.drop || p.jump.expectedDamage != 0 ||
 		p.jump.landing[2] != 296.125 {
 		t.Fatalf("want a verified damage-free step onto the gallery, got %+v", p.jump)
+	}
+}
+
+func TestBunk1LavaBankBrakesBeforeFalling(t *testing.T) {
+	const assets = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(assets + "/pak0.pak"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 BSP")
+	}
+	g, err := quake.LoadMap(assets, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "bunk1", Self: quake.Vec3{-2075.25, 2433.125, 24.125}, OnGround: true,
+		Health: 74, Gravity: 800, Frame: 1362, PMFlags: 4, PMStateKnown: true,
+		SelfVelocity: quake.Vec3{299.125, -21.375, 0}, DeltaAngles: [3]int16{0, -27414, 0}}
+	for _, model := range []int{2, 30, 31, 45, 48, 49, 50, 51} {
+		mover := quake.Mover{ID: model, Model: model, Solid: 31, SolidKnown: true}
+		switch model {
+		case 45:
+			mover.Origin[2] = -506
+		case 48:
+			mover.Origin[1] = -58
+		case 49:
+			mover.Origin[1] = 58
+		}
+		s.Movers = append(s.Movers, mover)
+	}
+	p := Planner{bunk1DescentLanded: true, World: World{Geometry: &g}}
+	cmd := quake.UserCmd{Pitch: -352, Yaw: 3916, Forward: -176, Side: -219, Buttons: 1, Msec: 100}
+	move := p.bunk1LavaBankBrake(s, cmd)
+	if move == cmd || move.Yaw != cmd.Yaw || move.Pitch != cmd.Pitch || move.Buttons != cmd.Buttons ||
+		p.World.Command.MoveSource != "bunk1_lava_bank_brake" {
+		t.Fatalf("want to reserve stopping distance while retaining the shot, got %+v", move)
+	}
+}
+
+func TestBunk1LavaBridgeKeepsCrossingDuringCombat(t *testing.T) {
+	const assets = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(assets + "/pak0.pak"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 BSP")
+	}
+	t.Setenv("Q2_BUNK1_LIFT_RETURN", "1")
+	g, err := quake.LoadMap(assets, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "bunk1", Self: quake.Vec3{-1805.5, 2295.375, 56.375}, Health: 52, OnGround: true,
+		Movers: []quake.Mover{{ID: 30, Model: 30, Solid: 31, SolidKnown: true}}}
+	p := Planner{bunk1DescentLanded: true, World: World{Geometry: &g, Goal: "recover_health",
+		Command: CommandDecision{AimSource: "policy"}}}
+	cmd := quake.UserCmd{Pitch: -500, Yaw: 16384, Forward: 300, Buttons: 1, Msec: 100}
+	move, ok := p.bunk1LavaBridgeCommand(s, cmd, true)
+	if !ok || move.Side <= 0 || move.Buttons != cmd.Buttons || move.Yaw != cmd.Yaw || move.Pitch != cmd.Pitch ||
+		p.World.Command.MoveSource != "bunk1_lava_bridge_cross" || p.World.Command.AimSource != "policy" {
+		t.Fatalf("want eastward bridge travel under fire while preserving the shot, got %+v and %t", move, ok)
+	}
+	s.Self = quake.Vec3{-1903.25, 2371.5, 44.125}
+	if move, ok = p.bunk1LavaBridgeCommand(s, cmd, true); !ok || move.Forward >= 0 ||
+		move.Side <= 0 || move.Buttons != 1 {
+		t.Fatalf("want to steer back toward the centerline after knockback, got %+v and %t", move, ok)
+	}
+	s.Self = quake.Vec3{-1805.5, 2295.375, 56.375}
+	s.Movers[0].Origin[2] = -24
+	move, ok = p.bunk1LavaBridgeCommand(s, cmd, true)
+	if !ok || move.Forward != 0 || move.Side != 0 || move.Buttons != cmd.Buttons {
+		t.Fatalf("want to hold when the bridge is out of position, got %+v and %t", move, ok)
+	}
+	s.Movers[0].Origin[2] = 0
+	s.Self = quake.Vec3{-1530.625, 2304.125, 88.125}
+	if _, ok := p.bunk1LavaBridgeCommand(s, cmd, true); !ok || p.bunk1LavaBridgeCrossed {
+		t.Fatal("released bridge movement before the bot cleared the east lip")
+	}
+	s.Self = quake.Vec3{-1459, 2304.125, 88.125}
+	if _, ok := p.bunk1LavaBridgeCommand(s, cmd, true); !ok || !p.bunk1LavaBridgeCrossed {
+		t.Fatal("the verified east bank did not complete the crossing")
+	}
+	s.Self = quake.Vec3{-1559, 2317.625, 86.125}
+	if move, ok := p.bunk1LavaBridgeCommand(s, cmd, true); !ok || move.Side <= 0 {
+		t.Fatalf("want to recover the route after retreating to the lip, got %+v and %t", move, ok)
+	}
+	p.World.Goal, p.World.Navigation = "reach_level_exit", "unreachable"
+	s.Self = quake.Vec3{-1603.25, 2351.5, 81.625}
+	if move, ok := p.bunk1LavaBridgeCommand(s, cmd, false); !ok || move.Forward <= 0 {
+		t.Fatalf("want to rejoin the east bank after backing onto the deck, got %+v and %t", move, ok)
+	}
+}
+
+func TestBunk1PoolHallRejoinsUnderLowCeiling(t *testing.T) {
+	const assets = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(assets + "/maps/bunk1.aas"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 BSP/AAS")
+	}
+	g, err := quake.LoadMap(assets, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nav, err := quake.LoadAAS(assets + "/maps/bunk1.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "bunk1", Self: quake.Vec3{-1453.25, 2196.75, -7.875}, Health: 37,
+		OnGround: true, Ducked: true, PMStateKnown: true, PMFlags: 5, Gravity: 800, DeltaAngles: [3]int16{0, -32768, 0},
+		Movers: []quake.Mover{{ID: 45, Model: 45, Solid: 31, SolidKnown: true, Origin: quake.Vec3{0, 0, -506}}}}
+	for _, model := range []int{30, 31, 48, 49} {
+		s.Movers = append(s.Movers, quake.Mover{ID: model, Model: model, Solid: 31, SolidKnown: true})
+	}
+	p := Planner{Nav: nav, routeKnown: true, bunk1LavaBridgeCrossed: true,
+		World: World{Geometry: &g, Goal: "reach_level_exit", Command: CommandDecision{AimSource: "policy"}}}
+	cmd := quake.UserCmd{Pitch: -6499, Yaw: -19137, Buttons: 1, Msec: 100}
+	move, ok := p.bunk1RejoinPoolHall(s, cmd, true)
+	step := predictCombatGroundStep(s, move)
+	if !ok || step == nil || step.Displacement[1] <= 0 || move.Up >= 0 ||
+		move.Buttons != 1 || move.Yaw != cmd.Yaw || p.routeKnown {
+		t.Fatalf("want a crouched move north while retaining aim and shot, got %+v and %t", move, ok)
+	}
+}
+
+func TestBunk1PoolTakeoffBrakesBeforeUpperDrop(t *testing.T) {
+	const assets = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(assets + "/pak0.pak"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 BSP")
+	}
+	g, err := quake.LoadMap(assets, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "bunk1", Self: quake.Vec3{-1064.25, 1588.75, 88.125}, Health: 82,
+		OnGround: true, PMStateKnown: true, PMFlags: 4, Gravity: 800, Frame: 1406,
+		SelfVelocity: quake.Vec3{14.75, -110, 0}, DeltaAngles: [3]int16{0, 24245, 0}}
+	p := Planner{bunk1LavaBridgeCrossed: true, World: World{Geometry: &g}}
+	cmd := quake.UserCmd{Pitch: 9411, Yaw: 23892, Forward: -119, Side: 394, Buttons: 1, Msec: 100}
+	move := p.bunk1PoolTakeoffBrake(s, cmd)
+	if move == cmd || move.Yaw != cmd.Yaw || move.Pitch != cmd.Pitch || move.Buttons != 1 ||
+		p.World.Command.MoveSource != "bunk1_pool_takeoff_brake" {
+		t.Fatalf("want to reserve braking distance on the upper route, got %+v", move)
+	}
+}
+
+func TestBunk1PoolJumpApproachesWhileAimingAtDistantEnemy(t *testing.T) {
+	const assets = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(assets + "/maps/bunk1.aas"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 BSP/AAS")
+	}
+	g, err := quake.LoadMap(assets, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nav, err := quake.LoadAAS(assets + "/maps/bunk1.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	visible := true
+	s := quake.Snapshot{Map: "bunk1", Self: quake.Vec3{-1094.375, 1523.125, 88.125}, Health: 95,
+		OnGround: true, PMStateKnown: true, PMFlags: 4, Gravity: 800, Frame: 1160,
+		Enemies: []quake.Object{{ID: 270, Origin: quake.Vec3{-395.75, 1375.5, 88}, ClearShot: &visible}}}
+	p := Planner{Nav: nav, bunk1LavaBridgeCrossed: true, World: World{Geometry: &g, Goal: "reach_level_exit",
+		Snapshot: s, Command: CommandDecision{MoveSource: "policy", AimSource: "policy"},
+		Route: []quake.Waypoint{{Position: quake.Vec3{-1103, 1521, 88}, Kind: 5, ToArea: 848},
+			{Position: quake.Vec3{-1169, 1329, 88}, Kind: 5, ToArea: 848}}}}
+	cmd := quake.UserCmd{Pitch: 1353, Yaw: 25898, Buttons: 1, Msec: 100}
+	move, ok := p.bunk1PoolJumpCombatCommand(s, cmd)
+	if !ok || move.Forward == 0 && move.Side == 0 || move.Pitch != cmd.Pitch || move.Yaw != cmd.Yaw ||
+		move.Buttons != 1 || p.World.Command.AimSource != "policy" {
+		t.Fatalf("want the checked approach while retaining the shot, got %+v and %t", move, ok)
+	}
+	s.Enemies[0].Origin = quake.Vec3{-1060, 1530, 88}
+	p.jump = nil
+	if _, ok := p.bunk1PoolJumpCombatCommand(s, cmd); ok {
+		t.Fatal("took over movement while a close enemy was in view")
+	}
+	s.Self = quake.Vec3{-1093.5, 1520.25, 88.125}
+	s.Enemies[0].Origin = quake.Vec3{-395.75, 1375.5, 88}
+	p.World.Snapshot, p.World.Route = s, nil
+	p.goalPoint = bunk1PoolButtonStand
+	if _, ok := p.bunk1PoolJumpCombatCommand(s, cmd); !ok || p.jump == nil {
+		t.Fatal("could not reacquire the checked jump from the lip without a route")
+	}
+	p.jump = nil
+	s.Self = quake.Vec3{-1169.625, 1320.375, 88.125}
+	s.SelfVelocity = quake.Vec3{-95, -238.125, -310}
+	move, ok = p.bunk1PoolLandingEgress(s, cmd, true)
+	if !ok || move.Forward == 0 && move.Side == 0 || move.Pitch != cmd.Pitch || move.Yaw != cmd.Yaw ||
+		move.Buttons != 1 || p.World.Command.MoveSource != "bunk1_pool_landing_egress" {
+		t.Fatalf("want to steer along the landing ledge while retaining the shot, got %+v and %t", move, ok)
+	}
+	s.Self = quake.Vec3{-1236, 1306, 88.125}
+	s.SelfVelocity = quake.Vec3{}
+	if move, ok = p.bunk1PoolLandingEgress(s, cmd, true); !ok || move.Forward == 0 && move.Side == 0 {
+		t.Fatalf("want to walk to the button within the same AAS area, got %+v and %t", move, ok)
+	}
+}
+
+func TestBunk1PoolSwimsTowardHigherReach(t *testing.T) {
+	const assets = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(assets + "/pak0.pak"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 BSP")
+	}
+	g, err := quake.LoadMap(assets, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "bunk1", Self: quake.Vec3{-852, 1392.625, -103.875}, Health: 100, OnGround: true}
+	p := Planner{bunk1LavaBridgeCrossed: true, bunk1PoolButtonPressed: true,
+		World: World{Geometry: &g, Goal: "reach_level_exit",
+			Route:   []quake.Waypoint{{Position: quake.Vec3{-607, 1386.8523, -53.3333}, Kind: 8, ToArea: 588}},
+			Command: CommandDecision{AimSource: "policy"}}}
+	cmd := quake.UserCmd{Pitch: 4096, Yaw: 4096, Buttons: 1, Msec: 100}
+	move, ok := p.bunk1PoolSwimCommand(s, cmd, true)
+	if !ok || move.Forward <= 0 || move.Up <= 0 || move.Yaw != cmd.Yaw || move.Pitch != cmd.Pitch ||
+		move.Buttons != 1 || p.World.Command.MoveSource != "bunk1_pool_swim" || p.World.Command.AimSource != "policy" {
+		t.Fatalf("want to swim east and up while keeping the shot, got %+v and %t", move, ok)
+	}
+	s.Self[2] = 88.125
+	if _, ok := p.bunk1PoolSwimCommand(s, cmd, true); ok {
+		t.Fatal("sent a swim command on the dry gallery")
+	}
+}
+
+func TestBunk1PoolRejoinsStairsFromUnderGallery(t *testing.T) {
+	const assets = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(assets + "/pak0.pak"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 BSP")
+	}
+	g, err := quake.LoadMap(assets, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "bunk1", Self: quake.Vec3{-390.875, 1312.125, 8.125},
+		Health: 42, OnGround: true, Ducked: true, PMStateKnown: true, PMFlags: 5, Gravity: 800}
+	p := Planner{bunk1LavaBridgeCrossed: true, bunk1PoolButtonPressed: true,
+		World: World{Geometry: &g, Goal: "reach_level_exit"}}
+	cmd := quake.UserCmd{Msec: 25}
+	move, ok := p.bunk1PoolShelfRejoin(s, cmd, false)
+	if !ok || move.Forward <= 0 || move.Up >= 0 || p.World.Command.MoveSource != "bunk1_pool_shelf_rejoin" {
+		t.Fatalf("want crouched movement toward the foot of the stairs, got %+v and %t", move, ok)
+	}
+	cmd.Yaw, cmd.Pitch, cmd.Buttons = 2048, 1024, 1
+	move, ok = p.bunk1PoolShelfRejoin(s, cmd, true)
+	if !ok || move.Forward >= 0 || move.Up >= 0 ||
+		move.Yaw != cmd.Yaw || move.Pitch != cmd.Pitch || move.Buttons != cmd.Buttons {
+		t.Fatalf("want crouched movement while keeping the shot, got %+v and %t", move, ok)
+	}
+}
+
+func TestBunk1PoolLiftLandingKeepsAimAndAllowsRetry(t *testing.T) {
+	const assets = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(assets + "/pak0.pak"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 BSP")
+	}
+	t.Setenv("Q2_BUNK1_LIFT_RETURN", "1")
+	g, err := quake.LoadMap(assets, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "bunk1", Self: quake.Vec3{31.375, 437, 296.125}, Health: 74,
+		OnGround: true, PMStateKnown: true, PMFlags: 4, Gravity: 800}
+	p := Planner{campaignDestination: "ware1", bunk1LavaBridgeCrossed: true,
+		bunk1PoolButtonPressed: true, bunk1PoolLiftLanded: true,
+		World: World{Geometry: &g, Goal: "reach_level_exit",
+			Route: []quake.Waypoint{{Position: quake.Vec3{32, 400.9, 296}, Kind: 2, ToArea: 2149}}}}
+	cmd := quake.UserCmd{Forward: 300, Pitch: 512, Yaw: 4096, Buttons: 1, Msec: 100}
+	move, ok := p.bunk1PoolLiftLandingCombatMove(s, cmd)
+	if !ok || move.Side <= 0 || move.Pitch != cmd.Pitch || move.Yaw != cmd.Yaw || move.Buttons != cmd.Buttons {
+		t.Fatalf("want movement along the upper corridor and preserved aim and fire, got %+v and %t", move, ok)
+	}
+	s.Self = quake.Vec3{0.875, 345.875, 296.125}
+	p.World.Route[0] = quake.Waypoint{Position: quake.Vec3{-113.1, 368, 296}, Kind: 2, ToArea: 2163}
+	if move, ok := p.bunk1PoolLiftLandingCombatMove(s, cmd); !ok || move.Forward >= 0 {
+		t.Fatalf("want to take the west turn before reaching the drop, got %+v and %t", move, ok)
+	}
+	if _, ok := p.bunk1CrateRoomGoal(s); ok || !p.bunk1PoolLiftLanded {
+		t.Fatal("returned to lift while on the upper floor")
+	}
+	s.Self = quake.Vec3{99, 692, 88.125}
+	if target, ok := p.bunk1CrateRoomGoal(s); !ok || target != bunk1PoolLiftStand || p.bunk1PoolLiftLanded {
+		t.Fatalf("want to retry the lift from the lower floor, got %v and %t", target, ok)
+	}
+}
+
+func TestBunk1UpperGalleryBrakesBeforeShaft(t *testing.T) {
+	const assets = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(assets + "/pak0.pak"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 BSP")
+	}
+	g, err := quake.LoadMap(assets, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "bunk1", Self: quake.Vec3{-462.75, 309.25, 304.125},
+		SelfVelocity: quake.Vec3{-300.625, -33.375, 0}, DeltaAngles: [3]int16{0, 21884, 0},
+		Health: 100, OnGround: true, PMStateKnown: true, PMFlags: 4, Gravity: 800}
+	p := Planner{bunk1PoolLiftLanded: true, World: World{Geometry: &g, Goal: "reach_level_exit"}}
+	cmd := quake.UserCmd{Pitch: 8990, Yaw: 24177, Forward: 213, Side: 82, Buttons: 1, Msec: 100}
+	move := p.bunk1UpperGalleryBrake(s, cmd)
+	if move == cmd || move.Yaw != cmd.Yaw || move.Pitch != cmd.Pitch || move.Buttons != cmd.Buttons ||
+		p.World.Command.MoveSource != "bunk1_upper_gallery_brake" {
+		t.Fatalf("want to brake at the shaft while keeping the shot, got %+v", move)
+	}
+}
+
+func TestBunk1BridgeLipRejoinsConnectedArea(t *testing.T) {
+	const assets = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(assets + "/maps/bunk1.aas"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 AAS")
+	}
+	t.Setenv("Q2_BUNK1_LIFT_RETURN", "1")
+	g, err := quake.LoadMap(assets, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := quake.LoadAAS(assets + "/maps/bunk1.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "bunk1", Self: quake.Vec3{-366.125, 23.25, 240.125}, Health: 39, OnGround: true,
+		Movers: []quake.Mover{{ID: 412, Model: 99, Origin: quake.Vec3{0, -250, 0}, Solid: 31, SolidKnown: true}}}
+	p := Planner{Nav: n, campaignDestination: "ware1", routeKnown: true,
+		World: World{Geometry: &g, Goal: "reach_level_exit", Navigation: "unreachable"}}
+	if _, ok := p.bunk1BridgeEntryRoute(s); ok {
+		t.Fatal("expected the observed position to have no outgoing bridge route")
+	}
+	move, ok := p.bunk1BridgeLipRejoin(s, quake.UserCmd{Msec: 100})
+	if !ok || move.Forward <= 0 || p.routeKnown || p.World.Command.LimitReason != "bunk1_bridge_lip_rejoin" {
+		t.Fatalf("want a supported step and a fresh route, got %+v and %t", move, ok)
 	}
 }
 

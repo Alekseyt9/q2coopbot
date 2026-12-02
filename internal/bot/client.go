@@ -1211,10 +1211,34 @@ func (c *Client) run(ctx context.Context) error {
 						cmd = c.planner.base3KeyLedgeBrake(c.planner.World.Snapshot, cmd)
 						cmd = c.planner.bunk1CrateLaneBrake(c.planner.World.Snapshot, cmd)
 						cmd = c.planner.bunk1WarehouseLandingBrake(c.planner.World.Snapshot, cmd)
+						cmd = c.planner.bunk1LavaBankBrake(c.planner.World.Snapshot, cmd)
+						cmd = c.planner.bunk1PoolTakeoffBrake(c.planner.World.Snapshot, cmd)
+						cmd = c.planner.bunk1UpperGalleryBrake(c.planner.World.Snapshot, cmd)
 						if move, ok := c.planner.bunk1LeaveCrateLift(c.planner.World.Snapshot, cmd, true); ok {
 							cmd = move
 						}
 						if move, ok := c.planner.bunk1DescentCommand(c.planner.World.Snapshot, cmd, true); ok {
+							cmd = move
+						}
+						if move, ok := c.planner.bunk1LavaBridgeCommand(c.planner.World.Snapshot, cmd, true); ok {
+							cmd = move
+						}
+						if move, ok := c.planner.bunk1RejoinPoolHall(c.planner.World.Snapshot, cmd, true); ok {
+							cmd = move
+						}
+						if move, ok := c.planner.bunk1PoolJumpCombatCommand(c.planner.World.Snapshot, cmd); ok {
+							cmd = move
+						}
+						if move, ok := c.planner.bunk1PoolLandingEgress(c.planner.World.Snapshot, cmd, true); ok {
+							cmd = move
+						}
+						if move, ok := c.planner.bunk1PoolSwimCommand(c.planner.World.Snapshot, cmd, true); ok {
+							cmd = move
+						}
+						if move, ok := c.planner.bunk1PoolShelfRejoin(c.planner.World.Snapshot, cmd, true); ok {
+							cmd = move
+						}
+						if move, ok := c.planner.bunk1PoolLiftLandingCombatMove(c.planner.World.Snapshot, cmd); ok {
 							cmd = move
 						}
 					}

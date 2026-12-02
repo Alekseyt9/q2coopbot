@@ -171,6 +171,9 @@ func (p *Planner) planWalkOffRoute(r []quake.Waypoint) bool {
 			}
 		}
 		damage := estimatedDropDamage(s.Self[2]-landing[2], s.SelfVelocity[2], s.Gravity)
+		if damage > 0 && s.Map == "base2" && r[1].ToArea == 1442 && base2PoolCushionsDrop(g, landing) {
+			damage = estimatedDropDamageAtScale(s.Self[2]-landing[2], s.SelfVelocity[2], s.Gravity, .5)
+		}
 		exitCrossing := p.affordableBase2FallExit(s, landing, damage)
 		if s.Self[2]-landing[2] < 24 || s.Self[2]-landing[2] > 320 ||
 			(!affordableDrop(s.Health, damage) && !p.affordableBunk1BridgeDrop(s, r, landing, damage) &&

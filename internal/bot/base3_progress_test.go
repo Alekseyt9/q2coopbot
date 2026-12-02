@@ -8,6 +8,40 @@ import (
 	"q2coopbot/internal/quake"
 )
 
+func TestBase3KeyGateRejoinsUpperRamp(t *testing.T) {
+	const assets = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(assets + "/maps/base3.aas"); os.IsNotExist(err) {
+		t.Skip("requires base3 BSP/AAS")
+	}
+	nav, err := quake.LoadAAS(assets + "/maps/base3.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	geometry, err := quake.LoadMap(assets, "base3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "base3", Self: quake.Vec3{1496, 179.625, -458.75}, Health: 58,
+		OnGround: true, PMStateKnown: true, PMFlags: 4, Gravity: 800}
+	for _, model := range []int{8, 14, 15, 16, 17, 22, 39, 43} {
+		mover := quake.Mover{ID: model, Model: model, Solid: 31, SolidKnown: true}
+		switch model {
+		case 22:
+			mover.Origin[2] = -202
+		case 39:
+			mover.Origin = quake.Vec3{716, -1062, -652}
+		}
+		s.Movers = append(s.Movers, mover)
+	}
+	p := Planner{Nav: nav, goalPoint: quake.Vec3{1588, 368, -463.875}, routeKnown: true,
+		World: World{Geometry: &geometry, Goal: "reach_level_exit", Campaign: &CampaignDecision{State: "activate_base3_key_gate"}}}
+	cmd := quake.UserCmd{Yaw: 16384, Pitch: -200, Buttons: 1, Msec: 100}
+	move, ok := p.rejoinBase3KeyGateRamp(s, cmd)
+	if !ok || move.Side <= 0 || move.Buttons != 1 || move.Yaw != cmd.Yaw || p.routeKnown {
+		t.Fatalf("want a verified eastward step with a refreshed route, got %+v and %t", move, ok)
+	}
+}
+
 func TestBase3CampaignUsesBlueKeyBeforeExit(t *testing.T) {
 	assets := filepath.Join("..", "..", "workspace", "runtime", "q2go", "baseq2")
 	aas := filepath.Join(assets, "maps", "base3.aas")

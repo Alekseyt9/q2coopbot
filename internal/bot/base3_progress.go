@@ -578,6 +578,45 @@ func (p *Planner) leaveBase3ReturnLift(s quake.Snapshot, cmd quake.UserCmd) (qua
 	return cmd, false
 }
 
+// The ramp at the key gate lies above the lower AAS floor. Walk along
+// the ramp until the planner can route from the upper area.
+func (p *Planner) rejoinBase3KeyGateRamp(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	g, d := p.World.Geometry, p.World.Campaign
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "base3" || s.Teammate != nil || d == nil || d.State != "activate_base3_key_gate" ||
+		p.World.Goal != "reach_level_exit" || !s.OnGround || s.Health <= 0 ||
+		p.Nav == nil || !g.MovementComplete() || x < 1488 || x >= 1518 || y < 176 || y > 183 ||
+		math.Abs(z+458.75) > 2 {
+		return cmd, false
+	}
+	landing := quake.Vec3{1524, y, z}
+	below := landing
+	below[2] -= 4
+	movers := p.campaignDoorMovers(s)
+	path := g.TracePlayerWithEntities(s.Self, landing, false, movers, s.CollisionBodies)
+	floor := g.TracePlayerWithEntities(landing, below, false, movers, nil)
+	if !path.Valid || path.StartSolid || path.Fraction < 1 ||
+		!floor.Valid || floor.StartSolid || floor.Fraction >= 1 || floor.Normal[2] < .7 ||
+		g.PlayerTouchesHazard(landing) || g.LaserMoveHazard(s.Self, landing) {
+		return cmd, false
+	}
+	landing = floor.End
+	landing[2] += .125
+	if _, ok := p.campaignDependencyNavigator(s).Route(landing, p.goalPoint); !ok {
+		return cmd, false
+	}
+	move := worldMove(cmd, s, 1, 0, 100, cmd.Buttons&1 != 0)
+	move.Up = 0
+	probe := move
+	probe.Msec = max(100, move.Msec)
+	if !p.ware1GroundMoveClear(s, probe, movers) {
+		return cmd, false
+	}
+	p.routeKnown = false
+	p.World.Command.MoveSource = "base3_key_gate_ramp_rejoin"
+	return move, true
+}
+
 // Reposition on the key route when the hull guard cancels learned movement.
 // Keep the policy's aim and trigger decision throughout the step.
 func (p *Planner) base3KeyRouteCombatStep(s quake.Snapshot, cmd quake.UserCmd) quake.UserCmd {

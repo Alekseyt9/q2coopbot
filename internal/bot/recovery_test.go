@@ -38,15 +38,28 @@ func TestBunk1RespawnRestartsTraversalAndKeepsOpenedPassages(t *testing.T) {
 		campaignDestination: "ware1", campaignDependency: &CampaignDependency{DoorModel: 66}, campaignDependencyRetry: 2220,
 		bunk1ExplosiveCleared: true, bunk1ForcefieldCleared: true, bunk1ForcefieldCrossed: true,
 		bunk1ForcefieldEgressed: true, bunk1CrateRoomReached: true, bunk1CrateLiftOpened: true,
-		bunk1DescentDoorOpened: true, bunk1DescentLanded: true,
+		bunk1DescentDoorOpened: true, bunk1DescentLanded: true, bunk1LavaBridgeCrossed: true,
+		bunk1PoolButtonPressed: true, bunk1PoolLiftLanded: true,
 	}
 	p.update(quake.Snapshot{Map: "bunk1", Frame: 2210, Health: 100, Self: quake.Vec3{-1942.5, 1711.75, -93.875}}, "")
 	if p.bunk1DescentLanded || p.bunk1DescentDoorOpened || p.bunk1CrateLiftOpened || p.bunk1CrateRoomReached ||
 		p.bunk1ForcefieldCrossed || p.bunk1ForcefieldEgressed || p.campaignDependency != nil || p.campaignDependencyRetry != 0 {
 		t.Fatal("respawn retained position or door interaction from the previous life")
 	}
-	if !p.bunk1ExplosiveCleared || !p.bunk1ForcefieldCleared {
+	if !p.bunk1ExplosiveCleared || !p.bunk1ForcefieldCleared || !p.bunk1PoolButtonPressed {
 		t.Fatal("respawn lost evidence of the permanently opened world geometry")
+	}
+	if p.bunk1PoolGateReady() || p.bunk1PoolLiftLanded {
+		t.Fatal("the opened gate bypassed traversal after respawn")
+	}
+	p.bunk1LavaBridgeCrossed = true
+	p.World.Goal = "reach_level_exit"
+	if goal, ok := p.bunk1CrateRoomGoal(p.World.Snapshot); !ok || goal != bunk1PoolLiftStand {
+		t.Fatalf("want to resume the route to the lift once across the bridge, got %v and %t", goal, ok)
+	}
+	p.setMap("test", "")
+	if p.bunk1PoolButtonPressed {
+		t.Fatal("changed maps with stale pool gate state")
 	}
 }
 

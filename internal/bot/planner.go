@@ -271,6 +271,7 @@ func (p *Planner) setMap(name, root string) {
 	p.bunk1AvoidLift = false
 	p.bunk1ExplosiveCleared = false
 	p.bunk1ForcefieldCleared = false
+	p.bunk1PoolButtonPressed = false
 	p.resetBunk1Ware1Traversal()
 	p.campaignOpenedDoors = nil
 	p.campaignDependencyRetry = 0
@@ -822,6 +823,9 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	if move, active := p.bunk1SideHallRejoin(s, cmd); active {
 		return move
 	}
+	if move, active := p.bunk1BridgeLipRejoin(s, cmd); active {
+		return move
+	}
 	if move, active := p.bunk1BridgeEntryCommand(s, cmd); active {
 		return move
 	}
@@ -831,13 +835,28 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	if move, active := p.bunk1ForcefieldCross(s, cmd); active {
 		return move
 	}
+	if move, active := p.bunk1BoardCrateLiftFromRecess(s, cmd); active {
+		return move
+	}
 	if move, active := p.bunk1DescentCommand(s, cmd, false); active {
 		return move
 	}
-	if move, active := p.bunk1LavaBridgeCommand(s, cmd); active {
+	if move, active := p.bunk1LavaBridgeCommand(s, cmd, false); active {
+		return move
+	}
+	if move, active := p.bunk1RejoinPoolHall(s, cmd, false); active {
+		return move
+	}
+	if move, active := p.bunk1PoolLandingEgress(s, cmd, false); active {
 		return move
 	}
 	if move, active := p.bunk1PoolCrateCommand(s, cmd); active {
+		return move
+	}
+	if move, active := p.bunk1PoolSwimCommand(s, cmd, false); active {
+		return move
+	}
+	if move, active := p.bunk1PoolShelfRejoin(s, cmd, false); active {
 		return move
 	}
 	if move, active := p.bunk1PoolStepCommand(s, cmd); active {
@@ -1018,6 +1037,9 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	if move, ok := p.leaveBase3ReturnLift(s, cmd); ok {
 		return move
 	}
+	if move, ok := p.rejoinBase3KeyGateRamp(s, cmd); ok {
+		return move
+	}
 	if move, ok := p.rejoinBase3ExitLedge(s, cmd); ok {
 		return move
 	}
@@ -1108,7 +1130,7 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	if move, ok := p.bunk1TrainDismount(s, cmd); ok {
 		return move
 	}
-	if p.planWalkOff() || p.planBunk1GalleryWalkOff(s) || p.planNearbyWalkOff() {
+	if p.planBase2PoolWalkOff(s) || p.planWalkOff() || p.planBunk1GalleryWalkOff(s) || p.planNearbyWalkOff() {
 		flight, _ := p.jumpCommand(quake.UserCmd{Yaw: cmd.Yaw})
 		return flight
 	}

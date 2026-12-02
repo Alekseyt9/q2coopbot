@@ -7,6 +7,11 @@ import (
 	"q2coopbot/internal/quake"
 )
 
+var (
+	bunk1PoolJumpStart   = quake.Vec3{-1102, 1521, 88.125}
+	bunk1PoolJumpLanding = quake.Vec3{-1169, 1325, 88.125}
+)
+
 // A landing can carry the bot past the walking waypoint on the first deck.
 // In that case the checked approach to the second jump owns the next move.
 func (p *Planner) bunk1DeckJumpRoute(s quake.Snapshot, route []quake.Waypoint) []quake.Waypoint {
@@ -68,6 +73,15 @@ func bunk1JumpArrival(area int) float64 {
 // Commit to the jump only after reaching that point and checking the arc.
 func (p *Planner) bunk1BypassJumpCommand(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
 	route := p.bunk1DeckJumpRoute(s, p.World.Route)
+	if len(route) == 0 && s.Map == "bunk1" && p.bunk1LavaBridgeCrossed && p.Nav != nil &&
+		p.goalPoint == bunk1PoolButtonStand && quake.Distance(s.Self, bunk1PoolJumpStart) < 32 {
+		// Near the lip, reacquire the jump even when this launch point
+		// falls outside the standing AAS. The arc still has to verify.
+		if _, reachable := p.campaignDependencyNavigator(s).Route(bunk1PoolJumpLanding, p.goalPoint); reachable {
+			route = []quake.Waypoint{{Position: bunk1PoolJumpStart, Kind: 5, Jump: true, ToArea: 848},
+				{Position: bunk1PoolJumpLanding, Kind: 5, Jump: true, ToArea: 848}}
+		}
+	}
 	if !p.bunk1BypassJump(route) || !s.OnGround {
 		if p.bunk1ResumeWallThirdGap(s, route) {
 			return p.jumpCommand(cmd)
@@ -87,18 +101,25 @@ func (p *Planner) bunk1BypassJumpCommand(s quake.Snapshot, cmd quake.UserCmd) (q
 		}
 	}
 	if landing.ToArea == 848 {
-		start = quake.Vec3{-1102, 1521, 88.125}
+		start = bunk1PoolJumpStart
 		approachSpeed = 80
 	}
 	p.World.Command.MoveSource = "none"
 	p.World.Command.LimitReason = "bunk1_jump_approach_blocked"
-	if distance := quake.Horizontal(s.Self, start); distance <= arrival && math.Abs(s.Self[2]-start[2]) <= 8 {
-		if p.planBunk1DeckJump(s, landing.ToArea) {
+	distance := quake.Horizontal(s.Self, start)
+	level := math.Abs(s.Self[2]-start[2]) <= 8
+	switch {
+	case landing.ToArea == 848:
+		if level && distance <= 12 && p.planBunk1DeckJump(s, 848) {
 			return p.jumpCommand(cmd)
 		}
-		if landing.ToArea == 848 {
+		if distance <= 1.5 {
 			p.World.Command.LimitReason = "bunk1_water_jump_unverified"
 			return cmd, true
+		}
+	case distance <= arrival && level:
+		if p.planBunk1DeckJump(s, landing.ToArea) {
+			return p.jumpCommand(cmd)
 		}
 		runupDistance, doorProbeStep := 48.0, 40.0
 		if landing.ToArea == 3908 && landing.Position == (quake.Vec3{-737, 200, 24}) {
@@ -138,6 +159,93 @@ func (p *Planner) bunk1BypassJumpCommand(s quake.Snapshot, cmd quake.UserCmd) (q
 	return move, true
 }
 
+// Distant enemies can keep combat active while every learned ground move is
+// clipped at the water's edge. Combine the checked jump with the combat aim.
+func (p *Planner) bunk1PoolJumpCombatCommand(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	if s.Map != "bunk1" || !p.bunk1LavaBridgeCrossed || p.bunk1PoolLiftLanded || s.Health <= 0 ||
+		p.World.Geometry == nil || p.Nav == nil {
+		return cmd, false
+	}
+	decision := p.World.Command
+	routeCmd := quake.UserCmd{Msec: cmd.Msec}
+	var move quake.UserCmd
+	var ok bool
+	if p.jump != nil {
+		if !p.jump.preciseTakeoff || p.jump.landing != bunk1PoolJumpLanding {
+			return cmd, false
+		}
+		move, ok = p.jumpCommand(routeCmd)
+	} else {
+		route := p.World.Route
+		if !s.OnGround || math.Abs(s.Self[2]-88.125) > 3 ||
+			(len(route) != 0 && route[0].ToArea != 848) ||
+			quake.Horizontal(s.Self, bunk1PoolJumpStart) > 96 {
+			return cmd, false
+		}
+		for _, enemy := range s.Enemies {
+			if enemy.ClearShot != nil && *enemy.ClearShot && math.Abs(enemy.Origin[2]-s.Self[2]) < 48 &&
+				quake.Horizontal(s.Self, enemy.Origin) < 176 {
+				return cmd, false
+			}
+		}
+		move, ok = p.bunk1BypassJumpCommand(s, routeCmd)
+	}
+	motion := p.World.Command
+	p.World.Command = decision
+	if !ok || p.jump == nil && motion.Skill == "" && motion.LimitReason != "bunk1_jump_approach" {
+		return cmd, false
+	}
+	p.World.Command.MoveSource = motion.MoveSource
+	p.World.Command.Skill = motion.Skill
+	p.World.Command.MoveLimitReason = motion.LimitReason
+	return copyRouteMovement(cmd, move, s), true
+}
+
+// Turn along the landing ledge. The jump's southward momentum points toward
+// water, and the AAS has no waypoint from the ledge to the nearby button.
+func (p *Planner) bunk1PoolLandingEgress(s quake.Snapshot, cmd quake.UserCmd, keepAim bool) (quake.UserCmd, bool) {
+	g := p.World.Geometry
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "bunk1" || !p.bunk1LavaBridgeCrossed || p.bunk1PoolButtonPressed || p.jump != nil ||
+		p.World.Goal != "reach_level_exit" || !s.OnGround || s.Health <= 0 ||
+		p.Nav == nil || !g.MovementComplete() || p.campaignDependency != nil || x < -1324 || x > -1152 ||
+		y < 1272 || y > 1342 || math.Abs(z-88.125) > 2 ||
+		quake.Horizontal(s.Self, bunk1PoolButtonStand) <= 12 {
+		return cmd, false
+	}
+	target := quake.Vec3{-1236, min(1322, max(1306, y)), 88.125}
+	if x <= -1232 {
+		target = bunk1PoolButtonStand
+	}
+	if _, ok := p.campaignDependencyNavigator(s).Route(target, bunk1PoolButtonStand); !ok {
+		return cmd, false
+	}
+	movers := p.campaignDoorMovers(s)
+	path := g.TracePlayerWithEntities(s.Self, target, false, movers, s.CollisionBodies)
+	if !path.Valid || path.StartSolid || path.Fraction < 1 || g.PlayerTouchesHazard(target) {
+		return cmd, false
+	}
+	down := s.Self
+	down[2] -= .5
+	floor := g.TracePlayerWithEntities(s.Self, down, false, movers, nil)
+	if !floor.Valid || floor.StartSolid || floor.Fraction >= 1 || floor.Normal[2] < .7 {
+		return cmd, false
+	}
+	// The touchdown packet can still carry the previous falling velocity.
+	// Use its verified ground contact when projecting the next ground step.
+	s.SelfVelocity[2] = 0
+	move := worldMove(cmd, s, target[0]-x, target[1]-y, min(180, 10*quake.Horizontal(s.Self, target)), keepAim)
+	move.Up = 0
+	probe := move
+	probe.Msec = max(100, move.Msec)
+	if !p.ware1GroundMoveClear(s, probe, movers) {
+		return cmd, false
+	}
+	p.routeKnown = false
+	p.World.Command.MoveSource = "bunk1_pool_landing_egress"
+	return move, true
+}
+
 func (p *Planner) planBunk1DeckJump(s quake.Snapshot, area int) bool {
 	var landing quake.Vec3
 	var runup, radius, minDistance, maxDistance float64
@@ -149,7 +257,7 @@ func (p *Planner) planBunk1DeckJump(s quake.Snapshot, area int) bool {
 		}
 		// The AAS landing intersects the corner brush. Land on the same
 		// ledge a few units farther south, where the full hull clears it.
-		landing = quake.Vec3{-1169, 1325, 88.125}
+		landing = bunk1PoolJumpLanding
 		runup, radius, motionMsec = 42, 3, 25
 		minDistance, maxDistance = 203, 214
 	case 2241:

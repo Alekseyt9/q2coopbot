@@ -249,15 +249,15 @@ func (p *Planner) bunk1RouteWithoutLift(s quake.Snapshot, goal quake.Vec3) ([]qu
 	g := p.World.Geometry
 	var walls []quake.Mover
 	var hatch quake.Mover
-	if p.bunk1ExplosiveCleared && g != nil {
+	if g != nil {
 		for _, entity := range g.Entities {
 			// These permanent campaign walls are absent from this AAS graph.
-			permanentWall := entity.Model == 8 || entity.Model == 9 ||
-				p.bunk1LavaBridgeCrossed && (entity.Model == 5 || entity.Model == 6) || p.bunk1PoolButtonPressed
+			permanentWall := p.bunk1ExplosiveCleared && (entity.Model == 8 || entity.Model == 9) ||
+				p.bunk1LavaBridgeCrossed && (entity.Model == 5 || entity.Model == 6) || p.bunk1PoolGateReady()
 			if permanentWall && entity.Class == "func_wall" && entity.TargetName == "" && entity.SpawnFlags&7 == 0 {
 				walls = append(walls, quake.Mover{Model: entity.Model, Origin: entity.Origin, Angles: entity.Angles})
 			}
-			if entity.Model == 27 && entity.Class == "func_door_rotating" && entity.TargetName == "t161" {
+			if p.bunk1ExplosiveCleared && entity.Model == 27 && entity.Class == "func_door_rotating" && entity.TargetName == "t161" {
 				hatch = quake.Mover{Model: entity.Model, Origin: entity.Origin, Angles: entity.Angles}
 			}
 		}

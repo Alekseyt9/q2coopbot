@@ -30,6 +30,33 @@ func TestBase2ClosedExitFlapClimbsBevel(t *testing.T) {
 	}
 }
 
+func TestBase2PoolRimUsesVerifiedWaterLanding(t *testing.T) {
+	const assets = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(assets + "/maps/base2.aas"); os.IsNotExist(err) {
+		t.Skip("requires base2 BSP/AAS")
+	}
+	g, err := quake.LoadMap(assets, "base2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nav, err := quake.LoadAAS(assets + "/maps/base2.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "base2", Self: quake.Vec3{-96, 90.375, 24.125}, Health: 27, Gravity: 800, OnGround: true,
+		Movers: []quake.Mover{{ID: 7, Model: 7, Solid: 31, SolidKnown: true},
+			{ID: 40, Model: 40, Solid: 31, SolidKnown: true, Origin: quake.Vec3{450, -958, -18}}}}
+	p := Planner{Nav: nav, goalPoint: quake.Vec3{-884, 96, -407.875}, campaignExitOverride: 38,
+		World: World{Geometry: &g, Goal: "reach_level_exit", Snapshot: s, Campaign: &CampaignDecision{Exit: &quake.MapExit{Model: 38}}}}
+	if !p.planBase2PoolWalkOff(s) || p.jump == nil || p.jump.expectedDamage != 0 ||
+		p.jump.landing != (quake.Vec3{-121, 90.375, -167.875}) {
+		t.Fatalf("want a verified damage-free route into the pool, got %+v", p.jump)
+	}
+	if base2PoolCushionsDrop(&g, s.Self) {
+		t.Fatal("the dry rim qualified for the water damage estimate")
+	}
+}
+
 func TestBase2LowerExitRejoinsFromBevel(t *testing.T) {
 	const assets = "../../workspace/runtime/q2go/baseq2"
 	if _, err := os.Stat(assets + "/maps/base2.aas"); os.IsNotExist(err) {
