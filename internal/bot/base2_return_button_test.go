@@ -1,6 +1,7 @@
 package bot
 
 import (
+	"os"
 	"testing"
 
 	"q2coopbot/internal/quake"
@@ -25,5 +26,24 @@ func TestApproachesBase2ReturnButtonUsesPlayerHull(t *testing.T) {
 				t.Fatalf("got %t, want %t", got, test.want)
 			}
 		})
+	}
+}
+
+func TestBase2ReturnButtonBrakesBeforeTurningBackAtEntrance(t *testing.T) {
+	root := os.Getenv("Q2_SEARCH_SCAN_ROOT")
+	if root == "" {
+		t.Skip("requires base2 BSP/AAS")
+	}
+	p := Planner{Campaign: true, CampaignRoute: []string{"base2", "base3"}}
+	s := quake.Snapshot{
+		Map: "base2", Frame: 2242, Health: 16, OnGround: true,
+		Self: quake.Vec3{793.5, 2292, -231.875}, SelfVelocity: quake.Vec3{-64, 0, 0},
+	}
+	p.update(s, root)
+	east := quake.UserCmd{Forward: 385, Msec: 100, Buttons: 1}
+	move, ok := p.avoidBase2ReturnButton(east)
+	step := predictCombatGroundStep(s, move)
+	if !ok || step == nil || step.Displacement[0] >= 0 || move.Buttons != east.Buttons || move.Yaw != east.Yaw {
+		t.Fatalf("entry correction = %+v, step = %+v, applied = %t", move, step, ok)
 	}
 }

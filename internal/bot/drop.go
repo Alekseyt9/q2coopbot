@@ -99,6 +99,10 @@ func (p *Planner) planWalkOff() bool {
 }
 
 func (p *Planner) planWalkOffRoute(r []quake.Waypoint) bool {
+	return p.planWalkOffRouteWithRisk(r, affordableDrop)
+}
+
+func (p *Planner) planWalkOffRouteWithRisk(r []quake.Waypoint, affordable func(int16, int) bool) bool {
 	s, g := p.World.Snapshot, p.World.Geometry
 	bridgeHealth := p.bunk1BridgeHealthDropRoute(s, r)
 	if (p.World.Goal != "follow_teammate" && p.World.Goal != "regroup_after_respawn" && p.World.Goal != "reach_level_exit" && !bridgeHealth) ||
@@ -176,7 +180,7 @@ func (p *Planner) planWalkOffRoute(r []quake.Waypoint) bool {
 		}
 		exitCrossing := p.affordableBase2FallExit(s, landing, damage)
 		if s.Self[2]-landing[2] < 24 || s.Self[2]-landing[2] > 320 ||
-			(!affordableDrop(s.Health, damage) && !p.affordableBunk1BridgeDrop(s, r, landing, damage) &&
+			(!affordable(s.Health, damage) && !p.affordableBunk1BridgeDrop(s, r, landing, damage) &&
 				!exitCrossing) {
 			continue
 		}

@@ -72,6 +72,9 @@ func (p *Planner) base2ShuttleStep(s quake.Snapshot, cmd quake.UserCmd) (quake.U
 	anchor := quake.Vec3{596, -1888, 24.125}
 	switch d.State {
 	case "release_base2_shuttle_doors":
+		if p.planBase2ShuttleLowerLedgeDrop(s) {
+			return p.jumpCommand(cmd)
+		}
 		if move, ok := p.leaveBase2ShuttleLedge(s, cmd); ok {
 			return move, true
 		}
@@ -134,6 +137,21 @@ func (p *Planner) base2ShuttleStep(s quake.Snapshot, cmd quake.UserCmd) (quake.U
 		break
 	}
 	return cmd, false
+}
+
+// Drop north from the isolated shelf to the connected lower corridor.
+func (p *Planner) planBase2ShuttleLowerLedgeDrop(s quake.Snapshot) bool {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if p.World.Navigation != "unreachable" || p.Nav == nil || p.jump != nil ||
+		x < 400 || x > 496 || y < -960 || y > -932 || math.Abs(z+103.875) > 2 {
+		return false
+	}
+	landing := quake.Vec3{x, -906, -167.875}
+	area := p.Nav.ExactAreaFor(landing)
+	return area > 0 && p.planWalkOffRoute([]quake.Waypoint{
+		{Kind: 7, ToArea: area, Position: s.Self},
+		{Kind: 7, ToArea: area, Position: landing},
+	})
 }
 
 // Combat can push the player onto the 16-unit lip under a low ceiling.

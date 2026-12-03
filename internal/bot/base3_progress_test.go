@@ -8,6 +8,30 @@ import (
 	"q2coopbot/internal/quake"
 )
 
+func TestBase3EastKeyShelfRejoinsCampaignRoute(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/base3.aas"); os.IsNotExist(err) {
+		t.Skip("requires base3 BSP/AAS")
+	}
+	g, err := quake.LoadMap(root, "base3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nav, err := quake.LoadAAS(root + "/maps/base3.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "base3", Self: quake.Vec3{855.5, -95.125, -231.875}, Health: 26, OnGround: true}
+	for _, goal := range []quake.Vec3{{-416, -312, -327.625}, {608, -160, -423.75}} {
+		p := Planner{Campaign: true, Nav: nav, routeKnown: true, goalPoint: goal,
+			World: World{Geometry: &g, Navigation: "unreachable", Campaign: &CampaignDecision{State: "collect_base3_blue_key"}}}
+		move, ok := p.rejoinBase3EastKeyShelf(s, quake.UserCmd{Msec: 100})
+		if !ok || move.Forward >= 0 || p.routeKnown || p.World.Command.MoveSource != "base3_east_key_shelf_rejoin" {
+			t.Fatalf("want a supported westward step and route refresh toward %v, got %+v (accepted=%t)", goal, move, ok)
+		}
+	}
+}
+
 func TestBase3KeyGateRejoinsUpperRamp(t *testing.T) {
 	const assets = "../../workspace/runtime/q2go/baseq2"
 	if _, err := os.Stat(assets + "/maps/base3.aas"); os.IsNotExist(err) {

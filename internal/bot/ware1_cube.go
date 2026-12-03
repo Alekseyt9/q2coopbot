@@ -11,6 +11,31 @@ func ware1CubeTrial(s quake.Snapshot) bool {
 	return s.Map == "ware1" && s.Teammate == nil && os.Getenv("Q2_WARE1_POWER_CUBE_ROUTE") == "1"
 }
 
+func (p *Planner) ware1ClearWestButtonCorner(s quake.Snapshot, cmd quake.UserCmd) quake.UserCmd {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	g := p.World.Geometry
+	if !ware1CubeTrial(s) || s.Health <= 0 || g == nil ||
+		x < -1728 || x > -1714 || y < -161 || y > -151 || z < 7 || z > 14 {
+		return cmd
+	}
+	// The angled lip next to button 109 can pin the air move against
+	// the north wall. Step west to the level landing before turning.
+	at := s.Self
+	at[0] -= 24
+	path := g.TracePlayerWithEntities(s.Self, at, s.Ducked, s.Movers, s.CollisionBodies)
+	below := at
+	below[2] -= 12
+	floor := g.TracePlayerWithEntities(at, below, s.Ducked, s.Movers, nil)
+	if !path.Valid || path.StartSolid || path.Fraction < 1 ||
+		!floor.Valid || floor.StartSolid || floor.Fraction == 1 || floor.Normal[2] < .7 ||
+		g.PlayerTouchesHazard(floor.End) {
+		return cmd
+	}
+	cmd.Up = min(cmd.Up, 0)
+	p.World.Command.MoveSource = "ware1_west_button_corner"
+	return worldMove(cmd, s, -1, 0, 115, true)
+}
+
 func (p *Planner) requestWarehouseLift(s quake.Snapshot, platform quake.Mover) bool {
 	buttonModel := 0
 	switch {
@@ -855,10 +880,10 @@ func (p *Planner) ware1LeaveShortcutLift(s quake.Snapshot, cmd quake.UserCmd) (q
 		}
 		at := quake.Vec3{box.Min[0] - 32, min(-464, max(-496, s.Self[1])), d.ProbeFrom[2]}
 		area := p.Nav.ExactAreaFor(at)
-		if area <= 0 || !p.planWalkOffRoute([]quake.Waypoint{
+		if area <= 0 || !p.planWalkOffRouteWithRisk([]quake.Waypoint{
 			{Kind: 7, ToArea: area, Position: s.Self},
 			{Kind: 7, ToArea: area, Position: at},
-		}) {
+		}, affordableWare1ExitDrop) {
 			return cmd, false
 		}
 		if !elevatorHullClear(p.jump.landing, box, mover.Origin) {

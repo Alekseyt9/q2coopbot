@@ -118,3 +118,82 @@ func TestWare1EastFloorRoutesToReleaseButton(t *testing.T) {
 		t.Fatalf("want to revisit the ladder without collecting the cubes again, got %v %t", goal, ok)
 	}
 }
+
+func TestWare1VentDropWithLowHealth(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/ware1.aas"); os.IsNotExist(err) {
+		t.Skip("requires ware1 BSP/AAS")
+	}
+	t.Setenv("Q2_WARE1_POWER_CUBE_ROUTE", "1")
+	g, err := quake.LoadMap(root, "ware1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "ware1", Health: 17, Gravity: 800, OnGround: true,
+		Ducked: true, Self: quake.Vec3{-95.25, -1456.75, -39.875}}
+	p := &Planner{World: World{Geometry: &g}, ware1Cubes: ware1CubeProgress{thirdCubePicked: true}}
+	move, ok := p.ware1VentGrill(s, quake.UserCmd{Msec: 100})
+	if !ok || move.Up >= 0 || move.Forward == 0 && move.Side == 0 {
+		t.Fatalf("want crouched movement across the edge at 17 health, got %+v %t", move, ok)
+	}
+	s.Health = 15
+	if _, ok := p.ware1VentGrill(s, quake.UserCmd{Msec: 100}); ok {
+		t.Fatal("attempted the drop without enough health for the landing")
+	}
+}
+
+func TestWare1ShortcutLiftDropWithLowHealth(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/ware1.aas"); os.IsNotExist(err) {
+		t.Skip("requires ware1 BSP/AAS")
+	}
+	t.Setenv("Q2_WARE1_POWER_CUBE_ROUTE", "1")
+	g, err := quake.LoadMap(root, "ware1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := quake.LoadAAS(root + "/maps/ware1.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "ware1", Health: 30, Gravity: 800, OnGround: true,
+		Self: quake.Vec3{-1229.25, -459.375, 88.125}, Movers: []quake.Mover{{Model: 99}}}
+	goal := quake.Vec3{-1456, -480, -103.875}
+	p := &Planner{Nav: n, World: World{Geometry: &g, Snapshot: s, Goal: "reach_level_exit"},
+		goalPoint: goal, campaignDependency: &CampaignDependency{DoorModel: 95, ButtonMoved: true, ProbeFrom: goal}}
+	_, ok := p.ware1LeaveShortcutLift(s, quake.UserCmd{Msec: 100})
+	if !ok || p.jump == nil || p.jump.landing[0] >= -1280 || p.jump.expectedDamage != 6 {
+		t.Fatalf("want a verified drop west of the lift at 30 health, got %+v %t", p.jump, ok)
+	}
+	p.jump = nil
+	s.Health = 15
+	p.World.Snapshot = s
+	if _, ok := p.ware1LeaveShortcutLift(s, quake.UserCmd{Msec: 100}); ok {
+		t.Fatal("attempted the lift drop without enough health for the landing")
+	}
+}
+
+func TestWare1ClearWestButtonCornerPreservesAim(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/ware1.aas"); os.IsNotExist(err) {
+		t.Skip("requires ware1 BSP/AAS")
+	}
+	t.Setenv("Q2_WARE1_POWER_CUBE_ROUTE", "1")
+	g, err := quake.LoadMap(root, "ware1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "ware1", Health: 100, Gravity: 800,
+		Self: quake.Vec3{-1719.5, -152.125, 10.75},
+		Movers: []quake.Mover{{Model: 109, Origin: quake.Vec3{10, 0, 0}, Solid: 31, SolidKnown: true}}}
+	p := &Planner{World: World{Geometry: &g}}
+	cmd := quake.UserCmd{Forward: 115, Up: 400, Pitch: 1500, Buttons: 1, Msec: 100}
+	move := p.ware1ClearWestButtonCorner(s, cmd)
+	if move.Forward >= 0 || move.Up != 0 || move.Yaw != cmd.Yaw || move.Pitch != cmd.Pitch || move.Buttons != cmd.Buttons {
+		t.Fatalf("want westward movement without interrupting aim or fire, got %+v", move)
+	}
+	s.Self[0] -= 28
+	if got := p.ware1ClearWestButtonCorner(s, cmd); got != cmd {
+		t.Fatalf("corner movement should end on the landing, got %+v", got)
+	}
+}

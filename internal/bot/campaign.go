@@ -295,6 +295,38 @@ func (p *Planner) campaignGoal(s quake.Snapshot) (quake.Vec3, bool) {
 		p.updateExitPreparation(s)
 		return goal, true
 	}
+	if !unitTravel && s.Map == "jail2" && destination == "jail3" {
+		if goal, state, ok := p.jail2BlueKeyGoal(s); ok {
+			d.State = state
+			return goal, true
+		}
+	}
+	if s.Map == "jail3" && destination == "security" {
+		// The trigger's center sits outside the accessible floor area.
+		if at, ok := p.campaignExitContact(*selected, s.Self); ok {
+			contact = &at
+		}
+	}
+	if !unitTravel && s.Map == "security" && destination == "mintro" && selected.Model == 15 {
+		if goal, state, ok := p.securityPreparationGoal(s); ok {
+			d.State = state
+			return goal, true
+		}
+		d.State = "approach_security_exit_deck"
+		return securityExitDeckApproach, true
+	}
+	if !unitTravel && s.Map == "mintro" && destination == "mine1" {
+		if s.Self[0] > -1330 && s.Self[0] < -1220 && s.Self[1] >= -130 && s.Self[2] >= 790 {
+			p.mintroStairsClimbed = true
+		}
+		if !p.mintroStairsClimbed {
+			d.State = "approach_mintro_stairs"
+			return mintroStairApproach, true
+		}
+		if at, ok := p.campaignExitContact(*selected, s.Self); ok {
+			contact = &at
+		}
+	}
 	p.updateExitPreparation(s)
 	if fallGoal != nil {
 		return *fallGoal, true

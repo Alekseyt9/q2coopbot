@@ -55,9 +55,15 @@ func (p *Planner) campaignOpenedRoute(s quake.Snapshot, goal quake.Vec3) ([]quak
 			// The AAS bridge reach can remain shortest even when the
 			// player is too injured to take the drop.
 			if detour, found := p.bunk1SafeBridgeDetour(s, goal, route); found {
+				if gallery, ok := p.bunk1UpperGalleryDetour(s, goal); ok {
+					return gallery, true
+				}
 				return detour, true
 			}
 		}
+		return route, true
+	}
+	if route, ok := p.bunk1UpperGalleryDetour(s, goal); ok {
 		return route, true
 	}
 	if route, ok := p.bunk1ForcefieldApproach(s); ok {

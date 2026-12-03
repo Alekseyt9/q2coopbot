@@ -28,7 +28,12 @@ func healthRecoveryUseful(s quake.Snapshot, item quake.Object) bool {
 }
 
 func (p *Planner) healthAllowed(at quake.Vec3, frame int) bool {
-	return frame >= p.healthBanned[at]
+	return frame >= p.healthBanned[at].until
+}
+
+type healthRetry struct {
+	until    int
+	failures int
 }
 
 // Ordinary baseq2 health is capped at 100. Don't spend a large kit on a
@@ -136,7 +141,7 @@ func (p *Planner) budgetHealthGoal(s quake.Snapshot, goal quake.Vec3) quake.Vec3
 	if s.Frame-p.healthAt < 25 && s.Frame-p.healthStarted < 100 {
 		return goal
 	}
-	p.abandonHealthGoal(goal, s.Frame)
+	p.abandonHealthGoal(s, goal)
 	if p.Campaign && p.World.Campaign != nil && p.World.Campaign.Exit != nil {
 		if exit, ok := p.campaignGoal(s); ok {
 			p.World.Goal = "reach_level_exit"
@@ -150,13 +155,22 @@ func (p *Planner) budgetHealthGoal(s quake.Snapshot, goal quake.Vec3) quake.Vec3
 	return goal
 }
 
-func (p *Planner) abandonHealthGoal(goal quake.Vec3, frame int) {
+func (p *Planner) abandonHealthGoal(s quake.Snapshot, goal quake.Vec3) {
 	if p.healthBanned == nil {
-		p.healthBanned = map[quake.Vec3]int{}
+		p.healthBanned = map[quake.Vec3]healthRetry{}
 	}
 	origin := goal
 	origin[2] -= 9.125
-	p.healthBanned[origin] = frame + 150
+	retry := p.healthBanned[origin]
+	delay := 150
+	if p.Campaign && s.Map == "bunk1" && s.Teammate == nil && p.campaignDestination == "ware1" && s.Health >= 20 {
+		// An unreachable kit can come back into range every lap. Give
+		// the exit or a different kit more time after repeat failures.
+		delay <<= retry.failures
+		retry.failures = min(retry.failures+1, 2)
+	}
+	retry.until = s.Frame + delay
+	p.healthBanned[origin] = retry
 	p.healthActive = false
 	p.routeKnown = false
 }

@@ -21,7 +21,7 @@ func (p *Planner) avoidBase2ReturnButton(cmd quake.UserCmd) (quake.UserCmd, bool
 		return cmd, false
 	}
 	bounds, ok := w.Geometry.TouchBounds(button)
-	if !ok || s.Self[0] < bounds.Min[0]-72 ||
+	if !ok || s.Self[0] < bounds.Min[0]-128 ||
 		s.Self[1] < bounds.Min[1]-52 || s.Self[1] > bounds.Max[1]+52 ||
 		s.Self[2]+32 < bounds.Min[2] || s.Self[2]-24 > bounds.Max[2] {
 		return cmd, false
@@ -51,7 +51,11 @@ func (p *Planner) avoidBase2ReturnButton(cmd quake.UserCmd) (quake.UserCmd, bool
 			projected[1] += step.Velocity[1] / speed * coast.NeutralStopDistance
 		}
 	}
-	if !approachesBase2ReturnButton(s.Self, projected, bounds) {
+	// A replan just west of the entry platform can aim back through its
+	// first waypoints. Keep moving away while still in the button lane.
+	towardEntrance := s.Self[0] >= bounds.Min[0]-124 && projected[0] > 0 &&
+		s.Self[1] >= bounds.Min[1]-16 && s.Self[1] <= bounds.Max[1]+16
+	if !towardEntrance && !approachesBase2ReturnButton(s.Self, projected, bounds) {
 		return cmd, false
 	}
 	for _, lateral := range [...]float64{0, -0.5, 0.5} {

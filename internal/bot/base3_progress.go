@@ -479,6 +479,31 @@ func (p *Planner) rejoinBase3KeyDeck(s quake.Snapshot, cmd quake.UserCmd) (quake
 	return move, true
 }
 
+func (p *Planner) rejoinBase3EastKeyShelf(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	d, g := p.World.Campaign, p.World.Geometry
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "base3" || !p.campaignActive(s) || d == nil || d.State != "collect_base3_blue_key" ||
+		p.World.Navigation != "unreachable" || !s.OnGround || s.Health <= 0 ||
+		p.Nav == nil || g == nil || p.jump != nil || p.elevator != nil || campaignConfirmedThreat(s) ||
+		x < 848 || x > 860 || y < -118 || y > -57 || math.Abs(z+231.875) > 2 {
+		return cmd, false
+	}
+	// This strip has an AAS area without a route onward. A short step
+	// west stays on the same floor and rejoins the connected gallery.
+	target := quake.Vec3{x - 20, y, z}
+	if area := p.Nav.ExactAreaFor(target); area != 1851 {
+		return cmd, false
+	}
+	if route, ok := p.Nav.Route(target, p.goalPoint); !ok || len(route) == 0 {
+		return cmd, false
+	}
+	move, ok := p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, "base3_east_key_shelf_rejoin", 100)
+	if ok {
+		p.routeKnown = false
+	}
+	return move, ok
+}
+
 // The AAS exit marker for lift 37 is above the walkable deck. Confirm the
 // actual deck contact and replace the old ride with a route from that floor.
 func (p *Planner) base3KeyLiftLandingRoute(s quake.Snapshot, ride *elevatorRide) ([]quake.Waypoint, bool) {

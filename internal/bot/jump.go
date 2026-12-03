@@ -57,6 +57,10 @@ func (p *Planner) planVerifiedJump(maxRise float64) bool {
 }
 
 func (p *Planner) planJumpAlongRoute(maxRise float64, route []quake.Waypoint, goal quake.Vec3, runupDistance, doorProbeStep float64) bool {
+	return p.planJumpAlongRouteWithDrop(maxRise, 64, route, goal, runupDistance, doorProbeStep)
+}
+
+func (p *Planner) planJumpAlongRouteWithDrop(maxRise, maxDrop float64, route []quake.Waypoint, goal quake.Vec3, runupDistance, doorProbeStep float64) bool {
 	s := p.World.Snapshot
 	if (p.World.Goal != "follow_teammate" && p.World.Goal != "regroup_after_respawn" && p.World.Goal != "reach_level_exit") || !s.OnGround || s.Health <= 0 || p.button != nil || p.elevator != nil {
 		return false
@@ -147,7 +151,11 @@ func (p *Planner) planJumpAlongRoute(maxRise float64, route []quake.Waypoint, go
 		if base1Rise {
 			minimumDistance = 8
 		}
-		if d < minimumDistance || d > 180 || landing[2]-s.Self[2] > maxRise || landing[2]-s.Self[2] < -64 {
+		height := landing[2] - s.Self[2]
+		if d < minimumDistance || d > 180 || height > maxRise || height < -maxDrop {
+			continue
+		}
+		if height < -64 && estimatedDropDamage(-height, 270, s.Gravity) != 0 {
 			continue
 		}
 		if !g.PlayerMoveClear(landing, landing) {

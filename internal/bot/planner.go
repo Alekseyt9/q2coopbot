@@ -5,6 +5,7 @@ import (
 	"log"
 	"math"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -63,6 +64,7 @@ type Planner struct {
 	ware1Cubes                ware1CubeProgress
 	bunk1Warehouse            bunk1WarehouseProgress
 	ware2Power                ware2PowerProgress
+	mintroStairsClimbed       bool
 	bunk1AvoidLift            bool
 	bunk1ExplosiveCleared     bool
 	bunk1ForcefieldCleared    bool
@@ -105,7 +107,7 @@ type Planner struct {
 	healthActive              bool
 	healthTarget, healthLast  quake.Vec3
 	healthAt                  int
-	healthBanned              map[quake.Vec3]int
+	healthBanned              map[quake.Vec3]healthRetry
 	deathFrame                int
 	jump                      *jumpFlight
 	TestDisableProbe          bool
@@ -269,6 +271,7 @@ func (p *Planner) setMap(name, root string) {
 	p.ware1Cubes = ware1CubeProgress{}
 	p.bunk1Warehouse = bunk1WarehouseProgress{}
 	p.ware2Power = ware2PowerProgress{}
+	p.mintroStairsClimbed = false
 	p.bunk1AvoidLift = false
 	p.bunk1ExplosiveCleared = false
 	p.bunk1ForcefieldCleared = false
@@ -370,6 +373,14 @@ func (p *Planner) setMap(name, root string) {
 }
 func (p *Planner) update(s quake.Snapshot, root string) {
 	p.setMap(s.Map, root)
+	if p.campaignActive(s) {
+		// Insane prisoners use monster models but the game treats them as
+		// noncombatants. Their collision bodies still constrain movement.
+		isPrisoner := func(e quake.Object) bool { return e.Class == "monster_insane" }
+		if slices.ContainsFunc(s.Enemies, isPrisoner) {
+			s.Enemies = slices.DeleteFunc(slices.Clone(s.Enemies), isPrisoner)
+		}
+	}
 	p.World.ResourceYield = nil
 	p.World.ResourceRisk = nil
 	p.observeResources(s)
@@ -414,6 +425,7 @@ func (p *Planner) update(s quake.Snapshot, root string) {
 		p.routeKnown = false
 	}
 	if previous.Frame > 0 && previous.Health <= 0 && s.Health > 0 {
+		p.mintroStairsClimbed = false
 		p.deathFrame = 0
 		p.bridgeLink = nil
 		p.routeKnown = false
@@ -624,6 +636,13 @@ func (p *Planner) update(s quake.Snapshot, root string) {
 	}
 	p.lastObserved = s.Self
 	p.observed = true
+	if campaign && p.World.Goal == "reach_level_exit" && p.elevator != nil {
+		if route, landed := p.securityUpperLiftLandingRoute(s, p.elevator); landed {
+			p.completeElevator(quake.UserCmd{}, p.elevator, s)
+			p.route, p.routeOK, p.routeIndex = route, true, 0
+			p.routeAt = now
+		}
+	}
 	goalChanged := p.elevator == nil && (quake.Horizontal(goal, p.target) > 80 || math.Abs(goal[2]-p.target[2]) > 32)
 	if p.elevator != nil && teleported {
 		p.elevator = nil
@@ -888,6 +907,9 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	if move, active := p.ware1TrackJumpCommand(s, cmd); active {
 		return move
 	}
+	if move, active := p.ware2CargoStairWalk(s, cmd); active {
+		return move
+	}
 	p.planBunk1EastShelfWalkOff(s)
 	if flight, active := p.jumpCommand(cmd); active {
 		return flight
@@ -923,6 +945,14 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	}
 	if p.button == nil {
 		p.button = p.bunk1ForcefieldButton(s)
+	}
+	if s.Map == "mintro" {
+		if p.button != nil && p.button.buttonModel == 33 && mintroStairsReady(s) {
+			p.button = nil
+		}
+		if p.button == nil {
+			p.button = p.mintroStairButton(s)
+		}
 	}
 	p.applyButtonTask(s)
 	if shot, active := p.buttonShotCommand(s, prev, cmd); active {
@@ -1052,6 +1082,9 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	if move, ok := p.rejoinBase3KeyDeck(s, cmd); ok {
 		return move
 	}
+	if move, ok := p.rejoinBase3EastKeyShelf(s, cmd); ok {
+		return move
+	}
 	if move, ok := p.leaveBase3KeyPlatform(s, cmd); ok {
 		return move
 	}
@@ -1074,6 +1107,21 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 		return move
 	}
 	if move, ok := p.stepBase2ExitFlap(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.jail1StepOverEntryDoor(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.jail2BlueKeyRamp(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.jail3GalleryCorner(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.securityExitDeckWalk(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.mintroStairWalk(s, cmd); ok {
 		return move
 	}
 	if move, ok := p.rejoinBase2LowerExit(s, cmd); ok {
@@ -1136,7 +1184,10 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	if move, ok := p.ware1ReturnStairs(s, cmd); ok {
 		return move
 	}
-	if move, ok := p.ware2NorthStairsMove(s, cmd); ok {
+	if move, ok := p.ware2NorthStairsMove(s, cmd, false); ok {
+		return move
+	}
+	if move, ok := p.ware2SouthRampMove(s, cmd, false); ok {
 		return move
 	}
 	if move, ok := p.ware2CargoDescent(s, cmd); ok {
@@ -1151,7 +1202,8 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	if move, ok := p.bunk1TrainDismount(s, cmd); ok {
 		return move
 	}
-	if p.planBase2PoolWalkOff(s) || p.planWalkOff() || p.planBunk1GalleryWalkOff(s) || p.planNearbyWalkOff() {
+	if p.planBase2PoolWalkOff(s) || p.planBunk1SouthShelfJump(s) || p.planWalkOff() ||
+		p.planBunk1GalleryWalkOff(s) || p.planNearbyWalkOff() {
 		flight, _ := p.jumpCommand(quake.UserCmd{Yaw: cmd.Yaw})
 		return flight
 	}
@@ -1274,7 +1326,8 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	}
 	base2StairCorner := math.Abs(s.Self[0]+240) < 1 && s.Self[1] >= 558 && s.Self[1] <= 561 &&
 		math.Abs(s.Self[2]+147.875) < 1 && dy > 0
-	if (hazard == "static_hull_blocked" || base2StairCorner) && s.Map == "base2" && p.campaignDestination == "base3" && s.OnGround &&
+	if (hazard == "static_hull_blocked" || base2StairCorner) && s.Map == "base2" &&
+		(p.campaignDestination == "base3" || p.campaignDestination == "bunk1") && s.OnGround &&
 		len(p.World.Route) > 0 && p.World.Route[0].ToArea == 1630 && p.World.Route[0].Kind == 2 &&
 		quake.Horizontal(s.Self, target) < 32 && target[2]-s.Self[2] > 1 && target[2]-s.Self[2] <= 18 {
 		move := worldMove(cmd, s, dx, dy, 80, cmd.Buttons&1 != 0)

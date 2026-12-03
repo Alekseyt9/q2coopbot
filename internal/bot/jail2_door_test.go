@@ -66,3 +66,93 @@ func TestJail2CapturedDoorApproach(t *testing.T) {
 		})
 	}
 }
+
+func TestJail2LeavesReturnLiftTowardDetention(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/jail2.aas"); os.IsNotExist(err) {
+		t.Skip("requires jail2 BSP/AAS")
+	}
+	g, err := quake.LoadMap(root, "jail2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "jail2", Self: quake.Vec3{40.375, -1539.125, 94.125},
+		SelfVelocity: quake.Vec3{151.625, 258.875, 0}, OnGround: true, Health: 76,
+		Movers: []quake.Mover{{Model: 61, Origin: quake.Vec3{0, 0, -402}, Solid: 31, SolidKnown: true}}}
+	p := &Planner{campaignDestination: "jail3", World: World{Geometry: &g}}
+	cmd := quake.UserCmd{Forward: 200, Buttons: 1, Yaw: -8450, Pitch: 450, Msec: 100}
+	move := p.leaveJail2ReturnLift(s, cmd)
+	step := predictCombatGroundStep(s, move)
+	if step == nil || step.Displacement[0] >= 0 || move.Buttons != cmd.Buttons || move.Yaw != cmd.Yaw || move.Pitch != cmd.Pitch {
+		t.Fatalf("want westward movement without interrupting combat, got %+v and %+v", move, step)
+	}
+	s.Movers[0].Origin[2] = -382
+	if got := p.leaveJail2ReturnLift(s, cmd); got != cmd {
+		t.Fatalf("blocked movement when the lift was above the lower stop: %+v", got)
+	}
+}
+
+func TestJail2CampaignGetsBlueKeyBeforeApproachingExit(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/jail2.aas"); os.IsNotExist(err) {
+		t.Skip("requires jail2 BSP/AAS")
+	}
+	g, err := quake.LoadMap(root, "jail2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := quake.LoadAAS(root + "/maps/jail2.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "jail2", Self: quake.Vec3{68, -288.125, 16.125},
+		Health: 100, InventoryKnown: true, OnGround: true,
+		Movers: []quake.Mover{{Model: 49, Solid: 31, SolidKnown: true}, {Model: 50, Solid: 31, SolidKnown: true}}}
+	p := &Planner{Campaign: true, CampaignRoute: []string{"jail2", "jail3"}, Nav: n, World: World{Geometry: &g}}
+	goal, ok := p.campaignGoal(s)
+	if !ok || p.World.Campaign.State != "collect_jail2_blue_key" || goal != (quake.Vec3{-868, -672, -223.875}) {
+		t.Fatalf("want blue key pickup, got %v %t %+v", goal, ok, p.World.Campaign)
+	}
+	s.Inventory = []quake.InventoryItem{{Name: "Blue Key", Count: 1}}
+	if goal, ok = p.campaignGoal(s); !ok || p.World.Campaign.State != "unlock_jail2_blue_doors" || goal[1] >= -272 {
+		t.Fatalf("want south contact with the key trigger, got %v %t %+v", goal, ok, p.World.Campaign)
+	}
+	s.Inventory = nil
+	s.Movers[0].Origin[0], s.Movers[1].Origin[0] = 98, -98
+	if _, ok = p.campaignGoal(s); !ok || p.World.Campaign.State != "approach_exit" {
+		t.Fatalf("opening the two doors should resume the exit route, got %+v", p.World.Campaign)
+	}
+	s.Movers = nil
+	if _, ok = p.campaignGoal(s); !ok || p.World.Campaign.State != "approach_exit" {
+		t.Fatal("leaving the open doors behind should not restart key collection")
+	}
+}
+
+func TestJail2BlueKeyRampRecoversBothApproaches(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/jail2.aas"); os.IsNotExist(err) {
+		t.Skip("requires jail2 BSP/AAS")
+	}
+	g, err := quake.LoadMap(root, "jail2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, trial := range []struct {
+		state string
+		self  quake.Vec3
+	}{
+		{"collect_jail2_blue_key", quake.Vec3{-60.75, -602.25, -327.875}},
+		{"unlock_jail2_blue_doors", quake.Vec3{-60.75, -602.25, -327.875}},
+		{"collect_jail2_blue_key", quake.Vec3{-191.875, -509.625, -39.875}},
+		{"collect_jail2_blue_key", quake.Vec3{-778.625, -760.25, -119.875}},
+		{"unlock_jail2_blue_doors", quake.Vec3{-1395.875, -530.375, -248.875}},
+	} {
+		s := quake.Snapshot{Map: "jail2", Self: trial.self, Health: 87, Gravity: 800, OnGround: true}
+		p := &Planner{World: World{Geometry: &g, Goal: "reach_level_exit", Campaign: &CampaignDecision{State: trial.state}}}
+		p.World.Route = []quake.Waypoint{{Position: quake.Vec3{-207, -512, -39.875}, Kind: 2}}
+		move, ok := p.jail2BlueKeyRamp(s, quake.UserCmd{Msec: 100})
+		if !ok || move.Forward == 0 || move.Up != 0 {
+			t.Fatalf("%s: want a supported ground step along the ramp, got %+v %t", trial.state, move, ok)
+		}
+	}
+}

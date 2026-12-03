@@ -27,7 +27,7 @@ func TestBase2FallExitFromObservedFlapRim(t *testing.T) {
 			{Model: 47, Origin: quake.Vec3{-888, 180, -156}, Angles: quake.Vec3{0, 0, 270}, Solid: 31, SolidKnown: true},
 			{Model: 48, Origin: quake.Vec3{-888, 12, -156}, Angles: quake.Vec3{0, 0, 90}, Solid: 31, SolidKnown: true},
 		}}
-	exit := quake.MapExit{Model: 38, Min: quake.Vec3{-952, 32, -272}, Max: quake.Vec3{-816, 160, -256}}
+	exit := quake.MapExit{Model: 38, Destination: "base3$base2a", Min: quake.Vec3{-952, 32, -272}, Max: quake.Vec3{-816, 160, -256}}
 	p := Planner{Nav: nav, campaignExitOverride: 38, goalPoint: quake.Vec3{-884, 96, -407.875}, World: World{
 		Geometry: &g, Goal: "reach_level_exit", Snapshot: s, Campaign: &CampaignDecision{Exit: &exit}}}
 	route, ok := nav.Route(s.Self, p.goalPoint)
@@ -38,6 +38,19 @@ func TestBase2FallExitFromObservedFlapRim(t *testing.T) {
 	p.World.Snapshot.Movers[0].Angles[2] = 0
 	if p.planWalkOffRoute(route) {
 		t.Fatal("accepted the descent while the flap was closed")
+	}
+
+	s.Health, s.Self = 4, quake.Vec3{-881.625, 142.375, -127.875}
+	s.Movers[0].Angles[2] = 270
+	p.World.Snapshot = s
+	route, ok = nav.Route(s.Self, p.goalPoint)
+	if !ok || !p.planWalkOffRoute(route) || p.jump == nil {
+		t.Fatal("bot with low health could not enter the verified exit column")
+	}
+	p.jump = nil
+	p.World.Snapshot.Movers[0].Angles[2] = 0
+	if p.planWalkOffRoute(route) {
+		t.Fatal("accepted a low-health descent with a closed flap")
 	}
 
 	p.World.Snapshot = quake.Snapshot{

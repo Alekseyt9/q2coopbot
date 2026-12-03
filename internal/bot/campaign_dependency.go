@@ -154,6 +154,12 @@ func (p *Planner) campaignDependencyGoal(s quake.Snapshot) (quake.Vec3, bool, bo
 			d = p.bunk1RouteButtonDependency(s)
 		}
 		if d == nil {
+			d = p.ware2UpperExitDependency(s)
+		}
+		if d == nil {
+			d = p.ware2ExitStairsDependency(s)
+		}
+		if d == nil {
 			return quake.Vec3{}, false, false
 		}
 		p.campaignDependency = d
@@ -162,7 +168,9 @@ func (p *Planner) campaignDependencyGoal(s quake.Snapshot) (quake.Vec3, bool, bo
 	explosiveCleared := d.DoorModel == 93 && confirmBunk1SolidGone(s, d)
 	forcefieldCleared := d.DoorModel == 139 && bunk1ReturnEnabled() && confirmBunk1SolidGone(s, d)
 	routeButtonActivated := p.bunk1RouteButtonConfirmed(s, d)
-	if p.confirmBunk1DoorPair(s, d) || p.confirmWare1ReturnDoors(s, d) || explosiveCleared || forcefieldCleared || routeButtonActivated {
+	if p.confirmBunk1DoorPair(s, d) || p.confirmWare1ReturnDoors(s, d) ||
+		explosiveCleared || forcefieldCleared || routeButtonActivated ||
+		ware2UpperExitCleared(s, d) || ware2ExitStairsReady(s, d) {
 		p.bunk1ExplosiveCleared = p.bunk1ExplosiveCleared || explosiveCleared
 		p.bunk1CrateLiftOpened = p.bunk1CrateLiftOpened || routeButtonActivated && d.DoorModel == 63
 		p.bunk1DescentDoorOpened = p.bunk1DescentDoorOpened || routeButtonActivated && d.DoorModel == 66
@@ -187,7 +195,7 @@ func (p *Planner) campaignDependencyGoal(s quake.Snapshot) (quake.Vec3, bool, bo
 		if bunk1Return && d.DoorModel == 99 && mover.Model == 99 && mover.Origin[1] > -247 {
 			continue
 		}
-		if !returnLift && !poolLift && !routeButton && !ware1ReturnDoorPair(s, d) &&
+		if !returnLift && !poolLift && !routeButton && !ware1ReturnDoorPair(s, d) && !ware2ExitStairsTask(s, d) &&
 			mover.Model == d.DoorModel && quake.Distance(mover.Origin, d.initial) > 1 && p.campaignDependencyPassable(s, d, mover) {
 			if ware1CubeTrial(s) && d.DoorModel == 53 && d.Activation.Trigger.Model == 51 {
 				p.ware1Cubes.floorDoorActivated = true
@@ -243,6 +251,16 @@ func (p *Planner) campaignDependencyGoal(s quake.Snapshot) (quake.Vec3, bool, bo
 			}
 		}
 		if d.ButtonMoved {
+			// The ware2 button starts a timed explosion at the wall.
+			// Stay by the distant console until its sequence finishes.
+			if ware2UpperExitBlastPending(s, d) {
+				p.World.Campaign.State = "wait_for_ware2_exit_blast"
+				return d.Goal, true, true
+			}
+			if ware2ExitStairsTask(s, d) {
+				p.World.Campaign.State = "wait_for_ware2_exit_stairs"
+				return d.Goal, true, true
+			}
 			if p.bunk1ButtonEffectWait(s) != "" {
 				return s.Self, true, true
 			}

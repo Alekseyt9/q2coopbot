@@ -189,8 +189,7 @@ func (p *Planner) campaignFallContact(exit quake.MapExit) (quake.Vec3, bool) {
 }
 
 // The open base2 exit changes maps while the bot is still above the floor.
-// Discount impact risk only inside the trigger column and reserve enough
-// health to survive the full landing if the trigger is missed.
+// Discount impact risk only inside the trigger column with both flaps open.
 func (p *Planner) affordableBase2FallExit(s quake.Snapshot, landing quake.Vec3, landingDamage int) bool {
 	if s.Map != "base2" || p.campaignExitOverride != 38 || p.World.Campaign == nil ||
 		p.World.Campaign.Exit == nil || p.World.Campaign.Exit.Model != 38 {
@@ -211,7 +210,28 @@ func (p *Planner) affordableBase2FallExit(s quake.Snapshot, landing quake.Vec3, 
 		northOpen = northOpen || mover.Model == 47 && mover.Angles == (quake.Vec3{0, 0, 270})
 		southOpen = southOpen || mover.Model == 48 && mover.Angles == (quake.Vec3{0, 0, 90})
 	}
-	return northOpen && southOpen && base2ExitRiskAcceptable(s, s.Self[2], exit.Min[2], landingDamage)
+	if !northOpen || !southOpen {
+		return false
+	}
+	if base2ExitRiskAcceptable(s, s.Self[2], exit.Min[2], landingDamage) {
+		return true
+	}
+	// At the rim, a short walk into the original trigger can end the
+	// level in midair. Require the entire nearby column to be clear.
+	g := p.World.Geometry
+	if exit.Destination != "base3$base2a" || !g.MovementComplete() ||
+		quake.Horizontal(s.Self, landing) > 52 ||
+		quake.Horizontal(s.SelfVelocity, quake.Vec3{}) > 24 {
+		return false
+	}
+	above, through := landing, landing
+	above[2], through[2] = s.Self[2], exit.Min[2]
+	entry := g.TracePlayerWithEntities(s.Self, above, false, s.Movers, s.CollisionBodies)
+	column := g.TracePlayerWithEntities(above, through, false, s.Movers, s.CollisionBodies)
+	return entry.Valid && !entry.StartSolid && entry.Fraction == 1 &&
+		column.Valid && !column.StartSolid && column.Fraction == 1 &&
+		!g.LaserMoveHazard(s.Self, above) && !g.LaserMoveHazard(above, through) &&
+		!g.PlayerTouchesHazard(through)
 }
 
 func base2ExitRiskAcceptable(s quake.Snapshot, startHeight, triggerDepth float64, landingDamage int) bool {

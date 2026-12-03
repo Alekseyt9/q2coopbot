@@ -154,6 +154,53 @@ func TestBase2QuietTravelAppliesOnTheWayToBase3AndToTheShuttle(t *testing.T) {
 	}
 }
 
+func TestJail1ExitTravelWhenEnemiesAreBehindWalls(t *testing.T) {
+	clear := false
+	w := World{
+		Campaign: &CampaignDecision{State: "approach_exit"}, Goal: "reach_level_exit", Navigation: "ready",
+		Snapshot: quake.Snapshot{Map: "jail1", Frame: 100, Health: 64,
+			Self: quake.Vec3{-324.625, -3171.125, 88.125},
+			Enemies: []quake.Object{{Origin: quake.Vec3{63.875, -3063.25, 88}, ClearShot: &clear}}},
+	}
+	var gate campaignQuietTravel
+	for frame := 100; frame <= 108; frame++ {
+		w.Snapshot.Frame = frame
+		if got := gate.ready(w, 1); got != (frame == 108) {
+			t.Fatalf("frame %d: quiet travel %t", frame, got)
+		}
+	}
+	clear = true
+	w.Snapshot.Frame++
+	if gate.ready(w, 1) {
+		t.Fatal("navigation kept control after the enemy became visible")
+	}
+}
+
+func TestJail2KeyNavigationResumesWhenTankIsOccluded(t *testing.T) {
+	clear := true
+	w := World{
+		Campaign: &CampaignDecision{State: "collect_jail2_blue_key"}, Goal: "reach_level_exit", Navigation: "ready",
+		Snapshot: quake.Snapshot{Map: "jail2", Frame: 100, Health: 76,
+			Enemies: []quake.Object{{Class: "monster_tank", Origin: quake.Vec3{240, 0, 0}, ClearShot: &clear}}},
+	}
+	var gate campaignQuietTravel
+	if gate.ready(w, 1) {
+		t.Fatal("an exposed tank should keep combat in control")
+	}
+	clear = false
+	for frame := 101; frame <= 108; frame++ {
+		w.Snapshot.Frame = frame
+		if got := gate.ready(w, 1); got != (frame == 108) {
+			t.Fatalf("frame %d: quiet travel %t", frame, got)
+		}
+	}
+	w.Campaign.State = "unlock_jail2_blue_doors"
+	w.Snapshot.Frame++
+	if !gate.ready(w, 1) {
+		t.Fatal("want to approach the key trigger while the tank is occluded")
+	}
+}
+
 func TestBunk1CombatPressureFallsBackOnlyAfterSustainedLoss(t *testing.T) {
 	t.Setenv("Q2_BUNK1_COMBAT_FIRST", "1")
 	t.Setenv("Q2_BUNK1_COMBAT_ADAPTIVE", "1")

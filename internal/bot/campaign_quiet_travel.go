@@ -113,6 +113,12 @@ func campaignOcclusionTravel(w World) bool {
 			w.Campaign.State == "clear_base3_key_lasers" ||
 			w.Campaign.Dependency != nil && w.Campaign.Dependency.Activation.Trigger.Model == 45
 	}
+	if s.Map == "jail1" {
+		return w.Campaign.State == "approach_exit"
+	}
+	if s.Map == "jail2" {
+		return w.Campaign.State == "collect_jail2_blue_key" || w.Campaign.State == "unlock_jail2_blue_doors"
+	}
 	if s.Map != "base2" || w.Campaign.Exit == nil {
 		return false
 	}
@@ -149,7 +155,7 @@ type campaignQuietTravel struct {
 func (g *campaignQuietTravel) ready(w World, life int) bool {
 	s := w.Snapshot
 	requireClearShot := bunk1CombatFirstTrial(s) || ware1CubeTrial(s) || s.Map == "ware2" ||
-		s.Map == "base3" && campaignOcclusionTravel(w)
+		s.Map != "base2" && campaignOcclusionTravel(w)
 	if w.Campaign == nil || s.Teammate != nil || s.Health <= 0 ||
 		(s.Map != "base1" && s.Map != "base2" && !requireClearShot) {
 		*g = campaignQuietTravel{}

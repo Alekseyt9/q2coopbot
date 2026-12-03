@@ -1202,11 +1202,28 @@ func (c *Client) run(ctx context.Context) error {
 			}
 			if c.combatControl.campaignEvaluation {
 				if !safetyStop && !holdPosition && !c.idle {
+					cmd = c.planner.leaveJail2ReturnLift(c.planner.World.Snapshot, cmd)
+					cmd = c.planner.ware1ClearWestButtonCorner(c.planner.World.Snapshot, cmd)
 					cmd = c.planner.ware1TrackEdgeBrake(c.planner.World.Snapshot, cmd)
 					if move, ok := c.planner.ware1LeaveLoweredHatch(c.planner.World.Snapshot, cmd); ok {
 						cmd = move
 					}
 					if directCombat {
+						if move, ok := c.planner.ware2ConsoleCombatMove(c.planner.World.Snapshot, cmd); ok {
+							cmd = move
+						}
+						if move, ok := c.planner.ware2SouthRampMove(c.planner.World.Snapshot, cmd, true); ok {
+							cmd = move
+						}
+						if move, ok := c.planner.ware2NorthStairsMove(c.planner.World.Snapshot, cmd, true); ok {
+							cmd = move
+						}
+						if move, ok := c.planner.securityUpperCorridorCombatMove(c.planner.World.Snapshot, cmd); ok {
+							cmd = move
+						}
+						if move, ok := c.planner.jail1StepOverEntryDoor(c.planner.World.Snapshot, cmd); ok {
+							cmd = move
+						}
 						cmd = c.planner.avoidBase2ReturnLift(c.planner.World.Snapshot, cmd)
 						cmd = c.planner.base2ShuttleCombatStep(c.planner.World.Snapshot, cmd)
 						cmd = c.planner.base3KeyRouteCombatStep(c.planner.World.Snapshot, cmd)
@@ -1268,6 +1285,7 @@ func (c *Client) run(ctx context.Context) error {
 				}
 				cmd = c.planner.guardBunk1ExplosiveShot(c.planner.World.Snapshot, cmd)
 				cmd = c.planner.guardBunk1DelayedBarrelShot(c.planner.World.Snapshot, cmd)
+				cmd = c.planner.guardJail3ReturnExit(c.planner.World.Snapshot, cmd)
 			}
 			snapshot := c.planner.World.Snapshot
 			const pmFreeze, buttonAny = 4, 128

@@ -130,3 +130,23 @@ func TestHealthTargetSurvivesAcquisitionBoundary(t *testing.T) {
 		t.Fatal("disappeared pickup retained")
 	}
 }
+
+func TestBunk1DelaysRepeatedlyUnreachableHealth(t *testing.T) {
+	p := &Planner{Campaign: true, campaignDestination: "ware1"}
+	s := quake.Snapshot{Map: "bunk1", Frame: 100, Health: 31}
+	kit := quake.Vec3{-1472, 760, 15}
+	other := quake.Vec3{-1376, 840, 15}
+	for _, delay := range []int{150, 300, 600, 600} {
+		p.abandonHealthGoal(s, healthStand(kit))
+		if p.healthAllowed(kit, s.Frame+delay-1) || !p.healthAllowed(kit, s.Frame+delay) ||
+			!p.healthAllowed(other, s.Frame) {
+			t.Fatalf("want only the failed kit delayed by %d frames", delay)
+		}
+		s.Frame += delay
+	}
+	s.Health = 15
+	p.abandonHealthGoal(s, healthStand(kit))
+	if !p.healthAllowed(kit, s.Frame+150) {
+		t.Fatal("critical health should keep the shorter retry interval")
+	}
+}

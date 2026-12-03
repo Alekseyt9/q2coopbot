@@ -34,3 +34,8 @@ func affordableDrop(health int16, damage int) bool {
 	}
 	return damage <= 20 && damage <= int(health)/3 && int(health)-damage >= 25
 }
+
+// The mandatory ware1 drops have verified landings and small expected damage.
+func affordableWare1ExitDrop(health int16, damage int) bool {
+	return affordableDrop(health, damage) || (damage >= 0 && damage <= 8 && int(health)-damage >= 10)
+}

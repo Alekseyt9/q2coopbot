@@ -28,3 +28,39 @@ func (p *Planner) directCrouchRoute(s quake.Snapshot, goal quake.Vec3) ([]quake.
 	}
 	return []quake.Waypoint{{Position: goal, Kind: 2}}, true
 }
+
+func (p *Planner) jail1StepOverEntryDoor(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "jail1" || s.Teammate != nil || p.campaignDestination != "jail2" ||
+		p.World.Geometry == nil || !s.OnGround || s.Health <= 0 ||
+		x < -403 || x > -319 || y < -3192 || y > -3111 || z < 87 || z > 96 {
+		return cmd, false
+	}
+	// Once on the sill, finish the crossing even if combat or healing
+	// takes over. The route back into the corridor can be decided on level ground.
+	if z < 92 && (p.World.Goal != "reach_level_exit" || campaignConfirmedThreat(s)) {
+		return cmd, false
+	}
+	for _, mover := range s.Movers {
+		if mover.Model != 50 || mover.Origin != (quake.Vec3{0, 0, -122}) {
+			continue
+		}
+		// The lowered door leaves a sill. A standing step clips the
+		// ceiling, but the crouched hull can step onto it and cross.
+		dx, dy := 0.0, 1.0
+		if z < 92 && x > -340 && y < -3148 {
+			// Align clear of the east frame before trying the step.
+			dx, dy = -1, 0
+		}
+		move := worldMove(cmd, s, dx, dy, 100, true)
+		move.Up = -400
+		probe := move
+		probe.Msec = 100
+		if !p.ware1GroundMoveClear(s, probe, s.Movers) && !p.ware1StepUpClear(s, probe) {
+			break
+		}
+		p.World.Command.MoveSource = "jail1_entry_door_step"
+		return move, true
+	}
+	return cmd, false
+}

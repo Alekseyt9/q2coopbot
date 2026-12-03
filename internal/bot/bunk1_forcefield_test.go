@@ -724,6 +724,69 @@ func TestBunk1CriticalHealthRoutesAroundBridgeDrop(t *testing.T) {
 	}
 }
 
+func TestBunk1UpperGalleryAvoidsClosedDoorsAtLowHealth(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/bunk1.aas"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 BSP/AAS")
+	}
+	t.Setenv("Q2_BUNK1_LIFT_RETURN", "1")
+	g, err := quake.LoadMap(root, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nav, err := quake.LoadAAS(root + "/maps/bunk1.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "bunk1", Self: quake.Vec3{-192.125, -77, 232.125},
+		Health: 19, Gravity: 800, OnGround: true,
+		Movers: []quake.Mover{{Model: 103}, {Model: 136}}}
+	p := Planner{Campaign: true, campaignDestination: "ware1", Nav: nav,
+		World: World{Geometry: &g, Goal: "reach_level_exit"}}
+	route, ok := p.campaignOpenedRoute(s, quake.Vec3{-3128, 1464, 152.125})
+	if !ok || len(route) == 0 || route[0].Position[0] >= s.Self[0] {
+		t.Fatalf("expected detour west from the closed gallery leaves, got %v", route)
+	}
+	from := s.Self
+	for _, step := range route {
+		for _, mover := range s.Movers {
+			if !g.MoverHullClear(mover, from, step.Position) {
+				t.Fatalf("detour crosses closed leaf %d at %v", mover.Model, step.Position)
+			}
+		}
+		from = step.Position
+	}
+}
+
+func TestBunk1SouthShelfJumpUsesIntermediateLanding(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/bunk1.aas"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 BSP/AAS")
+	}
+	t.Setenv("Q2_BUNK1_LIFT_RETURN", "1")
+	g, err := quake.LoadMap(root, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nav, err := quake.LoadAAS(root + "/maps/bunk1.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "bunk1", Self: quake.Vec3{-752.5, -151, 240.125},
+		Health: 17, Gravity: 800, OnGround: true}
+	p := Planner{Campaign: true, campaignDestination: "ware1", Nav: nav,
+		goalPoint: quake.Vec3{-3128, 1464, 152.125},
+		World: World{Geometry: &g, Goal: "reach_level_exit", Snapshot: s,
+			Route: []quake.Waypoint{
+				{Position: quake.Vec3{-752, -151, 240}, Kind: 7, ToArea: 3959},
+				{Position: quake.Vec3{-752, -241, 152}, Kind: 7, ToArea: 3959},
+			}}}
+	if !p.planBunk1SouthShelfJump(s) || p.jump == nil || p.jump.drop ||
+		p.jump.landing[2] != 152.125 || p.jump.expectedDamage != 0 {
+		t.Fatalf("want a checked jump to the intermediate shelf at low HP, got %+v", p.jump)
+	}
+}
+
 func TestBunk1BridgeFarEdgeRejoinsDoorway(t *testing.T) {
 	root := os.Getenv("Q2_SEARCH_SCAN_ROOT")
 	if root == "" {
@@ -1181,5 +1244,35 @@ func TestBunk1ForcefieldKeepsPanelShotFromQuietPlanner(t *testing.T) {
 	got, active := p.bunk1ForcefieldCombatShot(s, quake.UserCmd{}, plannedShot)
 	if active || got != plannedShot || task.shots != 1 {
 		t.Fatalf("the combat pass replaced a panel shot already emitted by the planner: %+v %t", got, active)
+	}
+}
+func TestBunk1RejoinsFromEastBridgeLip(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/bunk1.aas"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 BSP/AAS")
+	}
+	t.Setenv("Q2_BUNK1_LIFT_RETURN", "1")
+	g, err := quake.LoadMap(root, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := quake.LoadAAS(root + "/maps/bunk1.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "bunk1", Self: quake.Vec3{-450.25, 422.75, 16.125},
+		Health: 68, OnGround: true,
+		Movers: []quake.Mover{{Model: 99, Origin: quake.Vec3{0, -250, 0}, Solid: 31, SolidKnown: true}}}
+	p := &Planner{Campaign: true, Nav: n, campaignDestination: "ware1", goalPoint: quake.Vec3{-3128, 1464, 152.125},
+		World: World{Geometry: &g, Goal: "reach_level_exit", Navigation: "unreachable"}}
+	cmd := quake.UserCmd{Msec: 100, Buttons: 1}
+	move, ok := p.bunk1BridgeEdgeRejoin(s, cmd, true)
+	if !ok || move.Forward >= 0 || move.Side != 0 || move.Buttons != cmd.Buttons {
+		t.Fatalf("want a supported westward step from the lip, got %+v %t", move, ok)
+	}
+	s.Self = quake.Vec3{-480, 432, 16.125}
+	move, ok = p.bunk1BridgeEdgeRejoin(s, cmd, true)
+	if !ok || move.Side >= 0 {
+		t.Fatalf("want a supported northward step onto the exit deck, got %+v %t", move, ok)
 	}
 }

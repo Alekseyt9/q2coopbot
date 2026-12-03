@@ -224,6 +224,11 @@ func (p *Planner) elevatorCommand(cmd quake.UserCmd, board quake.Waypoint) quake
 		if ride.model == 37 && base3KeyRouteActive(p.World) && mover.Origin[2] < model.Origin[2]-.125 {
 			return cmd
 		}
+		if s.Map == "security" && ride.model == 13 && mover.Origin[2] < model.Origin[2]-.125 {
+			// The corridor is at the upper stop. Leaving during ascent
+			// drops the bot back onto the lower floor.
+			return cmd
+		}
 		// These warehouse lifts open onto their AAS landing at the upper stop.
 		if s.Map == "ware2" && (ride.model == 61 || ride.model == 76 || ride.model == 93 || ride.model == 117) && mover.Origin[2] < model.Origin[2]-4 {
 			return cmd

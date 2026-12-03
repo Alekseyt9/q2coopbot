@@ -63,6 +63,14 @@ func TestBase2ShuttleRouteAndButtons(t *testing.T) {
 		}
 	}
 	s.Ducked, s.PMFlags = false, 4
+	lower := s
+	lower.Self, lower.Health = quake.Vec3{413.875, -937.75, -103.875}, 65
+	p.World.Snapshot, p.World.Navigation, p.goalPoint = lower, "unreachable", goal
+	if _, ok := p.base2ShuttleStep(lower, cmd); !ok || p.jump == nil || !p.jump.drop ||
+		p.jump.landing[1] <= lower.Self[1] || p.jump.expectedDamage != 0 {
+		t.Fatalf("want a verified northward drop from the isolated shelf, got %+v %t", p.jump, ok)
+	}
+	p.jump, p.World.Navigation = nil, ""
 	for _, model := range []int{54, 55, 56, 57, 59} {
 		s.Movers = append(s.Movers, quake.Mover{ID: model, Model: model, Solid: 31, SolidKnown: true})
 	}

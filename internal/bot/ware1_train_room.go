@@ -341,9 +341,11 @@ func (p *Planner) ware1VentGrill(s quake.Snapshot, cmd quake.UserCmd) (quake.Use
 		path := g.TracePlayerWithEntities(s.Self, above, true, s.Movers, s.CollisionBodies)
 		floor := g.TracePlayerWithEntities(above, below, true, s.Movers, s.CollisionBodies)
 		damage := estimatedDropDamage(z-floor.End[2], s.SelfVelocity[2], s.Gravity)
+		// This duct has no walkable exit. Allow the short drop at low
+		// health once its landing is verified and ten health will remain.
 		if !path.Valid || path.StartSolid || path.Fraction < 1 || !floor.Valid || floor.StartSolid ||
 			floor.Fraction == 1 || floor.Normal[2] < .7 || math.Abs(floor.End[2]+231.875) > 2 ||
-			!affordableDrop(s.Health, damage) || g.PlayerTouchesHazard(floor.End) {
+			!affordableWare1ExitDrop(s.Health, damage) || g.PlayerTouchesHazard(floor.End) {
 			return cmd, false
 		}
 	}
