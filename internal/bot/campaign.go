@@ -239,8 +239,12 @@ func (p *Planner) campaignGoal(s quake.Snapshot) (quake.Vec3, bool) {
 		}
 	}
 	d.Exit = selected
-	if !unitTravel && p.campaignDependency != nil && p.campaignDependency.State == "activation_route_unavailable" {
-		p.tryCampaignFallExit(s, destination)
+	if !unitTravel && p.campaignExitOverride == 0 {
+		if p.campaignDependency != nil && p.campaignDependency.State == "activation_route_unavailable" {
+			p.tryCampaignFallExit(s, destination, p.campaignDependencyNavigator(s), p.campaignDependency)
+		} else if p.campaignDependency == nil && contact != nil {
+			p.planBase2AlternateExit(s, destination, *contact)
+		}
 	}
 	var fallGoal *quake.Vec3
 	if !unitTravel && p.campaignExitOverride != 0 {

@@ -37,3 +37,10 @@ func monsterDeathAnimation(model string, frame int) bool {
 	r, ok := monsterDeathFrames[model]
 	return ok && frame >= r[0] && frame <= r[1]
 }
+
+// soldier_frames_death1 fires at death122 and death125. The machinegun
+// soldier can hold either animation frame while it finishes a burst.
+func soldierDeathBurst(monster Object) bool {
+	return monster.ModelPath == "models/monsters/soldier/tris.md2" && monster.Solid != 0 &&
+		monster.Frame >= 293 && monster.Frame <= 296
+}

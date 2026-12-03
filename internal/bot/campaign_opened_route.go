@@ -47,6 +47,17 @@ func (p *Planner) campaignDoorMovers(s quake.Snapshot) []quake.Mover {
 // detour. This is still constrained by full hull, support, movers and hazards.
 func (p *Planner) campaignOpenedRoute(s quake.Snapshot, goal quake.Vec3) ([]quake.Waypoint, bool) {
 	if route, ok := p.bunk1BridgeEntryRoute(s); ok {
+		if p.World.Goal == "recover_health" && goal[2] >= 180 {
+			// A kit on the upper approach needs its own route.
+			return p.campaignDependencyNavigator(s).Route(s.Self, goal)
+		}
+		if p.World.Goal == "reach_level_exit" {
+			// The AAS bridge reach can remain shortest even when the
+			// player is too injured to take the drop.
+			if detour, found := p.bunk1SafeBridgeDetour(s, goal, route); found {
+				return detour, true
+			}
+		}
 		return route, true
 	}
 	if route, ok := p.bunk1ForcefieldApproach(s); ok {

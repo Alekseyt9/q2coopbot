@@ -217,7 +217,10 @@ func (p *Planner) campaignDependencyGoal(s quake.Snapshot) (quake.Vec3, bool, bo
 		return quake.Vec3{}, false, true
 	}
 	d.deferActivationTimeoutDuringCombat(s)
-	if s.Frame-d.started > 300 {
+	// The ware1 button permanently enables a separate floor trigger.
+	// Keep the verified activation through a delayed descent.
+	shortcutActivated := d.DoorModel == 95 && d.Activation.Trigger.Model == 100 && d.ButtonMoved && ware1CubeTrial(s)
+	if !shortcutActivated && s.Frame-d.started > 300 {
 		d.State = "activation_timeout"
 		// Failed nested attempts remain explicit; don't loop between parents.
 		if d.Parent != nil {

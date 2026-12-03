@@ -880,6 +880,7 @@ func (p *Planner) resetBunk1Ware1Traversal() {
 	p.bunk1DescentDoorOpened = false
 	p.bunk1DescentLanded = false
 	p.bunk1LavaBridgeCrossed = false
+	p.bunk1PoolSubmergedAt = 0
 	p.bunk1PoolLiftLanded = false
 }
 

@@ -67,4 +67,13 @@ func TestBase2LiftRimRecoveryPreservesAttack(t *testing.T) {
 	if got.Buttons != cmd.Buttons || got.Yaw != cmd.Yaw || got.Pitch != cmd.Pitch {
 		t.Fatalf("rim recovery changed attack or aim: %+v", got)
 	}
+	s.Self = quake.Vec3{36.75, 1408, 24.125}
+	s.SelfVelocity, s.DeltaAngles = quake.Vec3{-228, 0, 0}, [3]int16{0, -4964, 0}
+	p.elevator, p.routeKnown = &elevatorRide{model: 50, stage: "board"}, true
+	p.World.Route = []quake.Waypoint{{Model: 50, ElevatorPhase: "board"}}
+	cmd = quake.UserCmd{Yaw: -27804, Forward: 180, Buttons: 1, Msec: 100}
+	_, ok = p.clearBase2LiftRim(s, cmd)
+	if !ok || p.routeKnown || p.elevator != nil {
+		t.Fatal("a stale boarding reach survived the arrival on the east landing")
+	}
 }

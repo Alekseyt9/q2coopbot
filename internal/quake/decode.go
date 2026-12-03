@@ -960,16 +960,18 @@ func (d *Decoder) Snapshot(f Frame) Snapshot {
 		}
 		if strings.Contains(path, "/monsters/") && Distance(entity.Origin, f.Origin) < 1024 {
 			kind := strings.SplitN(strings.SplitN(path, "/monsters/", 2)[1], "/", 2)[0]
-			// Death animations stop being combat targets before their server
-			// bounding box necessarily stops colliding with players.
+			// Death animations can still block movement or include an attack.
 			if entity.Solid != 0 {
 				s.Obstacles = append(s.Obstacles, Object{ID: entity.Number, Class: "monster_" + kind, Origin: entity.Origin, Frame: entity.Frame})
 			}
+			monster := Object{ID: entity.Number, Class: "monster_" + kind, ModelPath: path, Origin: entity.Origin, Frame: entity.Frame, Solid: entity.Solid, Angles: entity.Angles, Skin: entity.Skin}
 			if MonsterDead(path, entity.Frame) {
-				s.Defeated = append(s.Defeated, Object{ID: entity.Number, Class: "monster_" + kind, ModelPath: path, Origin: entity.Origin, Frame: entity.Frame, Solid: entity.Solid, Angles: entity.Angles, Skin: entity.Skin})
-				continue
+				s.Defeated = append(s.Defeated, monster)
+				if !soldierDeathBurst(monster) {
+					continue
+				}
 			}
-			s.Enemies = append(s.Enemies, Object{ModelPath: path, Angles: entity.Angles, Skin: entity.Skin, ID: entity.Number, Class: "monster_" + kind, Origin: entity.Origin, Frame: entity.Frame, Solid: entity.Solid})
+			s.Enemies = append(s.Enemies, monster)
 		} else if kind := pickupModels[path]; kind != "" && Distance(entity.Origin, f.Origin) < 384 {
 			s.Pickups = append(s.Pickups, Object{ID: entity.Number, Class: kind, Origin: entity.Origin, Frame: entity.Frame})
 		} else if strings.Contains(path, "/items/") && Distance(entity.Origin, f.Origin) < 384 {

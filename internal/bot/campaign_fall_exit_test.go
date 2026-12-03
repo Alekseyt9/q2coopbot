@@ -28,6 +28,11 @@ func TestBase2ClosedExitFlapClimbsBevel(t *testing.T) {
 	if !ok || move.Forward == 0 && move.Side == 0 || move.Buttons != cmd.Buttons || move.Yaw != cmd.Yaw {
 		t.Fatalf("expected to climb the bevel without losing the shot, got %+v and %t", move, ok)
 	}
+	s.Self = quake.Vec3{-898.5, 91.75, -127.875}
+	move, ok = p.stepBase2ExitFlap(s, cmd)
+	if !ok || move.Forward == 0 && move.Side == 0 || move.Buttons != cmd.Buttons || move.Yaw != cmd.Yaw {
+		t.Fatalf("expected to cross north from the south flap, got %+v and %t", move, ok)
+	}
 }
 
 func TestBase2PoolRimUsesVerifiedWaterLanding(t *testing.T) {
@@ -158,6 +163,69 @@ func TestBase2CampaignFallsThroughAlternateExit(t *testing.T) {
 	}
 }
 
+func TestBase2ChoosesAlternateExitBeforeReachingClosedGate(t *testing.T) {
+	root := os.Getenv("Q2_SEARCH_SCAN_ROOT")
+	if root == "" {
+		t.Skip("requires base2 BSP/AAS")
+	}
+	g, err := quake.LoadMap(root, "base2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := quake.LoadAAS(root + "/maps/base2.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "base2", Frame: 4976, Health: 29, Gravity: 800, OnGround: true,
+		Self: quake.Vec3{85.875, 16.125, 8.125}, Movers: []quake.Mover{{ID: 344, Model: 53, Solid: 31, SolidKnown: true}}}
+	for _, trial := range []struct {
+		name string
+		open bool
+		hp   int16
+		exit int
+	}{{"closed", false, 29, 38}, {"open", true, 29, 37}, {"unsafe_drop", false, 10, 37}} {
+		t.Run(trial.name, func(t *testing.T) {
+			at := s
+			at.Health = trial.hp
+			if trial.open {
+				at.Movers = nil
+			}
+			p := &Planner{Campaign: true, CampaignRoute: []string{"base1", "base2", "base3"}, campaignRouteIndex: 1,
+				Nav: n, World: World{Map: s.Map, Geometry: &g, Goal: "reach_level_exit"}}
+			goal, ok := p.campaignGoal(at)
+			if !ok || p.World.Campaign.Exit.Model != trial.exit {
+				t.Fatalf("exit = %+v, goal %v, want model %d", p.World.Campaign.Exit, goal, trial.exit)
+			}
+			if trial.exit == 38 {
+				if _, ok := p.campaignDependencyNavigator(at).Route(at.Self, goal); !ok {
+					t.Fatal("alternate route still requires the closed gate")
+				}
+			}
+		})
+	}
+}
+
+func TestBase2AlternateExitRejoinsRouteAfterRespawn(t *testing.T) {
+	root := os.Getenv("Q2_SEARCH_SCAN_ROOT")
+	if root == "" {
+		t.Skip("requires base2 BSP/AAS")
+	}
+	p := &Planner{Campaign: true, CampaignRoute: []string{"base1", "base2", "base3"}, campaignRouteIndex: 1}
+	p.setMap("base2", root)
+	p.campaignExitOverride = 38
+	p.campaignExitBlock = &CampaignDependency{DoorModel: 53}
+	s := quake.Snapshot{Map: "base2", Frame: 6000, Health: 34, Gravity: 800, OnGround: true,
+		Self: quake.Vec3{848, 2292, -231.875}}
+	if _, ok := p.campaignDependencyNavigator(s).Route(s.Self, quake.Vec3{-884, 96, -407.875}); ok {
+		t.Fatal("snapshot no longer represents a disconnected spawn")
+	}
+	p.update(s, root)
+	if p.World.Navigation != "ready" || len(p.World.Route) == 0 || p.World.Route[0].Position[0] >= s.Self[0] ||
+		p.World.Campaign.Exit.Model != 38 {
+		t.Fatalf("no westward rejoin to the lower exit: navigation %q, campaign %+v, route %v", p.World.Navigation, p.World.Campaign, p.World.Route)
+	}
+}
+
 func TestBase2LowerExitCornerEscapesRaisedFlap(t *testing.T) {
 	root := os.Getenv("Q2_SEARCH_SCAN_ROOT")
 	if root == "" {
@@ -228,5 +296,27 @@ func TestBase2LowerExitCornerEscapesRaisedFlap(t *testing.T) {
 	cmd, _ := p.cornerDetourCommand(s, quake.UserCmd{})
 	if cmd.Forward != 0 || cmd.Side != 0 || len(p.cornerDetour) != 0 {
 		t.Fatal("changed mover pose did not invalidate the detour")
+	}
+}
+func TestBase2ExitFollowsLowStairTreads(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	g, err := quake.LoadMap(root, "base2")
+	if os.IsNotExist(err) {
+		t.Skip("requires base2 BSP")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "base2", Health: 16, OnGround: true, Self: quake.Vec3{-63, 595.625, -39.875}}
+	p := &Planner{World: World{Geometry: &g, Goal: "reach_level_exit",
+		Campaign: &CampaignDecision{Exit: &quake.MapExit{Model: 38}},
+		Route: []quake.Waypoint{
+			{Position: quake.Vec3{-79.1, 593, -40}, Kind: 2, ToArea: 1162},
+			{Position: quake.Vec3{-84, 593, -56}, Kind: 2, ToArea: 1162},
+		}}}
+	move, ok := p.base2ExitStairStep(s, quake.UserCmd{Msec: 100})
+	step := predictCombatGroundStep(s, move)
+	if !ok || step == nil || step.Displacement[0] >= 0 || p.World.Command.LimitReason != "base2_exit_stair_step" {
+		t.Fatalf("expected a short supported step down the stairs: %+v %t", move, ok)
 	}
 }

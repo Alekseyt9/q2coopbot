@@ -434,6 +434,47 @@ func (p *Planner) bunk1SideHallRejoin(s quake.Snapshot, cmd quake.UserCmd) (quak
 	return p.bunk1SupportedRouteMove(s, cmd, target, "bunk1_side_hall_rejoin")
 }
 
+// The shelves east of the bridge have no outgoing AAS route to the exit.
+// Their west edges overlook the floor leading to the return lift button.
+func (p *Planner) planBunk1EastShelfWalkOff(s quake.Snapshot) {
+	if !bunk1ReturnEnabled() || s.Map != "bunk1" || s.Teammate != nil || p.campaignDestination != "ware1" ||
+		p.World.Goal != "reach_level_exit" || p.World.Navigation != "unreachable" || p.Nav == nil ||
+		!p.World.Geometry.MovementComplete() || !s.OnGround || s.Health <= 0 || p.jump != nil ||
+		p.campaignDependency != nil || campaignConfirmedThreat(s) {
+		return
+	}
+	landing := quake.Vec3{-300, s.Self[1], -168}
+	switch p.Nav.ExactAreaFor(s.Self) {
+	case 3983:
+	case 3997:
+		if s.Self[1] < 88 || s.Self[1] > 168 {
+			return
+		}
+		landing[0] = -376
+	default:
+		return
+	}
+	lower := s
+	lower.Self = landing
+	lower.Self[2] += .125
+	area := p.Nav.ExactAreaFor(lower.Self)
+	if area != 3979 && area != 3981 && area != 4006 {
+		return
+	}
+	dependency := p.bunk1ReturnDependency(lower)
+	if dependency == nil {
+		return
+	}
+	probe := *p
+	probe.goalPoint = dependency.Goal
+	if probe.planWalkOffRoute([]quake.Waypoint{
+		{Position: s.Self, Kind: 7, ToArea: area},
+		{Position: landing, Kind: 7, ToArea: area},
+	}) {
+		p.jump = probe.jump
+	}
+}
+
 func (p *Planner) bunk1MainLiftButtonCombatMove(s quake.Snapshot, cmd quake.UserCmd, button quake.Vec3) (quake.UserCmd, bool) {
 	target := button
 	if len(p.World.Route) > 0 {
@@ -576,18 +617,79 @@ func (p *Planner) bunk1BridgeEntryRoute(s quake.Snapshot) ([]quake.Waypoint, boo
 	return route, ok
 }
 
+func (p *Planner) bunk1SafeBridgeDetour(s quake.Snapshot, goal quake.Vec3, route []quake.Waypoint) ([]quake.Waypoint, bool) {
+	if len(route) < 2 || route[len(route)-1].ToArea != 3907 || route[len(route)-2].Kind != 7 {
+		return nil, false
+	}
+	height := route[len(route)-2].Position[2] - route[len(route)-1].Position[2]
+	damage := estimatedDropDamage(height, 0, s.Gravity)
+	if affordableDrop(s.Health, damage) ||
+		os.Getenv("Q2_BUNK1_BRIDGE_LOW_DROP") == "1" && damage <= 8 && int(s.Health)-damage >= 13 {
+		return nil, false
+	}
+	nav := *p.campaignDependencyNavigator(s)
+	edges := nav.Edges
+	nav.Edges = make([][]quake.Edge, len(edges))
+	for from, list := range edges {
+		for _, edge := range list {
+			if edge.Kind == 7 {
+				height := max(edge.Start[2]-edge.End[2], nav.Areas[from].Min[2]-nav.Areas[edge.To].Min[2])
+				if damage := estimatedDropDamage(max(0, height), 0, s.Gravity); !affordableDrop(s.Health, damage) {
+					continue
+				}
+			}
+			nav.Edges[from] = append(nav.Edges[from], edge)
+		}
+	}
+	return nav.Route(s.Self, goal)
+}
+
+func (p *Planner) bunk1UpperBridgeHealth(s quake.Snapshot) (quake.Vec3, bool) {
+	if !p.Campaign || !bunk1ReturnEnabled() || s.Map != "bunk1" || p.campaignDestination != "ware1" ||
+		s.Teammate != nil || s.Health <= 0 || s.Health >= 21 || !s.OnGround ||
+		p.Nav == nil || !p.World.Geometry.MovementComplete() ||
+		quake.Distance(s.Self, quake.Vec3{-512, 20, 240.125}) > 96 {
+		return quake.Vec3{}, false
+	}
+	for _, item := range s.Pickups {
+		if item.Class != "item_health" || item.HealthAmount < 10 || item.Origin[2] < 180 ||
+			quake.Horizontal(s.Self, item.Origin) > 384 || !p.healthAllowed(item.Origin, s.Frame) {
+			continue
+		}
+		at := healthStand(item.Origin)
+		route, ok := p.campaignDependencyNavigator(s).Route(s.Self, at)
+		if ok && routeLength(s.Self, route, at) <= 800 && p.World.Geometry.PlayerMoveClear(at, at) {
+			return at, true
+		}
+	}
+	return quake.Vec3{}, false
+}
+
 // The narrow lip above the bridge has an AAS area with no outgoing path.
 // Step back onto the connected strip before following the walk-off reach.
 func (p *Planner) bunk1BridgeLipRejoin(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
 	if !bunk1ReturnEnabled() || s.Map != "bunk1" || s.Teammate != nil || p.campaignDestination != "ware1" ||
 		p.bunk1LavaBridgeCrossed || p.campaignDependency != nil || p.jump != nil || p.elevator != nil ||
-		p.World.Navigation != "unreachable" || (p.World.Goal != "recover_health" && p.World.Goal != "reach_level_exit") ||
+		(p.World.Goal != "recover_health" && p.World.Goal != "reach_level_exit") ||
 		!s.OnGround || s.Health <= 0 || p.Nav == nil || !p.World.Geometry.MovementComplete() ||
-		math.Abs(s.Self[2]-240.125) > 2 || p.Nav.ExactAreaFor(s.Self) != 3917 || !p.bunk1BridgeOpen(s) {
+		math.Abs(s.Self[2]-240.125) > 2 || !p.bunk1BridgeOpen(s) {
 		return cmd, false
 	}
 	rejoin := s
-	rejoin.Self[1] = 20
+	switch p.Nav.ExactAreaFor(s.Self) {
+	case 3917:
+		if p.World.Navigation != "unreachable" {
+			return cmd, false
+		}
+		rejoin.Self[1] = 20
+	case 3926:
+		if p.World.Navigation != "unreachable" && (p.World.Navigation != "direct_clear" || p.World.Goal != "recover_health") {
+			return cmd, false
+		}
+		rejoin.Self[1] = -138
+	default:
+		return cmd, false
+	}
 	if _, ok := p.bunk1BridgeEntryRoute(rejoin); !ok {
 		return cmd, false
 	}
@@ -795,11 +897,50 @@ func (p *Planner) bunk1BridgeTraverse(s quake.Snapshot, cmd quake.UserCmd) (quak
 	return p.bunk1SupportedRouteMove(s, cmd, quake.Vec3{-512, 447, 24.125}, "bunk1_bridge_cross")
 }
 
+// Combat can push the player onto the lower strip west of the bridge.
+// Rejoin the deck or the far doorway using supported steps.
+func (p *Planner) bunk1BridgeEdgeRejoin(s quake.Snapshot, cmd quake.UserCmd, keepAim bool) (quake.UserCmd, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if !bunk1ReturnEnabled() || s.Map != "bunk1" || p.campaignDestination != "ware1" ||
+		p.World.Goal != "reach_level_exit" || p.World.Navigation != "unreachable" ||
+		!s.OnGround || s.Health <= 0 || p.jump != nil || p.elevator != nil || p.Nav == nil ||
+		!p.World.Geometry.MovementComplete() || x < -593 || x > -534 || y < 300 || y > 449 ||
+		z < 14 || z > 26 || !p.bunk1BridgeOpen(s) || (!keepAim && campaignConfirmedThreat(s)) {
+		return cmd, false
+	}
+	landing := quake.Vec3{-540, 450, 24.125}
+	if _, ok := p.campaignDependencyNavigator(s).Route(landing, p.goalPoint); !ok {
+		return cmd, false
+	}
+	if y < 417 {
+		if x >= -550 {
+			return cmd, false
+		}
+		target := quake.Vec3{-512, y, z}
+		const source = "bunk1_bridge_deck_rejoin"
+		if keepAim {
+			return p.bunk1SupportedCombatMove(s, cmd, target, source)
+		}
+		return p.bunk1SupportedRouteMove(s, cmd, target, source)
+	}
+	if keepAim {
+		return cmd, false
+	}
+	target := landing
+	if math.Abs(x-landing[0]) > 4 {
+		target[1], target[2] = y, z
+	}
+	return p.bunk1SupportedRouteMove(s, cmd, target, "bunk1_bridge_far_edge_rejoin")
+}
+
 func (p *Planner) bunk1BridgeCombatMove(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
 	if move, ok := p.bunk1BridgeCloseMeleeRetreat(s, cmd); ok {
 		return move, true
 	}
 	if move, ok := p.bunk1BridgeRearCombatMove(s, cmd); ok {
+		return move, true
+	}
+	if move, ok := p.bunk1BridgeEdgeRejoin(s, cmd, true); ok {
 		return move, true
 	}
 	extendedRetreat := os.Getenv("Q2_BUNK1_BRIDGE_MELEE_RETREAT") == "1"

@@ -110,6 +110,8 @@ type ware1CubeProgress struct {
 	storageHoistExited     bool
 }
 
+var ware1FloorDoorApproach = quake.Vec3{-624, -1530, -231.875}
+
 func (p *Planner) ware1CubeGoal() (quake.Vec3, bool) {
 	s := p.World.Snapshot
 	g := p.World.Geometry
@@ -129,6 +131,29 @@ func (p *Planner) ware1CubeGoal() (quake.Vec3, bool) {
 	}
 	if progress.trackLadderClimbed && !progress.thirdCubePicked {
 		progress.thirdCubePicked = progress.observePickup(s, ware1ThirdCubeLip)
+	}
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if progress.thirdCubePicked && progress.floorDoorActivated && s.OnGround &&
+		x >= -376 && x <= -270 && y >= -1750 && y <= -1696 && math.Abs(z+231.875) <= 4 {
+		for _, mover := range s.Movers {
+			if mover.Model == 74 && mover.Origin == (quake.Vec3{}) {
+				// Co-op respawn keeps the cubes. Only repeat the physical
+				// route over the train tracks and up the ladder.
+				progress.trainBankReached = false
+				progress.trackLadderClimbed = false
+				break
+			}
+		}
+	}
+	if progress.fusePicked && !progress.floorDoorActivated && !progress.thirdCubePicked &&
+		math.Abs(s.Self[2]-ware1FloorDoorApproach[2]) <= 4 &&
+		quake.Horizontal(s.Self, ware1FloorDoorApproach) <= 460 {
+		// The shortest route to the cube from the east aisle crosses
+		// a closed door. Reach the floor release from the south first.
+		if p.Nav.ExactAreaFor(ware1FloorDoorApproach) > 0 &&
+			g.PlayerMoveClear(ware1FloorDoorApproach, ware1FloorDoorApproach) {
+			return ware1FloorDoorApproach, true
+		}
 	}
 	if progress.fusePicked && !progress.floorDoorActivated && !progress.thirdCubePicked &&
 		s.Self[0] < -380 && s.Self[1] > -1120 && s.Self[2] > -175 {
@@ -154,14 +179,14 @@ func (p *Planner) ware1CubeGoal() (quake.Vec3, bool) {
 		s.Self[2] < -260 && p.Nav.ExactAreaFor(ware1HoistStaging) > 0 {
 		return ware1HoistStaging, true
 	}
-	if progress.floorDoorActivated && !progress.thirdCubePicked {
+	if progress.floorDoorActivated && (!progress.thirdCubePicked || !progress.trackLadderClimbed) {
 		// The gate to the east is opened from its far side. Approach
 		// the supply train room from the conveyor entrance to the south.
 		if s.OnGround && s.Self[1] < -2171 && math.Abs(s.Self[2]+199.875) < 4 {
 			progress.trainBankReached = true
 		}
 		goal := ware1TrainEntrance
-		if progress.trainActivated {
+		if progress.trainActivated && progress.trainBankReached {
 			goal = ware1CubeConsole
 			for _, item := range s.Pickups {
 				if item.Class == "item_keys" && quake.Distance(item.Origin, ware1RaisedCube) < 4 {
@@ -337,8 +362,8 @@ func (p *Planner) ware1GroundMoveClear(s quake.Snapshot, move quake.UserCmd, mov
 
 func (p *Planner) ware1FloorDoorDependency(s quake.Snapshot) *CampaignDependency {
 	g := p.World.Geometry
-	if !p.ware1Cubes.fusePicked || math.Abs(s.Self[2]+231.875) > 4 ||
-		quake.Horizontal(s.Self, quake.Vec3{-624, -1530, 0}) > 144 ||
+	if !p.ware1Cubes.fusePicked || math.Abs(s.Self[2]-ware1FloorDoorApproach[2]) > 4 ||
+		quake.Horizontal(s.Self, ware1FloorDoorApproach) > 144 ||
 		g == nil || p.Nav == nil || s.Frame < p.campaignDependencyRetry {
 		return nil
 	}
@@ -616,8 +641,11 @@ func (p *Planner) ware1ShortcutDependency(s quake.Snapshot) *CampaignDependency 
 		return nil
 	}
 	nearDoor := math.Abs(s.Self[2]+103.875) <= 5 && quake.Horizontal(s.Self, quake.Vec3{-1472, -500, 0}) <= 80
-	nearButton := quake.Distance(s.Self, quake.Vec3{-1254, -368, 72.125}) <= 48
-	if !nearDoor && !nearButton && !ware1ButtonLedge(s) && !ware1ButtonCrate(s) {
+	buttonDistance := quake.Distance(s.Self, quake.Vec3{-1254, -368, 72.125})
+	// The upper deck also has a direct walking reach to the button.
+	// Discover it before the cube route tries to drop to the locked door.
+	onButtonDeck := s.OnGround && buttonDistance <= 112 && p.Nav.ExactAreaFor(s.Self) == 1173
+	if !nearDoor && buttonDistance > 48 && !onButtonDeck && !ware1ButtonLedge(s) && !ware1ButtonCrate(s) {
 		return nil
 	}
 	var live quake.Mover

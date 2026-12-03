@@ -74,6 +74,7 @@ type Planner struct {
 	bunk1DescentLanded        bool
 	bunk1LavaBridgeCrossed    bool
 	bunk1PoolButtonPressed    bool
+	bunk1PoolSubmergedAt      int
 	bunk1PoolLiftLanded       bool
 	testCampaignGoals         []quake.Vec3
 	testCampaignGoalIndex     int
@@ -272,6 +273,7 @@ func (p *Planner) setMap(name, root string) {
 	p.bunk1ExplosiveCleared = false
 	p.bunk1ForcefieldCleared = false
 	p.bunk1PoolButtonPressed = false
+	p.bunk1PoolSubmergedAt = 0
 	p.resetBunk1Ware1Traversal()
 	p.campaignOpenedDoors = nil
 	p.campaignDependencyRetry = 0
@@ -651,7 +653,15 @@ func (p *Planner) update(s quake.Snapshot, root string) {
 		} else if campaign && p.campaignDependency != nil {
 			p.route, p.routeOK = p.campaignDependencyRoute(s, goal)
 		} else if campaign && p.campaignExitOverride != 0 {
-			p.route, p.routeOK = p.campaignDependencyNavigator(s).Route(s.Self, goal)
+			nav := p.campaignDependencyNavigator(s)
+			p.route, p.routeOK = nav.Route(s.Self, goal)
+			if !p.routeOK && s.OnGround {
+				// A respawn can start outside the connected AAS. Rejoin
+				// using the same closed-door filter as the exit route.
+				probe := *p
+				probe.Nav = nav
+				p.route, p.routeOK = probe.regroupEntryRoute(s, goal)
+			}
 		} else {
 			p.route, p.routeOK = p.campaignOpenedRoute(s, goal)
 			if !p.routeOK {
@@ -830,6 +840,9 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	if move, active := p.bunk1BridgeEntryCommand(s, cmd); active {
 		return move
 	}
+	if move, active := p.bunk1BridgeEdgeRejoin(s, cmd, false); active {
+		return move
+	}
 	if move, active := p.bunk1BridgeTraverse(s, cmd); active {
 		return move
 	}
@@ -854,10 +867,16 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	if move, active := p.bunk1PoolCrateCommand(s, cmd); active {
 		return move
 	}
+	if move, active := p.bunk1PoolBreathe(s, cmd); active {
+		return move
+	}
 	if move, active := p.bunk1PoolSwimCommand(s, cmd, false); active {
 		return move
 	}
 	if move, active := p.bunk1PoolShelfRejoin(s, cmd, false); active {
+		return move
+	}
+	if move, active := p.bunk1PoolUpperShelfRejoin(s, cmd); active {
 		return move
 	}
 	if move, active := p.bunk1PoolStepCommand(s, cmd); active {
@@ -869,6 +888,7 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	if move, active := p.ware1TrackJumpCommand(s, cmd); active {
 		return move
 	}
+	p.planBunk1EastShelfWalkOff(s)
 	if flight, active := p.jumpCommand(cmd); active {
 		return flight
 	}
@@ -962,7 +982,7 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 		return yield
 	}
 	profile := combatSpacing(s)
-	if evaded, ok := p.combatGrenadeEvade(cmd, profile); ok {
+	if evaded, ok := p.combatGrenadeEvade(cmd, profile, p.World.Command.AimSource == "enemy"); ok {
 		return evaded
 	}
 	if covered, ok := p.combatCoverCommand(s, cmd, tactic); ok {
@@ -1302,6 +1322,9 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 			return flight
 		}
 		if hazard == "no_ground_support" {
+			if move, ok := p.base2ExitStairStep(s, cmd); ok {
+				return move
+			}
 			if move, ok := p.bunk1NorthRampStep(s, cmd, target); ok {
 				return move
 			}

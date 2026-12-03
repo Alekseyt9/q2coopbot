@@ -17,7 +17,7 @@ func grenadeClearance(s quake.Snapshot, at quake.Vec3) float64 {
 	return d
 }
 
-func (p *Planner) combatGrenadeEvade(cmd quake.UserCmd, profile *CombatSpacing) (quake.UserCmd, bool) {
+func (p *Planner) combatGrenadeEvade(cmd quake.UserCmd, profile *CombatSpacing, keepAim bool) (quake.UserCmd, bool) {
 	s := p.World.Snapshot
 	if s.Health <= 0 || !s.OnGround || !p.World.Geometry.MovementComplete() || p.jump != nil || p.elevator != nil || p.button != nil || p.testSetupHold {
 		return cmd, false
@@ -56,5 +56,45 @@ func (p *Planner) combatGrenadeEvade(cmd quake.UserCmd, profile *CombatSpacing) 
 	p.World.Command.MoveSource = "combat_grenade_evade"
 	p.World.Command.MovePoint = &best
 	p.World.Command.MoveLimitReason = ""
-	return worldMove(cmd, s, (best[0]-s.Self[0])/24, (best[1]-s.Self[1])/24, 240, p.World.Command.AimSource == "enemy"), true
+	return worldMove(cmd, s, (best[0]-s.Self[0])/24, (best[1]-s.Self[1])/24, 240, keepAim), true
+}
+
+// If the corridor offers no verified escape step, brake a command that
+// would close distance to a nearby grenade. Inertia still carries the
+// player forward, so compare both predicted steps before applying it.
+func (p *Planner) ware1GrenadeBrake(cmd quake.UserCmd) quake.UserCmd {
+	s := p.World.Snapshot
+	if p.jump != nil || p.elevator != nil || p.button != nil || p.testSetupHold {
+		return cmd
+	}
+	distance := grenadeClearance(s, s.Self)
+	if distance >= 120 {
+		return cmd
+	}
+	step := predictGroundStep(s, cmd)
+	if step == nil {
+		return cmd
+	}
+	to := s.Self
+	to[0] += step.Displacement[0]
+	to[1] += step.Displacement[1]
+	pending := grenadeClearance(s, to)
+	if pending >= distance-8 {
+		return cmd
+	}
+	brake := cmd
+	brake.Forward, brake.Side = 0, 0
+	step = predictGroundStep(s, brake)
+	if step == nil {
+		return cmd
+	}
+	to = s.Self
+	to[0] += step.Displacement[0]
+	to[1] += step.Displacement[1]
+	if grenadeClearance(s, to) <= pending+4 || !coverWalkClear(p.World, s.Self, to) {
+		return cmd
+	}
+	p.World.Command.MoveSource = "ware1_grenade_brake"
+	p.World.Command.MoveLimitReason = "grenade_approach"
+	return brake
 }

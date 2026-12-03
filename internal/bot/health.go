@@ -78,6 +78,9 @@ func (p *Planner) healthGoal(s quake.Snapshot) (quake.Vec3, bool) {
 			}
 		}
 	}
+	if upper, ok := p.bunk1UpperBridgeHealth(s); ok {
+		return upper, true
+	}
 	localAlternative := false
 	if p.Nav != nil && p.World.Geometry.HasCollision() {
 		for _, item := range s.Pickups {

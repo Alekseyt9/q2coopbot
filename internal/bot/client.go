@@ -1203,6 +1203,9 @@ func (c *Client) run(ctx context.Context) error {
 			if c.combatControl.campaignEvaluation {
 				if !safetyStop && !holdPosition && !c.idle {
 					cmd = c.planner.ware1TrackEdgeBrake(c.planner.World.Snapshot, cmd)
+					if move, ok := c.planner.ware1LeaveLoweredHatch(c.planner.World.Snapshot, cmd); ok {
+						cmd = move
+					}
 					if directCombat {
 						cmd = c.planner.avoidBase2ReturnLift(c.planner.World.Snapshot, cmd)
 						cmd = c.planner.base2ShuttleCombatStep(c.planner.World.Snapshot, cmd)
@@ -1251,6 +1254,16 @@ func (c *Client) run(ctx context.Context) error {
 					} else if move, ok := c.planner.clearBase2LiftRim(c.planner.World.Snapshot, cmd); ok {
 						cmd = move
 						c.planner.World.Command.MoveSource = "campaign_lift_clear_rim"
+					}
+					if move, ok := c.planner.bunk1PoolBreathe(c.planner.World.Snapshot, cmd); ok {
+						cmd = move
+					}
+					if directCombat && ware1CubeTrial(c.planner.World.Snapshot) {
+						if move, ok := c.planner.combatGrenadeEvade(cmd, nil, true); ok {
+							cmd = move
+						} else {
+							cmd = c.planner.ware1GrenadeBrake(cmd)
+						}
 					}
 				}
 				cmd = c.planner.guardBunk1ExplosiveShot(c.planner.World.Snapshot, cmd)

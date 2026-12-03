@@ -50,3 +50,19 @@ func TestMonsterDeathBoundariesAndModelNames(t *testing.T) {
 		}
 	}
 }
+
+func TestSoldierDeathBurstRemainsAnObservedThreat(t *testing.T) {
+	d := Decoder{Config: map[int]string{33: "models/monsters/soldier/tris.md2"}}
+	for _, trial := range []struct {
+		frame  int
+		solid  uint16
+		threat bool
+	}{{292, 8290, false}, {293, 8290, true}, {294, 8290, true}, {296, 8290, true}, {297, 8290, false}, {293, 0, false}} {
+		s := d.Snapshot(Frame{Number: 6742, Entities: map[int]Entity{
+			329: {Number: 329, Model: 1, Frame: trial.frame, Solid: trial.solid, Skin: 5},
+		}})
+		if len(s.Defeated) != 1 || s.Defeated[0].ID != 329 || (len(s.Enemies) == 1) != trial.threat {
+			t.Fatalf("frame %d, solid %d: defeated %v, enemies %v", trial.frame, trial.solid, s.Defeated, s.Enemies)
+		}
+	}
+}

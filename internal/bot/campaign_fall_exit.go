@@ -2,6 +2,27 @@ package bot
 
 import "q2coopbot/internal/quake"
 
+// Follow the low stair treads when the ordinary forward probe spans
+// several steps and mistakes their combined descent for a drop.
+func (p *Planner) base2ExitStairStep(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	d, r := p.World.Campaign, p.World.Route
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "base2" || d == nil || d.Exit == nil || d.Exit.Model != 38 ||
+		p.World.Goal != "reach_level_exit" || !s.OnGround || s.Health <= 0 ||
+		x < -150 || x > -55 || y < 576 || y > 611 || z < -90 || z > -37 ||
+		len(r) < 2 || r[0].Kind != 2 || r[1].Kind != 2 || r[1].ToArea != r[0].ToArea ||
+		r[1].Position[0] >= x || z-r[1].Position[2] <= 0 || z-r[1].Position[2] > 18 {
+		return cmd, false
+	}
+	old := p.World.Command
+	move, _ := p.bunk1SupportedRouteMoveAtSpeed(s, cmd, r[1].Position, "base2_exit_stair_step", true, 100)
+	if move.Forward == 0 && move.Side == 0 {
+		p.World.Command = old
+		return cmd, false
+	}
+	return move, true
+}
+
 // The AAS has a dead strip on the rim, and its nearest recorded drop ends
 // too close to the lip. Use the same verified walk-off into the water below.
 func (p *Planner) planBase2PoolWalkOff(s quake.Snapshot) bool {
@@ -93,11 +114,11 @@ func (p *Planner) rejoinBase2LowerExit(s quake.Snapshot, cmd quake.UserCmd) (qua
 }
 
 // The closed exit flaps support a short step toward their release button.
-// Static ground checks alone miss this support because it is a moving brush.
+// Include the south side of their seam, where the hull still rests on flap 48.
 func (p *Planner) stepBase2ExitFlap(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
 	if s.Map != "base2" || p.campaignExitOverride != 38 || p.World.Goal != "approach_button" ||
 		p.button == nil || p.button.buttonModel != 46 || !s.OnGround || s.Health <= 0 || p.World.Geometry == nil ||
-		s.Self[0] < -932 || s.Self[0] > -842 || s.Self[1] < 96 || s.Self[1] > 202 || s.Self[2] < -132 || s.Self[2] > -116 {
+		s.Self[0] < -932 || s.Self[0] > -842 || s.Self[1] < 88 || s.Self[1] > 202 || s.Self[2] < -132 || s.Self[2] > -116 {
 		return cmd, false
 	}
 	for _, mover := range s.Movers {
@@ -198,8 +219,25 @@ func base2ExitRiskAcceptable(s quake.Snapshot, startHeight, triggerDepth float64
 		affordableDrop(s.Health, estimatedDropDamage(startHeight-triggerDepth, s.SelfVelocity[2], s.Gravity))
 }
 
-func (p *Planner) tryCampaignFallExit(s quake.Snapshot, destination string) bool {
-	n := p.campaignDependencyNavigator(s)
+// The standing exit on base2 has a gate released from its far side.
+// Check the lower exit while there is still enough health for the drop.
+func (p *Planner) planBase2AlternateExit(s quake.Snapshot, destination string, contact quake.Vec3) {
+	if s.Map != "base2" || destination != "base3" || p.World.Campaign.Exit.Model != 37 || p.Nav == nil || !s.OnGround {
+		return
+	}
+	for _, mover := range s.Movers {
+		if mover.Model != 53 || !mover.SolidKnown || mover.Solid == 0 || mover.Origin != (quake.Vec3{}) {
+			continue
+		}
+		n := p.campaignNavigatorAvoiding([]quake.Mover{mover}, 0)
+		if _, reachable := n.Route(s.Self, contact); !reachable {
+			p.tryCampaignFallExit(s, destination, n, &CampaignDependency{DoorModel: mover.Model, initial: mover.Origin})
+		}
+		return
+	}
+}
+
+func (p *Planner) tryCampaignFallExit(s quake.Snapshot, destination string, n *quake.Navigator, blocker *CampaignDependency) bool {
 	if n == nil {
 		return false
 	}
@@ -239,7 +277,7 @@ func (p *Planner) tryCampaignFallExit(s quake.Snapshot, destination string) bool
 			}
 		}
 		if crosses {
-			p.campaignExitOverride, p.campaignExitBlock = exit.Model, p.campaignDependency
+			p.campaignExitOverride, p.campaignExitBlock = exit.Model, blocker
 			p.campaignDependency = nil
 			p.routeKnown = false
 			return true

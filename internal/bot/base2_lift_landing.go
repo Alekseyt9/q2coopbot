@@ -126,6 +126,15 @@ func (p *Planner) clearBase2LiftRim(s quake.Snapshot, cmd quake.UserCmd) (quake.
 	if step == nil || step.Displacement[0] <= 0 || !p.ware1GroundMoveClear(s, probe, s.Movers) {
 		return cmd, false
 	}
+	route := p.World.Route
+	if x >= edge && len(route) > 0 && route[0].Model == 50 && route[0].ElevatorPhase == "board" {
+		// On the fixed east landing the old boarding reach can pull
+		// the bot back to the rim as soon as the guard yields control.
+		p.routeKnown = false
+		if p.elevator != nil && p.elevator.model == 50 {
+			p.elevator = nil
+		}
+	}
 	return move, true
 }
 
