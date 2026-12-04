@@ -888,6 +888,29 @@ func (p *Planner) bunk1PoolGateReady() bool {
 	return p.bunk1LavaBridgeCrossed && p.bunk1PoolButtonPressed
 }
 
+func (p *Planner) bunk1RejoinCrateLane(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	if !bunk1ReturnEnabled() || s.Map != "bunk1" || p.campaignDestination != "ware1" ||
+		p.World.Geometry == nil || p.World.Goal != "reach_level_exit" || p.World.Navigation != "unreachable" ||
+		p.campaignDependency != nil || p.elevator != nil || p.jump != nil || !s.OnGround || s.Health <= 0 {
+		return cmd, false
+	}
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if p.Nav != nil && x >= -1720 && x <= -1660 && y >= 1432 && y <= 1500 && math.Abs(z-24.125) <= 2 {
+		// The AAS area above the hatch can be disconnected by the live
+		// mover. West of its footprint the yard has continuous support.
+		rejoin := quake.Vec3{-1760, y, 24.125}
+		if _, ok := p.campaignDependencyNavigator(s).Route(rejoin, p.goalPoint); ok {
+			return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, rejoin, "bunk1_west_crate_lane_rejoin", 135)
+		}
+		return cmd, false
+	}
+	if x < -2160 || x > -2110 || y < 1039 || y > 1145 || math.Abs(z+103.875) > 2 {
+		return cmd, false
+	}
+	rejoin := quake.Vec3{-2152, 1174, -103.875}
+	return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, rejoin, "bunk1_lower_crate_lane_rejoin", 135)
+}
+
 func (p *Planner) bunk1CrateRoomGoal(s quake.Snapshot) (quake.Vec3, bool) {
 	if !bunk1ReturnEnabled() || s.Map != "bunk1" || p.campaignDestination != "ware1" || p.campaignDependency != nil {
 		return quake.Vec3{}, false

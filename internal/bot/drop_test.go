@@ -8,6 +8,34 @@ import (
 	"q2coopbot/internal/quake"
 )
 
+func TestBunk1CrateWalkDownRejoinsWarehouseRoute(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/bunk1.aas"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 BSP/AAS")
+	}
+	g, err := quake.LoadMap(root, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nav, err := quake.LoadAAS(root + "/maps/bunk1.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "bunk1", Self: quake.Vec3{-631, -180.125, 72.125},
+		Health: 18, OnGround: true, Gravity: 800}
+	goal := quake.Vec3{-3128, 1464, 152.125}
+	route, ok := nav.Route(s.Self, goal)
+	if !ok {
+		t.Fatal("expected authored route over the crate")
+	}
+	p := Planner{Nav: nav, campaignDestination: "ware1", goalPoint: goal, World: World{
+		Geometry: &g, Goal: "reach_level_exit", Snapshot: s, Route: route}}
+	if !p.planShortWalkDown() || p.jump == nil || !p.jump.drop || p.jump.landing[2] != 24.125 ||
+		p.jump.landing[0] >= -670 || p.jump.landing[1] != s.Self[1] {
+		t.Fatalf("want a verified walk off the west side of the crate, got %+v", p.jump)
+	}
+}
+
 func TestBase2FallExitFromObservedFlapRim(t *testing.T) {
 	assets := filepath.Join("..", "..", "workspace", "runtime", "q2go", "baseq2")
 	aas := filepath.Join(assets, "maps", "base2.aas")

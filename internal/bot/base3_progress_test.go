@@ -32,6 +32,35 @@ func TestBase3EastKeyShelfRejoinsCampaignRoute(t *testing.T) {
 	}
 }
 
+func TestBase3KeyLedgeRejoinAvoidsExposedWaypoint(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/base3.aas"); os.IsNotExist(err) {
+		t.Skip("requires base3 BSP/AAS")
+	}
+	g, err := quake.LoadMap(root, "base3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "base3", Self: quake.Vec3{1123, 128.875, -423.875}, Health: 65, OnGround: true}
+	p := Planner{World: World{Geometry: &g, Goal: "reach_level_exit", Snapshot: s,
+		Campaign: &CampaignDecision{State: "collect_base3_blue_key"}}}
+	fire := quake.UserCmd{Pitch: 240, Buttons: 1, Msec: 100}
+	move, ok := p.base3KeyLedgeRejoin(s, fire)
+	if !ok || move.Forward <= 0 || move.Side <= 0 || move.Up != 0 ||
+		move.Buttons != fire.Buttons || move.Yaw != fire.Yaw || move.Pitch != fire.Pitch {
+		t.Fatalf("want supported southeast movement preserving the shot, got %+v", move)
+	}
+	s.Self = quake.Vec3{1155, 70, -431.875}
+	move, ok = p.base3KeyLedgeRejoin(s, fire)
+	if !ok || move.Forward >= 0 || move.Side <= 0 || move.Buttons != fire.Buttons {
+		t.Fatalf("want to follow the lower tread southwest while firing, got %+v", move)
+	}
+	s.Self = quake.Vec3{1000, 32, -423.875}
+	if _, ok := p.base3KeyLedgeRejoin(s, fire); ok {
+		t.Fatal("ledge rejoin must yield at the connected western floor")
+	}
+}
+
 func TestBase3KeyGateRejoinsUpperRamp(t *testing.T) {
 	const assets = "../../workspace/runtime/q2go/baseq2"
 	if _, err := os.Stat(assets + "/maps/base3.aas"); os.IsNotExist(err) {

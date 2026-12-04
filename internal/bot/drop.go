@@ -16,6 +16,7 @@ func (p *Planner) planShortWalkDown() bool {
 	}
 	target := p.World.Route[0].Position
 	steps := []float64{40, 48, 56, 64}
+	maxDrop := 40.0
 	if s.Map == "base2" && p.campaignExitOverride == 38 &&
 		s.Self[0] >= -452 && s.Self[0] <= -442 && s.Self[1] >= 124 && s.Self[1] <= 142 &&
 		math.Abs(s.Self[2]+127.875) <= 2 {
@@ -23,6 +24,16 @@ func (p *Planner) planShortWalkDown() bool {
 		// radius. Step south into the supported lower passage instead.
 		target = quake.Vec3{s.Self[0], 96, s.Self[2]}
 		steps = []float64{32, 40}
+	}
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	bunk1Crate := s.Map == "bunk1" && p.campaignDestination == "ware1" && s.Teammate == nil &&
+		p.World.Goal == "reach_level_exit" && bunk1CrateRim(s.Self)
+	if bunk1Crate {
+		// The AAS asks for a walk from the crate to the far rim. Step
+		// off its west side onto the nearer connected floor.
+		target = quake.Vec3{x - 56, y, z}
+		steps = []float64{48, 56, 64}
+		maxDrop = 52
 	}
 	dx, dy := target[0]-s.Self[0], target[1]-s.Self[1]
 	distance := math.Hypot(dx, dy)
@@ -33,8 +44,8 @@ func (p *Planner) planShortWalkDown() bool {
 		probe := s.Self
 		probe[0] += dx / distance * step
 		probe[1] += dy / distance * step
-		drop, ok := g.GroundDrop(probe, 40)
-		if !ok || drop < 24 || drop > 40 {
+		drop, ok := g.GroundDrop(probe, maxDrop)
+		if !ok || drop < 24 || drop > maxDrop {
 			continue
 		}
 		landing := probe
@@ -61,6 +72,15 @@ func (p *Planner) planShortWalkDown() bool {
 		if !valid || !g.PlayerMoveClear(s.Self, above) || !g.PlayerMoveClear(above, landing) || g.DoorShotBlocked(s.Movers, s.Self, above) || g.DoorShotBlocked(s.Movers, above, landing) {
 			continue
 		}
+		if bunk1Crate {
+			entry := g.TracePlayerWithEntities(s.Self, above, false, s.Movers, s.CollisionBodies)
+			column := g.TracePlayerWithEntities(above, landing, false, s.Movers, s.CollisionBodies)
+			if !entry.Valid || entry.StartSolid || entry.Fraction < 1 ||
+				!column.Valid || column.StartSolid || column.Fraction < 1 ||
+				g.LaserMoveHazard(s.Self, above) || g.LaserMoveHazard(above, landing) || g.PlayerTouchesHazard(landing) {
+				continue
+			}
+		}
 		for _, mover := range s.Movers {
 			if !g.MoverHullClear(mover, s.Self, above) || !g.MoverHullClear(mover, above, landing) {
 				valid = false
@@ -74,8 +94,8 @@ func (p *Planner) planShortWalkDown() bool {
 			at := s.Self
 			at[0] += (landing[0] - s.Self[0]) * float64(i) / 8
 			at[1] += (landing[1] - s.Self[1]) * float64(i) / 8
-			floor, supported := g.GroundDrop(at, 40)
-			if !supported || floor > 40 {
+			floor, supported := g.GroundDrop(at, maxDrop)
+			if !supported || floor > maxDrop {
 				valid = false
 				break
 			}
@@ -90,6 +110,30 @@ func (p *Planner) planShortWalkDown() bool {
 		return true
 	}
 	return false
+}
+
+func bunk1CrateRim(at quake.Vec3) bool {
+	return at[0] >= -650 && at[0] <= -615 && at[1] >= -198 && at[1] <= -162 && math.Abs(at[2]-72.125) <= 2
+}
+
+func (p *Planner) bunk1CrateWalkDown(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	if s.Map != "bunk1" || p.campaignDestination != "ware1" || s.Teammate != nil ||
+		p.World.Goal != "reach_level_exit" || s.Health <= 0 {
+		return cmd, false
+	}
+	if p.jump == nil && (!bunk1CrateRim(s.Self) || !p.planShortWalkDown()) {
+		return cmd, false
+	}
+	if !p.jump.drop || !bunk1CrateRim(p.jump.from) || p.jump.landing[0] >= p.jump.from[0]-40 {
+		return cmd, false
+	}
+	decision := p.World.Command
+	move, ok := p.jumpCommand(quake.UserCmd{Msec: cmd.Msec})
+	decision.MoveSource = "bunk1_crate_walk_down"
+	decision.Skill = p.World.Command.Skill
+	decision.MoveLimitReason = p.World.Command.LimitReason
+	p.World.Command = decision
+	return copyRouteMovement(cmd, move, s), ok
 }
 
 // planWalkOff accepts only a short AAS walk-off reach with a BSP-verified

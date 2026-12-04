@@ -8,6 +8,33 @@ import (
 	"q2coopbot/internal/quake"
 )
 
+func TestMintroSouthCorridorStepsAroundTheInsideCorner(t *testing.T) {
+	root := os.Getenv("Q2_SEARCH_SCAN_ROOT")
+	if root == "" {
+		t.Skip("assets")
+	}
+	g, err := quake.LoadMap(root, "mintro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := Planner{World: World{Geometry: &g, Goal: "reach_level_exit",
+		Campaign: &CampaignDecision{State: "approach_mintro_stairs"}}}
+	s := quake.Snapshot{Map: "mintro", Self: quake.Vec3{-591.875, -2396.125, 640.125},
+		Health: 24, OnGround: true,
+		Movers: []quake.Mover{{Model: 4, SolidKnown: true, Solid: 31},
+			{Model: 17, SolidKnown: true, Solid: 31, Origin: quake.Vec3{0, 0, -122}}}}
+	fire := quake.UserCmd{Pitch: 520, Buttons: 1, Msec: 100}
+	move, ok := p.mintroSouthCorridorMove(s, fire)
+	if !ok || move.Side <= 0 || move.Forward != 0 || move.Buttons != fire.Buttons || move.Pitch != fire.Pitch {
+		t.Fatalf("want southward move preserving the shot, got %+v", move)
+	}
+	s.Self = quake.Vec3{-602.875, -2440.125, 646.03125}
+	move, ok = p.mintroSouthCorridorMove(s, fire)
+	if !ok || move.Forward >= 0 || move.Buttons != fire.Buttons {
+		t.Fatalf("want to continue west on the step while firing, got %+v", move)
+	}
+}
+
 func TestMintroRouteUsesShootableStairs(t *testing.T) {
 	root := os.Getenv("Q2_SEARCH_SCAN_ROOT")
 	if root == "" {

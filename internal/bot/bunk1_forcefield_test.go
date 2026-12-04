@@ -139,6 +139,56 @@ func TestBunk1CrateRoomCanBeReachedFromLowerLane(t *testing.T) {
 	}
 }
 
+func TestBunk1RejoinsLowerCrateLaneFromUnreachableTrench(t *testing.T) {
+	const assets = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(assets + "/maps/bunk1.aas"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 BSP/AAS")
+	}
+	t.Setenv("Q2_BUNK1_LIFT_RETURN", "1")
+	g, err := quake.LoadMap(assets, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "bunk1", Self: quake.Vec3{-2140.375, 1054.375, -103.875}, OnGround: true, Health: 80}
+	p := Planner{campaignDestination: "ware1", World: World{
+		Geometry: &g, Goal: "reach_level_exit", Navigation: "unreachable", Snapshot: s,
+	}}
+	fire := quake.UserCmd{Yaw: 16384, Buttons: 1, Msec: 100}
+	move, ok := p.bunk1RejoinCrateLane(s, fire)
+	if !ok || move.Forward <= 0 || move.Yaw != fire.Yaw || move.Buttons != fire.Buttons {
+		t.Fatalf("want supported movement towards the crate lane while firing, got %+v", move)
+	}
+	p.World.Navigation = "ready"
+	if _, ok := p.bunk1RejoinCrateLane(s, fire); ok {
+		t.Fatal("recovery must yield when navigation has a route")
+	}
+}
+
+func TestBunk1RejoinsWestLaneFromHatch(t *testing.T) {
+	const assets = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(assets + "/maps/bunk1.aas"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 BSP/AAS")
+	}
+	t.Setenv("Q2_BUNK1_LIFT_RETURN", "1")
+	g, err := quake.LoadMap(assets, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nav, err := quake.LoadAAS(assets + "/maps/bunk1.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "bunk1", Self: quake.Vec3{-1697.375, 1463.5, 24.125}, OnGround: true, Health: 33,
+		Movers: []quake.Mover{{Model: 70, Solid: 31, SolidKnown: true}}}
+	p := Planner{Nav: nav, campaignDestination: "ware1", goalPoint: quake.Vec3{-2184, 1536, 24.125},
+		World: World{Geometry: &g, Goal: "reach_level_exit", Navigation: "unreachable", Snapshot: s}}
+	fire := quake.UserCmd{Yaw: -32768, Buttons: 1, Msec: 100}
+	move, ok := p.bunk1RejoinCrateLane(s, fire)
+	if !ok || move.Forward <= 0 || move.Yaw != fire.Yaw || move.Buttons != fire.Buttons {
+		t.Fatalf("want a supported westward step while firing, got %+v, active %t", move, ok)
+	}
+}
+
 func TestBunk1LeaveCrateLiftUsesUpperGallery(t *testing.T) {
 	const assets = "../../workspace/runtime/q2go/baseq2"
 	if _, err := os.Stat(assets + "/maps/bunk1.aas"); os.IsNotExist(err) {

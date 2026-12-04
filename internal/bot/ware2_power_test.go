@@ -167,15 +167,76 @@ func TestWare2ExitStairsWaitForEveryTread(t *testing.T) {
 		t.Fatalf("want route to the stair button, got %+v", d)
 	}
 	d.ButtonMoved = true
-	s.Movers[0].Origin[2] = -16
+	s.Movers[0].Origin[2] = -18
 	if ware2ExitStairsReady(s, d) {
 		t.Fatal("only the top tread has finished")
 	}
 	for model := 46; model <= 53; model++ {
 		s.Movers = append(s.Movers, quake.Mover{Model: model, Solid: 31, SolidKnown: true,
-			Origin: quake.Vec3{0, 0, float64(model-55) * 16}})
+			Origin: quake.Vec3{0, 0, float64(model-55)*16 - 2}})
 	}
 	if !ware2ExitStairsReady(s, d) {
 		t.Fatal("all treads are in their final positions")
+	}
+	p.World.Goal = "reach_level_exit"
+	s.Self = quake.Vec3{1691.625, -187.25, 152.125}
+	shot := quake.UserCmd{Yaw: 8192, Buttons: 1, Msec: 100}
+	move, ok := p.ware2ExitStairsMove(s, shot)
+	step := predictCombatGroundStep(s, move)
+	if !ok || step == nil || step.Displacement[0] >= 0 || move.Buttons != shot.Buttons || move.Yaw != shot.Yaw {
+		t.Fatalf("want supported movement from the rim to the first tread, got %+v and %t", move, ok)
+	}
+}
+
+func TestWare2ClosedLowerDoorUsesManualButton(t *testing.T) {
+	root := os.Getenv("Q2_SEARCH_SCAN_ROOT")
+	if root == "" {
+		t.Skip("assets")
+	}
+	g, err := quake.LoadMap(root, "ware2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nav, err := quake.LoadAAS(root + "/maps/ware2.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := Planner{Campaign: true, Nav: nav, campaignDestination: "jail1",
+		World: World{Geometry: &g, Goal: "reach_level_exit"}}
+	s := quake.Snapshot{Map: "ware2", Health: 48, Frame: 1200, OnGround: true,
+		Self:   quake.Vec3{2305.125, 35.75, -231.875},
+		Movers: []quake.Mover{{Model: 9, Solid: 31, SolidKnown: true, Origin: quake.Vec3{0, 0, 2}}}}
+	parent := &CampaignDependency{DoorModel: 11, State: "approach_activation"}
+	p.campaignDependency = parent
+	p.discoverCampaignDependency(s, -40, 0)
+	d := p.campaignDependency
+	if d == nil || d.Parent != parent || d.DoorModel != 9 || d.Activation.Trigger.Model != 7 ||
+		d.Goal != (quake.Vec3{2462, 304, -231.875}) {
+		t.Fatalf("want manual button for an observed closed lower door, got %+v", d)
+	}
+	approach := s
+	approach.Self = quake.Vec3{2606.875, 278.875, -231.875}
+	p.World.Navigation = "ready"
+	shot := quake.UserCmd{Yaw: 8192, Buttons: 1, Msec: 100}
+	move, ok := p.ware2ConsoleCombatMove(approach, shot)
+	step := predictCombatGroundStep(approach, move)
+	if !ok || step == nil || step.Displacement[0] >= 0 || move.Buttons != shot.Buttons || move.Yaw != shot.Yaw {
+		t.Fatalf("want westward final leg with no AAS waypoints, got %+v and %t", move, ok)
+	}
+	p.World.Campaign = &CampaignDecision{}
+	expired := s
+	expired.Frame += 301
+	p.campaignDependencyGoal(expired)
+	if p.campaignDependency != nil {
+		t.Fatal("bot remained stuck on the expired lower door objective")
+	}
+	s.Self = quake.Vec3{2173, 190.75, -231.875}
+	s.Frame = p.campaignDependencyRetry
+	s.Movers[0].Model = 11
+	s.Movers[0].Origin = quake.Vec3{}
+	p.discoverCampaignDependency(s, 3, 32)
+	d = p.campaignDependency
+	if d == nil || d.DoorModel != 11 || d.Activation.Trigger.Model != 10 || d.Goal != (quake.Vec3{2368, 158, -231.875}) {
+		t.Fatalf("want button for the next lower door, got %+v", d)
 	}
 }

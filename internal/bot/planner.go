@@ -65,6 +65,10 @@ type Planner struct {
 	bunk1Warehouse            bunk1WarehouseProgress
 	ware2Power                ware2PowerProgress
 	mintroStairsClimbed       bool
+	mine2Switches             [2]bool
+	mine2LiftExited           bool
+	mine3BridgeLowered        bool
+	fact2MachineryStopped     bool
 	bunk1AvoidLift            bool
 	bunk1ExplosiveCleared     bool
 	bunk1ForcefieldCleared    bool
@@ -272,6 +276,10 @@ func (p *Planner) setMap(name, root string) {
 	p.bunk1Warehouse = bunk1WarehouseProgress{}
 	p.ware2Power = ware2PowerProgress{}
 	p.mintroStairsClimbed = false
+	p.mine2Switches = [2]bool{}
+	p.mine2LiftExited = false
+	p.mine3BridgeLowered = false
+	p.fact2MachineryStopped = false
 	p.bunk1AvoidLift = false
 	p.bunk1ExplosiveCleared = false
 	p.bunk1ForcefieldCleared = false
@@ -426,6 +434,7 @@ func (p *Planner) update(s quake.Snapshot, root string) {
 	}
 	if previous.Frame > 0 && previous.Health <= 0 && s.Health > 0 {
 		p.mintroStairsClimbed = false
+		p.mine2LiftExited = false
 		p.deathFrame = 0
 		p.bridgeLink = nil
 		p.routeKnown = false
@@ -868,6 +877,12 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	if move, active := p.bunk1ForcefieldCross(s, cmd); active {
 		return move
 	}
+	if move, active := p.bunk1RejoinCrateLane(s, cmd); active {
+		return move
+	}
+	if move, active := p.bunk1CrateWalkDown(s, cmd); active {
+		return move
+	}
 	if move, active := p.bunk1BoardCrateLiftFromRecess(s, cmd); active {
 		return move
 	}
@@ -1121,7 +1136,31 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	if move, ok := p.securityExitDeckWalk(s, cmd); ok {
 		return move
 	}
+	if move, ok := p.base3KeyLedgeRejoin(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.mintroSouthCorridorMove(s, cmd); ok {
+		return move
+	}
 	if move, ok := p.mintroStairWalk(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.mine2TouchMachinerySwitch(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.mine2RejoinFromLift(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.mine2LiftMove(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.mine3BridgeSlopeMove(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.mine3TouchFactoryButton(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.factoryExitButtonMove(s, cmd); ok {
 		return move
 	}
 	if move, ok := p.rejoinBase2LowerExit(s, cmd); ok {
@@ -1188,6 +1227,15 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 		return move
 	}
 	if move, ok := p.ware2SouthRampMove(s, cmd, false); ok {
+		return move
+	}
+	if move, ok := p.ware2ExitStairsMove(s, cmd); ok {
+		return move
+	}
+	if shot, ok := p.ware2BreakJumpApproach(s, prev, cmd); ok {
+		return shot
+	}
+	if move, ok := p.ware2GapMove(s, cmd); ok {
 		return move
 	}
 	if move, ok := p.ware2CargoDescent(s, cmd); ok {

@@ -662,7 +662,7 @@ func (p *Planner) ware1ReturnStairs(s quake.Snapshot, cmd quake.UserCmd) (quake.
 
 func (p *Planner) ware1ShortcutDependency(s quake.Snapshot) *CampaignDependency {
 	g := p.World.Geometry
-	if !ware1CubeTrial(s) || g == nil || p.Nav == nil || s.Frame < p.campaignDependencyRetry {
+	if !ware1CubeTrial(s) || g == nil || p.Nav == nil {
 		return nil
 	}
 	nearDoor := math.Abs(s.Self[2]+103.875) <= 5 && quake.Horizontal(s.Self, quake.Vec3{-1472, -500, 0}) <= 80
@@ -670,17 +670,26 @@ func (p *Planner) ware1ShortcutDependency(s quake.Snapshot) *CampaignDependency 
 	// The upper deck also has a direct walking reach to the button.
 	// Discover it before the cube route tries to drop to the locked door.
 	onButtonDeck := s.OnGround && buttonDistance <= 112 && p.Nav.ExactAreaFor(s.Self) == 1173
-	if !nearDoor && buttonDistance > 48 && !onButtonDeck && !ware1ButtonLedge(s) && !ware1ButtonCrate(s) {
-		return nil
-	}
-	var live quake.Mover
+	var live, buttonMover quake.Mover
+	onLift := false
 	for _, mover := range s.Movers {
-		if mover.Model == 95 && mover.SolidKnown && mover.Solid != 0 && mover.Origin == (quake.Vec3{}) {
-			live = mover
-			break
+		switch mover.Model {
+		case 95:
+			if mover.SolidKnown && mover.Solid != 0 && mover.Origin == (quake.Vec3{}) {
+				live = mover
+			}
+		case 99:
+			if s.OnGround && mover.SolidKnown && mover.Solid != 0 {
+				_, onLift = g.MoverFooting(mover, s.Self, .6)
+			}
+		case 100:
+			if mover.SolidKnown && mover.Solid != 0 {
+				buttonMover = mover
+			}
 		}
 	}
-	if live.Model == 0 {
+	if live.Model == 0 || !nearDoor && buttonDistance > 48 && !onButtonDeck &&
+		!onLift && !ware1ButtonLedge(s) && !ware1ButtonCrate(s) {
 		return nil
 	}
 	var door, button, relay, trigger quake.MapEntity
@@ -700,10 +709,11 @@ func (p *Planner) ware1ShortcutDependency(s quake.Snapshot) *CampaignDependency 
 		trigger.Model == 0 || relay.Target != trigger.TargetName || trigger.Target != door.TargetName {
 		return nil
 	}
-	d := p.campaignTouchButtonDependency(s, live, quake.Activation{
+	activation := quake.Activation{
 		Trigger: button, Chain: []quake.MapEntity{button, relay, trigger, door},
-	}, false)
-	if d == nil {
+	}
+	pressed := buttonMover.Model != 0 && quake.Distance(buttonMover.Origin, button.Origin) > 1
+	if !pressed && s.Frame < p.campaignDependencyRetry {
 		return nil
 	}
 	bounds, ok := g.TouchBounds(trigger)
@@ -714,6 +724,19 @@ func (p *Planner) ware1ShortcutDependency(s quake.Snapshot) *CampaignDependency 
 	contact, ok := p.campaignExitContact(quake.MapExit{Min: bounds.Min, Max: bounds.Max, Center: center}, s.Self)
 	if !ok {
 		return nil
+	}
+	var d *CampaignDependency
+	if pressed {
+		// The switch permanently enables the separate floor trigger.
+		// Resume that step even if the lift has carried us out of the
+		// area from which the original switch could be reached.
+		d = &CampaignDependency{State: "approach_activation", DoorModel: live.Model, Activation: activation,
+			Goal: contact, ButtonMoved: true, initial: live.Origin, started: s.Frame}
+	} else {
+		d = p.campaignTouchButtonDependency(s, live, activation, false)
+		if d == nil {
+			return nil
+		}
 	}
 	d.ProbeFrom, d.ProbeTo = contact, contact
 	doorBounds, _ := g.TouchBounds(door)
@@ -884,6 +907,15 @@ func (p *Planner) ware1LeaveShortcutLift(s quake.Snapshot, cmd quake.UserCmd) (q
 			{Kind: 7, ToArea: area, Position: s.Self},
 			{Kind: 7, ToArea: area, Position: at},
 		}, affordableWare1ExitDrop) {
+			// From the east side the drop probe is too long. Walk on
+			// the raised platform before retrying the checked descent.
+			approach := s.Self
+			approach[0] = box.Min[0] + 56
+			if s.Self[0]-approach[0] > 4 {
+				if _, supported := g.MoverFooting(mover, approach, .6); supported {
+					return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, approach, "ware1_shortcut_lift_approach", 95)
+				}
+			}
 			return cmd, false
 		}
 		if !elevatorHullClear(p.jump.landing, box, mover.Origin) {

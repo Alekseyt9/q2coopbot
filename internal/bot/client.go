@@ -1209,6 +1209,12 @@ func (c *Client) run(ctx context.Context) error {
 						cmd = move
 					}
 					if directCombat {
+						if move, ok := c.planner.ware2GapMove(c.planner.World.Snapshot, cmd); ok {
+							cmd = move
+						}
+						if move, ok := c.planner.ware2ExitStairsMove(c.planner.World.Snapshot, cmd); ok {
+							cmd = move
+						}
 						if move, ok := c.planner.ware2ConsoleCombatMove(c.planner.World.Snapshot, cmd); ok {
 							cmd = move
 						}
@@ -1221,6 +1227,27 @@ func (c *Client) run(ctx context.Context) error {
 						if move, ok := c.planner.securityUpperCorridorCombatMove(c.planner.World.Snapshot, cmd); ok {
 							cmd = move
 						}
+						if move, ok := c.planner.mintroSouthCorridorMove(c.planner.World.Snapshot, cmd); ok {
+							cmd = move
+						}
+						if move, ok := c.planner.mine2TouchMachinerySwitch(c.planner.World.Snapshot, cmd); ok {
+							cmd = move
+						}
+						if move, ok := c.planner.mine2RejoinFromLift(c.planner.World.Snapshot, cmd); ok {
+							cmd = move
+						}
+						if move, ok := c.planner.mine2LiftMove(c.planner.World.Snapshot, cmd); ok {
+							cmd = move
+						}
+						if move, ok := c.planner.mine3BridgeSlopeMove(c.planner.World.Snapshot, cmd); ok {
+							cmd = move
+						}
+						if move, ok := c.planner.mine3TouchFactoryButton(c.planner.World.Snapshot, cmd); ok {
+							cmd = move
+						}
+						if move, ok := c.planner.factoryExitButtonMove(c.planner.World.Snapshot, cmd); ok {
+							cmd = move
+						}
 						if move, ok := c.planner.jail1StepOverEntryDoor(c.planner.World.Snapshot, cmd); ok {
 							cmd = move
 						}
@@ -1229,7 +1256,16 @@ func (c *Client) run(ctx context.Context) error {
 						cmd = c.planner.base3KeyRouteCombatStep(c.planner.World.Snapshot, cmd)
 						cmd = c.planner.base3KeyParasiteRetreat(c.planner.World.Snapshot, cmd)
 						cmd = c.planner.base3KeyLedgeBrake(c.planner.World.Snapshot, cmd)
+						if move, ok := c.planner.base3KeyLedgeRejoin(c.planner.World.Snapshot, cmd); ok {
+							cmd = move
+						}
 						cmd = c.planner.bunk1CrateLaneBrake(c.planner.World.Snapshot, cmd)
+						if move, ok := c.planner.bunk1RejoinCrateLane(c.planner.World.Snapshot, cmd); ok {
+							cmd = move
+						}
+						if move, ok := c.planner.bunk1CrateWalkDown(c.planner.World.Snapshot, cmd); ok {
+							cmd = move
+						}
 						cmd = c.planner.bunk1WarehouseLandingBrake(c.planner.World.Snapshot, cmd)
 						cmd = c.planner.bunk1LavaBankBrake(c.planner.World.Snapshot, cmd)
 						cmd = c.planner.bunk1PoolTakeoffBrake(c.planner.World.Snapshot, cmd)

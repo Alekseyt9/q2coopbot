@@ -159,7 +159,7 @@ func TestJail1ExitTravelWhenEnemiesAreBehindWalls(t *testing.T) {
 	w := World{
 		Campaign: &CampaignDecision{State: "approach_exit"}, Goal: "reach_level_exit", Navigation: "ready",
 		Snapshot: quake.Snapshot{Map: "jail1", Frame: 100, Health: 64,
-			Self: quake.Vec3{-324.625, -3171.125, 88.125},
+			Self:    quake.Vec3{-324.625, -3171.125, 88.125},
 			Enemies: []quake.Object{{Origin: quake.Vec3{63.875, -3063.25, 88}, ClearShot: &clear}}},
 	}
 	var gate campaignQuietTravel
@@ -173,6 +173,38 @@ func TestJail1ExitTravelWhenEnemiesAreBehindWalls(t *testing.T) {
 	w.Snapshot.Frame++
 	if gate.ready(w, 1) {
 		t.Fatal("navigation kept control after the enemy became visible")
+	}
+}
+
+func TestMineObjectivesResumeWhenTheEnemyIsOccluded(t *testing.T) {
+	for _, stage := range []struct{ level, state string }{
+		{"mine2", "activate_mine2_machinery"},
+		{"mine2", "return_mine2_lift"},
+		{"mine3", "lower_mine3_access_bridge"},
+	} {
+		t.Run(stage.state, func(t *testing.T) {
+			clear := true
+			w := World{
+				Campaign: &CampaignDecision{State: stage.state}, Navigation: "ready", Goal: "reach_level_exit",
+				Snapshot: quake.Snapshot{Map: stage.level, Frame: 100, Health: 80,
+					Enemies: []quake.Object{{Origin: quake.Vec3{200, 0, 0}, ClearShot: &clear}}},
+			}
+			var gate campaignQuietTravel
+			if !campaignOcclusionTravel(w) || gate.ready(w, 1) {
+				t.Fatal("a clear shot should keep combat active")
+			}
+			clear = false
+			for w.Snapshot.Frame = 101; w.Snapshot.Frame <= 108; w.Snapshot.Frame++ {
+				if got := gate.ready(w, 1); got != (w.Snapshot.Frame == 108) {
+					t.Fatalf("frame %d: unexpected quiet travel %t", w.Snapshot.Frame, got)
+				}
+			}
+			clear = true
+			w.Snapshot.Frame++
+			if gate.ready(w, 1) {
+				t.Fatal("a reappearing enemy should interrupt travel")
+			}
+		})
 	}
 }
 

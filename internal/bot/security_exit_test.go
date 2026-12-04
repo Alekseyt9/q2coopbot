@@ -8,6 +8,44 @@ import (
 	"q2coopbot/internal/quake"
 )
 
+func TestSecurityRespawnReopensTheArenaGates(t *testing.T) {
+	root := os.Getenv("Q2_SEARCH_SCAN_ROOT")
+	if root == "" {
+		t.Skip("assets")
+	}
+	g, err := quake.LoadMap(root, "security")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nav, err := quake.LoadAAS(filepath.Join(root, "maps", "security.aas"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := Planner{Campaign: true, CampaignRoute: []string{"security", "mintro"}, Nav: nav,
+		World: World{Geometry: &g, Goal: "reach_level_exit"}}
+	s := quake.Snapshot{Map: "security", Self: quake.Vec3{-172.125, 639.875, 200.125}, Health: 100, OnGround: true,
+		Movers: []quake.Mover{{Model: 51, SolidKnown: true, Solid: 31}, {Model: 52, SolidKnown: true, Solid: 31}}}
+	goal, ok := p.campaignGoal(s)
+	d := p.campaignDependency
+	if !ok || d == nil || d.Activation.Trigger.Model != 2 || goal[0] < 580 || goal[1] > 620 {
+		t.Fatalf("want route to the arena gate switch, got %v and %+v", goal, d)
+	}
+	if securityGateOpened(s, d) {
+		t.Fatal("solid gates must keep the dependency pending")
+	}
+	s.Self = quake.Vec3{617.875, 576, 200.125}
+	securityGateOpened(s, d)
+	s.Movers = nil
+	s.Self = quake.Vec3{598.25, 576, 200.125}
+	if securityGateOpened(s, d) {
+		t.Fatal("missing gates alone cannot confirm activation")
+	}
+	d.ButtonMoved = true
+	if !securityGateOpened(s, d) {
+		t.Fatal("want confirmation when the gates disappear at the operated switch")
+	}
+}
+
 func TestSecurityExitApproachesAndBoardsObservedDeck(t *testing.T) {
 	root := os.Getenv("Q2_SEARCH_SCAN_ROOT")
 	if root == "" {

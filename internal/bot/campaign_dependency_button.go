@@ -341,8 +341,11 @@ func (p *Planner) campaignDependencyButtonCommand(cmd quake.UserCmd) (quake.User
 		math.Abs(s.Self[2]-d.Goal[2]) > 4 {
 		return cmd, false
 	}
+	return p.campaignTouchButtonCommand(s, cmd, d.Activation.Trigger, false)
+}
+
+func (p *Planner) campaignTouchButtonCommand(s quake.Snapshot, cmd quake.UserCmd, button quake.MapEntity, checkHullSupport bool) (quake.UserCmd, bool) {
 	g := p.World.Geometry
-	button := d.Activation.Trigger
 	bounds, ok := g.TouchBounds(button)
 	if !ok {
 		return cmd, false
@@ -372,11 +375,32 @@ func (p *Planner) campaignDependencyButtonCommand(cmd quake.UserCmd) (quake.User
 	}
 	trace := g.TracePlayerWithEntities(s.Self, to, false, movers, s.CollisionBodies)
 	if !trace.Valid || trace.StartSolid || trace.Fraction < 1 ||
-		g.GroundMoveHazardStep(p.Nav, s.Self, step.Displacement[0], step.Displacement[1], quake.Horizontal(s.Self, to)) != "" ||
 		g.LaserMoveHazard(s.Self, to) || g.PlayerTouchesHazard(to) {
 		return cmd, false
 	}
+	if checkHullSupport {
+		velocity := step.Velocity
+		velocity[2] = -80
+		if _, supported := p.bunk1SupportedRouteStep(s.Self, velocity, movers, s.CollisionBodies); !supported {
+			return cmd, false
+		}
+	} else if g.GroundMoveHazardStep(p.Nav, s.Self, step.Displacement[0], step.Displacement[1], quake.Horizontal(s.Self, to)) != "" {
+		return cmd, false
+	}
 	return move, true
+}
+
+func (p *Planner) campaignTouchButtonModel(s quake.Snapshot, cmd quake.UserCmd, model int, source string, checkHullSupport bool) (quake.UserCmd, bool) {
+	for _, entity := range p.World.Geometry.Entities {
+		if entity.Model == model && entity.Class == "func_button" && entity.Health == 0 {
+			move, ok := p.campaignTouchButtonCommand(s, cmd, entity, checkHullSupport)
+			if ok {
+				p.World.Command.MoveSource = source
+			}
+			return move, ok
+		}
+	}
+	return cmd, false
 }
 
 // The two leaves permanently slide in opposite directions. A diagonal

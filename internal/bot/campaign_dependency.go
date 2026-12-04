@@ -84,8 +84,15 @@ func (p *Planner) discoverCampaignDependency(s quake.Snapshot, dx, dy float64) {
 	}
 	conditions := p.campaignUnitConditions(model)
 	best := math.Inf(1)
-	var selected *CampaignDependency
-	for _, activation := range g.TouchActivationsForDoor(model) {
+	selected := p.ware2LowerDoorButton(s, *live)
+	if selected != nil {
+		selected.Parent = parent
+	}
+	var activations []quake.Activation
+	if selected == nil {
+		activations = g.TouchActivationsForDoor(model)
+	}
+	for _, activation := range activations {
 		bounds, _ := g.TouchBounds(activation.Trigger)
 		exit := quake.MapExit{Min: bounds.Min, Max: bounds.Max, Center: quake.Vec3{(bounds.Min[0] + bounds.Max[0]) / 2, (bounds.Min[1] + bounds.Max[1]) / 2, (bounds.Min[2] + bounds.Max[2]) / 2}}
 		at, ok := p.campaignExitContact(exit, s.Self)
@@ -125,6 +132,11 @@ func (p *Planner) discoverCampaignDependency(s quake.Snapshot, dx, dy float64) {
 
 func (p *Planner) campaignDependencyGoal(s quake.Snapshot) (quake.Vec3, bool, bool) {
 	d := p.campaignDependency
+	if p.ware2LowerDoorSuperseded(s, d) {
+		p.campaignDependency = nil
+		p.routeKnown = false
+		return quake.Vec3{}, false, false
+	}
 	if p.bunk1PitLiftSuperseded(s, d) {
 		if p.button != nil && p.button.campaign && p.button.doorModel == d.DoorModel {
 			p.button = nil
@@ -170,7 +182,7 @@ func (p *Planner) campaignDependencyGoal(s quake.Snapshot) (quake.Vec3, bool, bo
 	routeButtonActivated := p.bunk1RouteButtonConfirmed(s, d)
 	if p.confirmBunk1DoorPair(s, d) || p.confirmWare1ReturnDoors(s, d) ||
 		explosiveCleared || forcefieldCleared || routeButtonActivated ||
-		ware2UpperExitCleared(s, d) || ware2ExitStairsReady(s, d) {
+		ware2UpperExitCleared(s, d) || ware2ExitStairsReady(s, d) || securityGateOpened(s, d) {
 		p.bunk1ExplosiveCleared = p.bunk1ExplosiveCleared || explosiveCleared
 		p.bunk1CrateLiftOpened = p.bunk1CrateLiftOpened || routeButtonActivated && d.DoorModel == 63
 		p.bunk1DescentDoorOpened = p.bunk1DescentDoorOpened || routeButtonActivated && d.DoorModel == 66
@@ -231,7 +243,7 @@ func (p *Planner) campaignDependencyGoal(s quake.Snapshot) (quake.Vec3, bool, bo
 	if !shortcutActivated && s.Frame-d.started > 300 {
 		d.State = "activation_timeout"
 		// Failed nested attempts remain explicit; don't loop between parents.
-		if d.Parent != nil {
+		if d.Parent != nil && !(s.Map == "ware2" && d.DoorModel == 9 && d.Activation.Trigger.Model == 7) {
 			return quake.Vec3{}, false, true
 		}
 		p.campaignDependency = nil
@@ -270,7 +282,7 @@ func (p *Planner) campaignDependencyGoal(s quake.Snapshot) (quake.Vec3, bool, bo
 			if returnLift {
 				return bunk1ReturnDock, true, true
 			}
-			if routeButton || bunk1Return && d.DoorModel == 139 {
+			if routeButton || bunk1Return && d.DoorModel == 139 || securityGateTask(s, d) {
 				return d.Goal, true, true
 			}
 			return p.campaignButtonVerificationPoint(s, d), true, true

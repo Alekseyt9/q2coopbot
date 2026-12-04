@@ -8,6 +8,49 @@ import (
 
 var securityExitDeckApproach = quake.Vec3{440, 3140, -11.875}
 
+func (p *Planner) securityGateDependency(s quake.Snapshot) *CampaignDependency {
+	g := p.World.Geometry
+	if s.Map != "security" || p.campaignDestination != "mintro" || g == nil || p.Nav == nil ||
+		s.Frame < p.campaignDependencyRetry || s.Self[1] < 510 || s.Self[1] > 655 ||
+		math.Abs(s.Self[2]-200.125) > 4 {
+		return nil
+	}
+	for _, mover := range s.Movers {
+		if (mover.Model != 51 && mover.Model != 52) || !mover.SolidKnown || mover.Solid != 31 {
+			continue
+		}
+		for _, entity := range g.Entities {
+			if entity.Model == 2 && entity.Class == "func_button" && entity.Target == "t186" && entity.Health == 0 {
+				return p.campaignTouchButtonDependency(s, mover, quake.Activation{Trigger: entity}, true)
+			}
+		}
+	}
+	return nil
+}
+
+func securityGateTask(s quake.Snapshot, d *CampaignDependency) bool {
+	return s.Map == "security" && (d.DoorModel == 51 || d.DoorModel == 52) && d.Activation.Trigger.Model == 2
+}
+
+func securityGateOpened(s quake.Snapshot, d *CampaignDependency) bool {
+	if !securityGateTask(s, d) {
+		return false
+	}
+	// Either wall can leave the PVS on the walk to the switch. Verify
+	// from its adjacent landing, including native rebound from the button.
+	near := quake.Distance(s.Self, d.Goal) < 30
+	for _, mover := range s.Movers {
+		if (mover.Model == 51 || mover.Model == 52) && (!mover.SolidKnown || mover.Solid != 0) {
+			if near {
+				at := s.Self
+				d.lastSolidAt = &at
+			}
+			return false
+		}
+	}
+	return near && d.ButtonMoved && d.lastSolidAt != nil && quake.Distance(s.Self, *d.lastSolidAt) <= 24
+}
+
 func (p *Planner) securityPreparationGoal(s quake.Snapshot) (quake.Vec3, string, bool) {
 	if !p.campaignActive(s) || s.Health <= 0 || !s.InventoryKnown ||
 		p.Nav == nil || p.World.Geometry == nil || s.Self[1] > 460 || s.Self[2] > 220 ||

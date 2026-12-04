@@ -119,6 +119,20 @@ func campaignOcclusionTravel(w World) bool {
 	if s.Map == "jail2" {
 		return w.Campaign.State == "collect_jail2_blue_key" || w.Campaign.State == "unlock_jail2_blue_doors"
 	}
+	if s.Map == "mine2" {
+		return w.Campaign.State == "activate_mine2_machinery" || w.Campaign.State == "return_mine2_lift"
+	}
+	if s.Map == "mine3" {
+		return w.Campaign.State == "lower_mine3_access_bridge" || w.Campaign.State == "approach_mine3_factory_elevator"
+	}
+	if s.Map == "fact2" {
+		return w.Campaign.State == "stop_fact2_machinery" ||
+			w.Campaign.Exit != nil && w.Campaign.Exit.Destination == "fact1$fact1_2"
+	}
+	if s.Map == "fact1" {
+		return w.Campaign.State == "approach_fact1_power_exit" ||
+			w.Campaign.Exit != nil && w.Campaign.Exit.Destination == "fact2"
+	}
 	if s.Map != "base2" || w.Campaign.Exit == nil {
 		return false
 	}

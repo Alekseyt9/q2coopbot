@@ -1,8 +1,29 @@
 package bot
 
-import "q2coopbot/internal/quake"
+import (
+	"math"
+
+	"q2coopbot/internal/quake"
+)
 
 var mintroStairApproach = quake.Vec3{-1280, -272, 712.125}
+
+func (p *Planner) mintroSouthCorridorMove(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	d := p.World.Campaign
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "mintro" || d == nil || d.State != "approach_mintro_stairs" ||
+		p.World.Geometry == nil || p.World.Goal != "reach_level_exit" || !s.OnGround ||
+		s.Health <= 0 || p.jump != nil || p.elevator != nil ||
+		x < -686 || x > -460 || y < -2456 || y > -2388 || z < 638 || z > 649 {
+		return cmd, false
+	}
+	// Clear the inside corner before turning west across the low step.
+	target := quake.Vec3{-696, -2440, z}
+	if math.Abs(y-target[1]) > 5 {
+		target[0] = x
+	}
+	return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, "mintro_south_corridor", 110)
+}
 
 func mintroStairsReady(s quake.Snapshot) bool {
 	var ready [4]bool

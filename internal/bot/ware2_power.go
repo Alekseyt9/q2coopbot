@@ -3,6 +3,7 @@ package bot
 import (
 	"math"
 
+	"q2coopbot/internal/policy"
 	"q2coopbot/internal/quake"
 )
 
@@ -11,6 +12,23 @@ type ware2PowerProgress struct {
 	powered    bool
 	unlocked   bool
 	exitOpened bool
+}
+
+func (p *Planner) ware2LowerDoorButton(s quake.Snapshot, mover quake.Mover) *CampaignDependency {
+	g := p.World.Geometry
+	if s.Map != "ware2" || p.campaignDestination != "jail1" || p.Nav == nil || g == nil ||
+		(mover.Model != 9 && mover.Model != 11) || !mover.SolidKnown || mover.Solid == 0 {
+		return nil
+	}
+	button, action, ok := g.ButtonForDoor(mover.Model)
+	if !ok || action != "touch" || (mover.Model == 9 && button.Model != 7) ||
+		(mover.Model == 11 && button.Model != 10) {
+		return nil
+	}
+	// Door 9's one-shot trigger can close it. Both lower doors have a
+	// manual button reachable independently of the door it opens.
+	activation := quake.Activation{Trigger: button, Chain: g.ButtonDoorChain(button.Model, mover.Model)}
+	return p.campaignTouchButtonDependency(s, mover, activation, true)
 }
 
 func (p *Planner) ware2UpperExitDependency(s quake.Snapshot) *CampaignDependency {
@@ -101,15 +119,17 @@ func ware2ExitStairsTask(s quake.Snapshot, d *CampaignDependency) bool {
 }
 
 func ware2ExitStairsReady(s quake.Snapshot, d *CampaignDependency) bool {
-	if !ware2ExitStairsTask(s, d) || !d.ButtonMoved {
-		return false
-	}
+	return ware2ExitStairsTask(s, d) && d.ButtonMoved && ware2ExitTreadsLowered(s)
+}
+
+func ware2ExitTreadsLowered(s quake.Snapshot) bool {
 	var ready [9]bool
 	for _, mover := range s.Movers {
 		if mover.Model >= 45 && mover.Model <= 53 && mover.SolidKnown && mover.Solid != 0 {
-			depth := 16.0
+			// Native brush sizes include the two-unit bounds expansion.
+			depth := 18.0
 			if mover.Model > 45 {
-				depth = float64(55-mover.Model) * 16
+				depth = float64(55-mover.Model)*16 + 2
 			}
 			ready[mover.Model-45] = math.Abs(mover.Origin[2]+depth) < 1
 		}
@@ -122,12 +142,77 @@ func ware2ExitStairsReady(s quake.Snapshot, d *CampaignDependency) bool {
 	return true
 }
 
+func (p *Planner) ware2ExitStairsMove(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "ware2" || p.campaignDestination != "jail1" || p.World.Goal != "reach_level_exit" ||
+		p.World.Geometry == nil || !s.OnGround || s.Health <= 0 || p.jump != nil || p.elevator != nil ||
+		x < 1490 || x > 1740 || y < -221 || y > 25 || z < 18 || z > 155 || !ware2ExitTreadsLowered(s) {
+		return cmd, false
+	}
+	treads := [...]quake.Vec3{
+		{1672, -190, 152.125}, {1624, -194, 134.125}, {1568, -187, 118.125},
+		{1544, -139, 102.125}, {1530, -91, 86.125}, {1547, -39, 70.125},
+		{1600, -18, 54.125}, {1647, -11, 38.125}, {1691, 9, 22.125},
+	}
+	for _, step := range treads {
+		if math.Abs(step[2]-z) > 2 {
+			continue
+		}
+		move := worldMove(cmd, s, step[0]-x, step[1]-y, min(100, 10*quake.Horizontal(s.Self, step)), true)
+		move.Up = 0
+		probe := move
+		probe.Msec = 100
+		prediction := predictCombatGroundStep(s, probe)
+		if prediction == nil {
+			return cmd, false
+		}
+		g := p.World.Geometry
+		velocity := prediction.Velocity
+		velocity[2] = -80
+		next, ok := g.StepSlidePlayerWithEntities(s.Self, velocity, .1, false, s.Movers, s.CollisionBodies)
+		if !ok || quake.Horizontal(s.Self, next.Position) < 1 {
+			return cmd, false
+		}
+		below := next.Position
+		below[2] -= 18.5
+		floor := g.TracePlayerWithEntities(next.Position, below, false, s.Movers, s.CollisionBodies)
+		if !floor.Valid || floor.StartSolid || floor.Fraction == 1 || floor.Normal[2] < .7 ||
+			g.PlayerTouchesHazard(floor.End) || g.LaserMoveHazard(s.Self, floor.End) {
+			return cmd, false
+		}
+		p.World.Command.MoveSource = "ware2_exit_stair_walk"
+		p.World.Command.MoveLimitReason = ""
+		return move, true
+	}
+	return cmd, false
+}
+
 func (p *Planner) ware2ConsoleCombatMove(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
 	d := p.campaignDependency
-	if s.Map != "ware2" || d == nil || !ware2ExitStairsTask(s, d) && (d.DoorModel != 60 || d.Activation.Trigger.Model != 56) ||
-		p.World.Goal != "reach_level_exit" || p.World.Geometry == nil || !s.OnGround ||
-		s.Health <= 0 || math.Abs(s.Self[2]-152.125) > 4 || p.jump != nil || p.elevator != nil ||
-		!d.ButtonMoved && quake.Horizontal(s.Self, d.Goal) <= 30 {
+	if s.Map != "ware2" || p.World.Goal != "reach_level_exit" || p.World.Geometry == nil ||
+		!s.OnGround || s.Health <= 0 || p.jump != nil || p.elevator != nil {
+		return cmd, false
+	}
+	if d == nil {
+		return p.ware2LowerWestCombatMove(s, cmd)
+	}
+	if math.Abs(s.Self[2]-d.Goal[2]) > 4 {
+		return cmd, false
+	}
+	lower := (d.DoorModel == 9 && d.Activation.Trigger.Model == 7) ||
+		(d.DoorModel == 11 && d.Activation.Trigger.Model == 10)
+	switch {
+	case ware2ExitStairsTask(s, d), d.DoorModel == 60 && d.Activation.Trigger.Model == 56, lower:
+	default:
+		return cmd, false
+	}
+	if !d.ButtonMoved && quake.Horizontal(s.Self, d.Goal) <= 30 {
+		if lower {
+			if move, ok := p.campaignDependencyButtonCommand(cmd); ok {
+				p.World.Command.MoveSource = "campaign_dependency_button"
+				return move, true
+			}
+		}
 		return cmd, false
 	}
 	if (ware2UpperExitBlastPending(s, d) || ware2ExitStairsTask(s, d) && d.ButtonMoved) &&
@@ -145,6 +230,115 @@ func (p *Planner) ware2ConsoleCombatMove(s quake.Snapshot, cmd quake.UserCmd) (q
 			continue
 		}
 		return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, "ware2_console_combat_route", 220)
+	}
+	// A route within one AAS area has no intermediate waypoints. Keep
+	// walking the checked final leg while the combat policy owns aim.
+	if lower && !d.ButtonMoved && p.World.Navigation == "ready" && quake.Horizontal(s.Self, d.Goal) <= 180 {
+		if d.DoorModel == 9 {
+			// A tank can occupy the button's approach. Use the clear
+			// side of the room instead of walking into its hull.
+			for _, enemy := range s.Enemies {
+				if enemy.Class != "monster_tank" || enemy.ClearShot == nil || !*enemy.ClearShot ||
+					enemy.Origin[0] >= s.Self[0] || enemy.Origin[0] <= d.Goal[0] ||
+					quake.Horizontal(s.Self, enemy.Origin) > 112 || math.Abs(s.Self[1]-enemy.Origin[1]) >= 56 {
+					continue
+				}
+				target := quake.Vec3{s.Self[0], enemy.Origin[1] + 64, s.Self[2]}
+				if move, ok := p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, "ware2_console_tank_detour", 180); ok {
+					return move, true
+				}
+			}
+		}
+		return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, d.Goal, "ware2_console_combat_final_leg", 180)
+	}
+	return cmd, false
+}
+
+func (p *Planner) ware2LowerWestCombatMove(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if p.campaignDestination != "jail1" || p.World.Campaign == nil || p.World.Campaign.State != "approach_exit" ||
+		x < 2112 || x > 2244 || y < -64 || y > 235 || math.Abs(z+231.875) > 2 || !ware2NorthLowerDoorOpen(s) {
+		return cmd, false
+	}
+	// Once the north door is raised, cross toward it while the policy
+	// fires. Retreating east can lead back to the closed one-shot door.
+	for _, step := range p.World.Route {
+		if step.Kind != 2 || math.Abs(step.Position[2]-z) > 4 || step.Position[0] > 2244 {
+			return cmd, false
+		}
+		if quake.Horizontal(s.Self, step.Position) >= 10 {
+			return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, step.Position, "ware2_lower_west_exit", 210)
+		}
+	}
+	return cmd, false
+}
+
+func ware2NorthLowerDoorOpen(s quake.Snapshot) bool {
+	for _, mover := range s.Movers {
+		if mover.Model == 11 && mover.SolidKnown && mover.Origin[2] >= 100 {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *Planner) ware2LowerDoorSuperseded(s quake.Snapshot, d *CampaignDependency) bool {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "ware2" || d == nil || d.DoorModel != 9 || d.Activation.Trigger.Model != 7 ||
+		p.Nav == nil || p.World.Geometry == nil || x < 2070 || x > 2240 || y < -72 || y > 280 ||
+		math.Abs(z+231.875) > 2 || !ware2NorthLowerDoorOpen(s) {
+		return false
+	}
+	for _, exit := range p.World.Geometry.Exits() {
+		if exit.Model == 100 {
+			to, ok := p.campaignExitContact(exit, s.Self)
+			if ok {
+				_, reachable := p.campaignDependencyNavigator(s).Route(s.Self, to)
+				return reachable
+			}
+		}
+	}
+	return false
+}
+
+func (p *Planner) ware2BreakJumpApproach(s quake.Snapshot, prev, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	g := p.World.Geometry
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "ware2" || p.campaignDestination != "jail1" || p.World.Goal != "reach_level_exit" ||
+		g == nil || !s.OnGround || s.Health <= 0 || s.Teammate != nil || campaignConfirmedThreat(s) ||
+		x < 1640 || x > 1674 || y < 533 || y > 571 || math.Abs(z+223.875) > 4 {
+		return cmd, false
+	}
+	switch policy.EquippedWeaponName(s.Weapon) {
+	case "Blaster", "Machinegun", "Shotgun", "Super Shotgun", "Chaingun", "HyperBlaster", "Railgun":
+	default:
+		return cmd, false
+	}
+	for _, e := range g.Entities {
+		if e.Model != 23 || e.Class != "func_explosive" || e.Damage != 0 || e.Health <= 0 || e.TargetName != "" {
+			continue
+		}
+		for _, mover := range s.Movers {
+			if mover.Model != e.Model || !mover.SolidKnown || mover.Solid != 31 {
+				continue
+			}
+			from := s.EyePoint()
+			from[2] -= 8
+			target := quake.Vec3{1696, y, from[2]}
+			_, hit := g.TraceProjectileWithObservedMovers(from, target, s.Movers)
+			if hit != mover.ID || hit == 0 {
+				return cmd, false
+			}
+			cmd.Yaw = quake.YawTo(from, target, s.DeltaAngles[1])
+			cmd.Pitch = quake.PitchTo(from, target, s.DeltaAngles[0])
+			cmd.Forward, cmd.Side, cmd.Up, cmd.Buttons = 0, 0, 0, 0
+			if absAngle(cmd.Yaw-prev.Yaw) <= 256 && absAngle(cmd.Pitch-prev.Pitch) <= 256 {
+				cmd.Buttons = 1
+			}
+			p.World.Command.AimSource = "ware2_break_jump_approach"
+			p.World.Command.AimPoint = &target
+			return cmd, true
+		}
 	}
 	return cmd, false
 }

@@ -265,6 +265,12 @@ func (p *Planner) campaignGoal(s quake.Snapshot) (quake.Vec3, bool) {
 		p.campaignMap = s.Map
 		p.campaignDestination = destination
 		p.campaignTransition = selected.Destination
+		if p.campaignDependency == nil {
+			p.campaignDependency = p.securityGateDependency(s)
+			if p.campaignDependency != nil {
+				p.routeKnown = false
+			}
+		}
 		if goal, ok, active := p.campaignDependencyGoal(s); active {
 			return goal, ok
 		}
@@ -326,6 +332,35 @@ func (p *Planner) campaignGoal(s quake.Snapshot) (quake.Vec3, bool) {
 		if at, ok := p.campaignExitContact(*selected, s.Self); ok {
 			contact = &at
 		}
+	}
+	if !unitTravel && s.Map == "mine2" && destination == "mine3" {
+		if goal, ok := p.mine2MachineryGoal(s); ok {
+			d.State = "activate_mine2_machinery"
+			return goal, true
+		}
+		p.mine2LiftExited = p.mine2LiftExited || p.mine2ReachedMiddleLanding(s)
+		if !p.mine2LiftExited {
+			d.State = "return_mine2_lift"
+			return mine2LiftDock, true
+		}
+	}
+	if !unitTravel && s.Map == "mine3" && destination == "fact1" {
+		if goal, pending := p.mine3BridgeGoal(s); pending && !p.mine3AtFactoryElevator(s) {
+			d.State = "lower_mine3_access_bridge"
+			return goal, true
+		}
+		d.State = "approach_mine3_factory_elevator"
+		return mine3FactoryStand, true
+	}
+	if !unitTravel && s.Map == "fact2" && destination == "fact1" {
+		if goal, ok := p.fact2MachineryGoal(s); ok {
+			d.State = "stop_fact2_machinery"
+			return goal, true
+		}
+	}
+	if !unitTravel && s.Map == "fact1" && destination == "power1" && selected.Model == 85 {
+		d.State = "approach_fact1_power_exit"
+		return fact1PowerExitStand, true
 	}
 	p.updateExitPreparation(s)
 	if fallGoal != nil {

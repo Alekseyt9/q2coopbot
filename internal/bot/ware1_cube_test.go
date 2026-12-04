@@ -41,6 +41,49 @@ func TestWarehouseShortcutButtonReachableFromUpperDeck(t *testing.T) {
 	}
 }
 
+func TestWarehouseShortcutResumesFromRaisedLift(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/ware1.aas"); os.IsNotExist(err) {
+		t.Skip("requires ware1 BSP/AAS")
+	}
+	t.Setenv("Q2_WARE1_POWER_CUBE_ROUTE", "1")
+	g, err := quake.LoadMap(root, "ware1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := quake.LoadAAS(root + "/maps/ware1.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "ware1", Frame: 3275, Health: 94, Gravity: 800, OnGround: true,
+		Self: quake.Vec3{-1211.75, -464.125, 88.125}, Movers: []quake.Mover{
+			{Model: 95, Solid: 31, SolidKnown: true},
+			{Model: 99, Solid: 31, SolidKnown: true},
+			{Model: 100, Solid: 31, SolidKnown: true, Origin: quake.Vec3{-10, 0, 0}},
+		}}
+	p := &Planner{Campaign: true, Nav: n, campaignDependencyRetry: s.Frame + 50,
+		World: World{Geometry: &g, Goal: "reach_level_exit", Snapshot: s}}
+	d := p.ware1ShortcutDependency(s)
+	if d == nil || !d.ButtonMoved || d.DoorModel != 95 || d.ProbeFrom[2] > -95 {
+		t.Fatalf("want the already enabled floor trigger from the raised lift, got %+v", d)
+	}
+	p.campaignDependency = d
+	p.goalPoint = d.ProbeFrom
+	if _, ok := p.ware1LeaveShortcutLift(s, quake.UserCmd{Msec: 100}); !ok ||
+		p.World.Command.MoveSource != "ware1_shortcut_lift_approach" || p.jump != nil {
+		t.Fatal("resumed objective did not move along the supported platform")
+	}
+	s.Self[0] = -1224
+	p.World.Snapshot = s
+	if _, ok := p.ware1LeaveShortcutLift(s, quake.UserCmd{Msec: 100}); !ok || p.jump == nil {
+		t.Fatal("resumed objective did not allow the checked descent from its approach")
+	}
+	s.Movers[2].Origin = quake.Vec3{}
+	if p.ware1ShortcutDependency(s) != nil {
+		t.Fatal("an unpressed button must not bypass the retry delay")
+	}
+}
+
 func TestWarehouseReturnWaitsForPowerCube(t *testing.T) {
 	t.Setenv("Q2_WARE1_POWER_CUBE_ROUTE", "1")
 	p := &Planner{CampaignRoute: []string{"bunk1", "ware1", "bunk1", "ware2"}, campaignRouteIndex: 1}

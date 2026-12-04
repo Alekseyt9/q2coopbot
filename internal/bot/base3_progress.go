@@ -282,6 +282,31 @@ func (p *Planner) skirtBase3ExitCrate(s quake.Snapshot, cmd quake.UserCmd) (quak
 	return cmd, false
 }
 
+func (p *Planner) base3KeyLedgeRejoin(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if !base3KeyRouteActive(p.World) || p.World.Goal != "reach_level_exit" || p.World.Geometry == nil ||
+		!s.OnGround || s.Health <= 0 || p.jump != nil || p.elevator != nil ||
+		x < 1004 || x > 1168 || y < 28 || y > 141 || z < -434 || z > -421 ||
+		(y > 37 && x < 1090) {
+		return cmd, false
+	}
+	// The first AAS point heads towards the exposed edge. Approach the
+	// next tread diagonally, then follow it west before yielding to AAS.
+	target := quake.Vec3{1000, 32, -423.875}
+	speed := 100.0
+	switch {
+	case y > 89:
+		target = quake.Vec3{1155, 85, -423.875}
+	case y > 72:
+		target = quake.Vec3{1155, 70, -431.875}
+	case y > 37:
+		target = quake.Vec3{1126, 32, -431.875}
+	default:
+		speed = 180
+	}
+	return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, "base3_key_ledge_rejoin", speed)
+}
+
 // On the upper key deck, a wall-clipped retreat can leave the learned policy
 // firing in place while a parasite closes. Find supported lateral movement.
 func (p *Planner) base3KeyParasiteRetreat(s quake.Snapshot, cmd quake.UserCmd) quake.UserCmd {
