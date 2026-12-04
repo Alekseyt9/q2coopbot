@@ -8,6 +8,220 @@ import (
 	"q2coopbot/internal/quake"
 )
 
+func TestBoss2BFGWallImpactHasTwoDamagePhases(t *testing.T) {
+	if boss2BFGDamage(70, boss2BFGImpact) <= boss2BFGDamage(70, boss2BFGFlight) {
+		t.Fatal("the core splash must outweigh a flying beam at the same distance")
+	}
+	if boss2BFGDamage(140, boss2BFGImpact) != 0 || boss2BFGDamage(140, boss2BFGExplosion) <= 0 {
+		t.Fatal("the delayed explosion reaches past the core splash")
+	}
+	if boss2BFGDamage(300, boss2BFGExplosion) != 0 {
+		t.Fatal("the wider blast must stop at its radius")
+	}
+}
+
+func TestBoss2BFGFlightCanHitBetweenSamples(t *testing.T) {
+	player := quake.Vec3{100, 100, 100}
+	from, to := quake.Vec3{112, 82, 130}, quake.Vec3{112, 112, 130}
+	if quake.Distance(to, quake.Vec3{100, 100, 104}) <= 28 {
+		t.Fatal("fixture must lie outside the previous endpoint threshold")
+	}
+	if !quake.ProjectileCrossesPlayerHull(from, to, player, false) {
+		t.Fatal("standing player should take a direct blast")
+	}
+	if quake.ProjectileCrossesPlayerHull(from, to, player, true) {
+		t.Fatal("orb should pass above the ducked hull")
+	}
+}
+
+func TestBoss2SlugReserveOverridesLearnedWeaponRequest(t *testing.T) {
+	t.Setenv("Q2_BOSS2_SPLIT_AMMO", "1")
+	s := quake.Snapshot{Map: "boss2", Frame: 3200, Health: 90, InventoryKnown: true,
+		Weapon: "models/weapons/v_rail/tris.md2", Ammo: 12,
+		Inventory: []quake.InventoryItem{{Name: "Railgun", Count: 1}, {Name: "HyperBlaster", Count: 1},
+			{Name: "Slugs", Count: 13}, {Name: "Cells", Count: 52}},
+		Enemies: []quake.Object{{ModelPath: boss2JorgModel}}}
+	if request, hold := boss2PreserveSlugsRequest(s, "use Railgun"); request != "use HyperBlaster" || !hold {
+		t.Fatalf("expected to save the twelve live slugs, got %q with hold=%v", request, hold)
+	}
+	s.Enemies[0].ModelPath = boss2MakronModel
+	if request, hold := boss2PreserveSlugsRequest(s, "use Railgun"); request != "use Railgun" || hold {
+		t.Fatal("Makron must release the reserve")
+	}
+	s.Enemies[0].ModelPath = boss2JorgModel
+	s.Inventory[3].Count = 0
+	if request, hold := boss2PreserveSlugsRequest(s, "use Railgun"); request != "use Railgun" || hold {
+		t.Fatal("empty cells must release the reserve")
+	}
+}
+
+func TestBoss2HyperBlasterHoldsShotThroughArenaWall(t *testing.T) {
+	root := filepath.Join("..", "..", "workspace", "runtime", "q2go", "baseq2")
+	if _, err := os.Stat(filepath.Join(root, "pak0.pak")); os.IsNotExist(err) {
+		t.Skip("requires boss2 BSP")
+	}
+	g, err := quake.LoadMap(root, "boss2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("Q2_BOSS2_HYPER_AIM", "1")
+	p := Planner{World: World{Geometry: &g}}
+	clearShot := false
+	jorg := quake.Object{ID: 106, ModelPath: boss2JorgModel, Solid: 21546,
+		Origin: quake.Vec3{-515.125, -1120.75, 128}, ClearShot: &clearShot}
+	s := quake.Snapshot{Map: "boss2", Self: quake.Vec3{-521, -814.375, 152.125},
+		Weapon: "models/weapons/v_hyperb/tris.md2", GunFrame: 6, Enemies: []quake.Object{jorg}}
+	cmd := quake.UserCmd{Buttons: 1, Yaw: quake.YawTo(s.Self, jorg.AimPoint(), 0),
+		Pitch: quake.PitchTo(s.Self, jorg.AimPoint(), 0)}
+	for _, targetID := range []int{jorg.ID, 0} {
+		if shot, reason := p.boss2VerifiedAim(s, targetID, cmd); shot.Buttons&1 != 0 || reason == "" {
+			t.Fatalf("expected the blocked HyperBlaster shot to be held (target %d, reason %q)", targetID, reason)
+		}
+	}
+}
+
+func TestBoss2RiderTransitionReleasesLiftExitOnStaticFloor(t *testing.T) {
+	root := filepath.Join("..", "..", "workspace", "runtime", "q2go", "baseq2")
+	if _, err := os.Stat(filepath.Join(root, "pak0.pak")); os.IsNotExist(err) {
+		t.Skip("requires boss2 BSP")
+	}
+	g, err := quake.LoadMap(root, "boss2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("Q2_BOSS2_RIDER_TRANSITION", "1")
+	stage := &elevatorRide{model: 43, stage: "ride"}
+	p := Planner{Campaign: true, elevator: stage, routeKnown: true, World: World{Geometry: &g}}
+	s := quake.Snapshot{Map: "boss2", Frame: 2268, Health: 100, OnGround: true,
+		Self:     quake.Vec3{-537.875, -1124.25, 152.125},
+		Defeated: []quake.Object{{ModelPath: boss2JorgModel, Origin: quake.Vec3{-350.375, -981.375, 128}}}}
+	if _, ok := p.boss2RiderTransition(s, quake.UserCmd{}); ok || p.elevator != stage {
+		t.Fatal("an active ride must retain control")
+	}
+	stage.stage = "exit"
+	if _, ok := p.boss2RiderTransition(s, quake.UserCmd{}); !ok || p.elevator != nil || p.routeKnown {
+		t.Fatal("confirmed arena floor must release the stale exit")
+	}
+	s.Frame++
+	s.Defeated = nil
+	s.Enemies = []quake.Object{{ModelPath: boss2MakronModel, Origin: quake.Vec3{-401.875, -1024.875, 145}}}
+	if _, ok := p.boss2RiderTransition(s, quake.UserCmd{}); !ok {
+		t.Fatal("keep retreating across the first Makron observation")
+	}
+	s.Frame += 15
+	if _, ok := p.boss2RiderTransition(s, quake.UserCmd{}); ok {
+		t.Fatal("resume ordinary combat once the transition ends")
+	}
+}
+
+func TestBoss2BFGForecastCanDodgeBeforeOrbAppears(t *testing.T) {
+	root := filepath.Join("..", "..", "workspace", "runtime", "q2go", "baseq2")
+	if _, err := os.Stat(filepath.Join(root, "pak0.pak")); os.IsNotExist(err) {
+		t.Skip("requires boss2 BSP")
+	}
+	g, err := quake.LoadMap(root, "boss2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("Q2_BOSS2_BFG_FORECAST_WINDUP", "1")
+	t.Setenv("Q2_BOSS2_MAKRON_BFG_WINDUP", "1")
+	t.Setenv("Q2_BOSS2_BFG_SHORT_RUNS", "1")
+	t.Setenv("Q2_BOSS2_BFG_SWEEP_FLIGHT", "1")
+	p := Planner{Campaign: true, World: World{Geometry: &g}}
+	s := quake.Snapshot{
+		Map: "boss2", Health: 91, OnGround: true,
+		Self: quake.Vec3{85.875, -1134.5, 152.125}, SelfVelocity: quake.Vec3{119.75, 8.25, 0},
+		Enemies: []quake.Object{{ModelPath: boss2MakronModel, Frame: 201, Origin: quake.Vec3{-290.375, -1146.25, 128}}},
+	}
+	cmd := quake.UserCmd{Pitch: -51, Yaw: -32150, Forward: 136, Side: -290, Msec: 100, Buttons: 1}
+	move, ok := p.boss2BFGAvoidance(s, cmd)
+	if !ok || move.Forward == cmd.Forward && move.Side == cmd.Side {
+		t.Fatalf("expected the forecast to divert an exposed path before release, got %+v", move)
+	}
+	if move.Pitch != cmd.Pitch || move.Yaw != cmd.Yaw || move.Buttons != cmd.Buttons || move.Msec != cmd.Msec {
+		t.Fatalf("forecast changed aim, fire or timing: %+v", move)
+	}
+	s.Enemies[0].Frame = 200
+	if _, ok := p.boss2BFGAvoidance(s, cmd); ok {
+		t.Fatal("an idle Makron should not introduce an orb into the forecast")
+	}
+}
+
+func TestBoss2BFGForecastIncludesMakronRailShot(t *testing.T) {
+	root := filepath.Join("..", "..", "workspace", "runtime", "q2go", "baseq2")
+	if _, err := os.Stat(filepath.Join(root, "pak0.pak")); os.IsNotExist(err) {
+		t.Skip("requires boss2 BSP")
+	}
+	g, err := quake.LoadMap(root, "boss2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("Q2_BOSS2_BFG_SHORT_RUNS", "1")
+	t.Setenv("Q2_BOSS2_BFG_SWEEP_FLIGHT", "1")
+	t.Setenv("Q2_BOSS2_BFG_RAIL_JOINT", "1")
+	clear := true
+	makron := quake.Object{ModelPath: boss2MakronModel, Frame: 242, Origin: quake.Vec3{-420.5, -1085.375, 128},
+		Angles: quake.Vec3{0, 75.9375, 0}, ClearShot: &clear}
+	s := quake.Snapshot{
+		Map: "boss2", Health: 19, OnGround: true,
+		Self: quake.Vec3{-281.5, -462.375, 152.125}, SelfVelocity: quake.Vec3{299.875, -.25, 0},
+		DeltaAngles: [3]int16{4185, -30417, 0}, Enemies: []quake.Object{makron},
+		Projectiles: []quake.Object{{Class: "bfg_ball", Origin: quake.Vec3{-557.875, -521.25, 175.625},
+			Angles: quake.Vec3{1.40625, 101.25, 0}}},
+	}
+	cmd := quake.UserCmd{Pitch: -4314, Yaw: 11858, Up: -400, Buttons: 1, Msec: 100}
+	p := Planner{Campaign: true, World: World{Geometry: &g}}
+	if !boss2MakronRailHits(&g, nil, makron, boss2PlayerEye(s.Self, false), s.Self, false) {
+		t.Fatal("the captured stationary hull must be exposed to the locked shot")
+	}
+	move, ok := p.boss2BFGAvoidance(s, cmd)
+	if !ok || p.World.Command.MoveSource != "boss2_bfg_rail_path" {
+		t.Fatalf("expected a joint decision, got %+v and %q", move, p.World.Command.MoveSource)
+	}
+	step := predictCombatGroundStep(s, move)
+	if step == nil {
+		t.Fatal("joint dodge must produce a predictable ground step")
+	}
+	velocity := step.Velocity
+	velocity[2] = -80
+	landing, ok := p.bunk1SupportedRouteStep(s.Self, velocity, nil, nil)
+	if !ok || boss2MakronRailHits(&g, nil, makron, boss2PlayerEye(s.Self, false), landing, move.Up < 0) {
+		t.Fatalf("joint dodge must move the hull off the locked shot, got %+v at %v", move, landing)
+	}
+	if move.Pitch != cmd.Pitch || move.Yaw != cmd.Yaw || move.Buttons != cmd.Buttons || move.Msec != cmd.Msec {
+		t.Fatalf("joint dodge changed aim, fire or timing: %+v", move)
+	}
+}
+
+func TestBoss2BFGShortRunEscapesWallImpact(t *testing.T) {
+	root := filepath.Join("..", "..", "workspace", "runtime", "q2go", "baseq2")
+	if _, err := os.Stat(filepath.Join(root, "pak0.pak")); os.IsNotExist(err) {
+		t.Skip("requires boss2 BSP")
+	}
+	g, err := quake.LoadMap(root, "boss2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("Q2_BOSS2_BFG_SHORT_RUNS", "1")
+	p := Planner{Campaign: true, World: World{Geometry: &g}}
+	s := quake.Snapshot{
+		Map: "boss2", Health: 72, OnGround: true,
+		Self: quake.Vec3{-590, -1011.125, 152.125},
+		Projectiles: []quake.Object{{
+			Class: "bfg_ball", Origin: quake.Vec3{-449.375, -1049.5, 188},
+			Angles: quake.Vec3{5.625, 163.125, 0},
+		}},
+	}
+	cmd := quake.UserCmd{Pitch: -4089, Yaw: 12918, Msec: 100, Buttons: 1}
+	move, ok := p.boss2BFGAvoidance(s, cmd)
+	if !ok || move.Forward == 0 && move.Side == 0 {
+		t.Fatalf("expected a short escape from the impact, got %+v", move)
+	}
+	if move.Pitch != cmd.Pitch || move.Yaw != cmd.Yaw || move.Buttons != cmd.Buttons || move.Msec != cmd.Msec {
+		t.Fatalf("dodge changed aim, fire or timing: %+v", move)
+	}
+}
+
 func TestCampaignBoss2ArrivalStartsFight(t *testing.T) {
 	root := filepath.Join("..", "..", "workspace", "runtime", "q2go", "baseq2")
 	aas := filepath.Join(root, "maps", "boss2.aas")
@@ -58,5 +272,23 @@ func TestCampaignVictoryRequiresNativeFinaleSequence(t *testing.T) {
 	c.observeCampaignFinale("end.cin")
 	if !c.observeCampaignFinale("victory.pcx") || !c.campaignWon {
 		t.Fatal("native final screen after the end cinematic did not win")
+	}
+}
+
+func TestCampaignFinaleSurvivesMapSignonReset(t *testing.T) {
+	p := Planner{Campaign: true, campaignMap: "boss2", campaignDestination: "victory.pcx",
+		campaignTransition: boss2VictoryTransition, World: World{Map: "boss2"},
+		campaignFinalBoss: campaignFinalBoss{jorgDefeated: true, makronDefeated: true}}
+	c := Client{planner: &p, decoder: quake.NewDecoder(), seenCommands: make(map[string]bool)}
+	packet := append([]byte{1, 0, 0, 0, 0, 0, 0, 0, 11}, []byte("changing\n\x00")...)
+	c.handle(packet)
+	if p.World.Map != "" || p.campaignFinalBoss.makronDefeated {
+		t.Fatal("the changing message must reset the map planner")
+	}
+	if c.observeCampaignFinale("end.cin") || c.observeCampaignFinale("end.cin") || c.campaignWon {
+		t.Fatal("the end cinematic alone must not count as victory")
+	}
+	if !c.observeCampaignFinale("victory.pcx") || !c.campaignWon {
+		t.Fatal("native victory should survive the signon reset and a repeated cinematic packet")
 	}
 }

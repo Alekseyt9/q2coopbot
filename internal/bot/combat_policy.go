@@ -198,6 +198,13 @@ func (c *Client) combatCommand(o policy.Observation, now time.Time) (quake.UserC
 		} else if aimed, ok := c.planner.bunk1GalleryBlasterAim(c.planner.World.Snapshot, a.TargetEntity, limited); ok {
 			limited = aimed
 			changes = append(changes, policy.Intervention{Component: "aim", Reason: "bunk1_blaster_gallery_launch"})
+		} else if checked, reason := c.planner.boss2VerifiedAim(c.planner.World.Snapshot, a.TargetEntity, limited); reason != "" {
+			component := "aim"
+			if checked.Buttons&1 == 0 {
+				component = "attack"
+			}
+			limited = checked
+			changes = append(changes, policy.Intervention{Component: component, Reason: reason})
 		}
 	}
 	if focused {
@@ -210,6 +217,17 @@ func (c *Client) combatCommand(o policy.Observation, now time.Time) (quake.UserC
 	}
 	guarded, safetyChanges := c.planner.guardDirectCombatEnvironment(c.planner.World.Snapshot, limited, b.checkedWallSlide, b.executionContract == policy.StockWeaponsFireCombatExecution)
 	changes = append(changes, safetyChanges...)
+	if b.campaignEvaluation && b.mode == "learned" && os.Getenv("Q2_CAMPAIGN_COMBAT_BARREL_ESCAPE") == "1" {
+		for _, change := range safetyChanges {
+			if change.Reason == "barrel_blast_risk" {
+				if move, ok := c.planner.retreatFromCombatBarrel(snapshot, guarded); ok {
+					guarded = move
+					changes = append(changes, policy.Intervention{Component: "movement", Reason: "combat_barrel_escape"})
+				}
+				break
+			}
+		}
+	}
 	if (b.executionContract == policy.CheckedGroundCombatExecution || b.checkedGroundRequestProbeAllFrames || b.checkedGroundRequestProbeFrame > 0 && o.Identity.Frame == b.checkedGroundRequestProbeFrame) && c.testSynchronous && c.testCombatGo && b.life == 1 {
 		var probeChanges []policy.Intervention
 		guarded, probeChanges = c.planner.diagnosticCheckedGroundRequest(c.planner.World.Snapshot, limited, guarded, safetyChanges)

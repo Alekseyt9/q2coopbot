@@ -21,6 +21,7 @@ type jumpFlight struct {
 	preciseTakeoff  bool // split the last run-up command at the planned edge
 	phase           int  // 0: retreat; 1: accelerate; 2: flight; 3: brake; 4: grounded alignment
 	drop            bool // verified walk-off reach; never apply a jump impulse
+	warehouseRoof   bool
 	ware1CargoDrop  bool
 	ware1TrackDrop  bool
 	ware1TrackLeap  int

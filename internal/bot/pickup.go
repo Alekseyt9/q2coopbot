@@ -55,6 +55,33 @@ func pickupCount(s quake.Snapshot, spec pickupSpec) int {
 	}
 	return inventoryCount(s, spec.name)
 }
+
+func campaignBossLoadoutRank(s quake.Snapshot, class string) int {
+	switch s.Map {
+	case "jail3", "mintro", "mine2", "mine3", "fact1", "fact2", "power1", "power2",
+		"biggun", "hangar1", "hangar2", "command", "strike", "city1", "city2", "city3", "boss1", "boss2":
+	default:
+		return 0
+	}
+	switch class {
+	case "weapon_railgun", "weapon_hyperblaster":
+		return 6
+	case "ammo_slugs":
+		if inventoryCount(s, "Railgun") > 0 && inventoryCount(s, "Slugs") < 30 {
+			return 4
+		}
+	case "ammo_cells":
+		if inventoryCount(s, "HyperBlaster") > 0 && inventoryCount(s, "Cells") < 150 {
+			return 4
+		}
+	case "item_armor_combat", "item_armor_body":
+		if (s.Map == "boss1" || s.Map == "boss2") && s.Armor < 50 {
+			return 5
+		}
+	}
+	return 0
+}
+
 func usefulPickup(s quake.Snapshot, class string) bool {
 	sp, ok := pickupSpecs[class]
 	if !ok || !s.InventoryKnown || s.InventoryAgeFrames > 20 {
@@ -104,6 +131,13 @@ func (p *Planner) pickupGoal(s quake.Snapshot) (quake.Vec3, bool) {
 	p.World.ResourceYield = nil
 	allowed := !p.testSetupHold && pickupExposureAllowed(s) && p.World.Goal != "recover_health" &&
 		p.elevator == nil && p.button == nil && p.jump == nil
+	if d := p.World.Campaign; d != nil {
+		switch d.State {
+		case "disable_jail1_turbine", "cross_jail1_turbine", "press_jail1_gate_button", "descend_jail1_gate_lift",
+			"rejoin_jail1_gate_gallery", "leave_jail1_gate_gallery":
+			allowed = false
+		}
+	}
 	returning := !p.testSetupHold && pickupExposureAllowed(s) && s.Teammate == nil && p.respawnRegroup != nil &&
 		p.World.Goal == "regroup_after_respawn" && p.elevator == nil && p.button == nil && p.jump == nil
 	allowed = allowed || returning
@@ -187,6 +221,13 @@ func (p *Planner) pickupGoal(s quake.Snapshot) (quake.Vec3, bool) {
 			continue
 		}
 		maxDistance, maxCost := 256.0, 512.0
+		loadoutRank := 0
+		if !returning && p.campaignActive(s) && s.Health >= 45 {
+			loadoutRank = campaignBossLoadoutRank(s, item.Class)
+			if loadoutRank > 0 {
+				maxDistance, maxCost = 440, 640
+			}
+		}
 		if fromMemory && p.preparingSuppliesForExit(s) {
 			maxDistance, maxCost = 768, 1024
 		}
@@ -207,7 +248,7 @@ func (p *Planner) pickupGoal(s quake.Snapshot) (quake.Vec3, bool) {
 			continue
 		}
 		sp := pickupSpecs[item.Class]
-		score := cost / float64(p.exitPickupRank(item.Class, sp.rank))
+		score := cost / float64(max(loadoutRank, p.exitPickupRank(item.Class, sp.rank)))
 		if score >= best {
 			continue
 		}

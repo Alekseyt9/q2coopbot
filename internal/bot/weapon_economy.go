@@ -1,8 +1,10 @@
 package bot
 
 import (
-	"q2coopbot/internal/quake"
+	"os"
 	"strings"
+
+	"q2coopbot/internal/quake"
 )
 
 func weaponModel(name string) string {
@@ -17,6 +19,46 @@ func weaponModel(name string) string {
 		return "/v_hyperb/"
 	}
 	return ""
+}
+
+func boss2PreserveSlugs(s quake.Snapshot) bool {
+	if s.Map != "boss2" || s.Teammate != nil || os.Getenv("Q2_BOSS2_SPLIT_AMMO") != "1" ||
+		!s.InventoryKnown || s.InventoryAgeFrames > 20 || s.Health <= 0 ||
+		inventoryCount(s, "Railgun") <= 0 || inventoryCount(s, "HyperBlaster") <= 0 {
+		return false
+	}
+	slugs, cells := inventoryCount(s, "Slugs"), inventoryCount(s, "Cells")
+	if isRailgun(s.Weapon) {
+		slugs = int(s.Ammo)
+	} else if strings.Contains(s.Weapon, weaponModel("HyperBlaster")) {
+		cells = int(s.Ammo)
+	}
+	if cells <= 0 || slugs > 12 {
+		return false
+	}
+	for _, enemy := range s.Enemies {
+		if enemy.ModelPath == boss2JorgModel {
+			return true
+		}
+	}
+	return false
+}
+
+func boss2PreserveSlugsRequest(s quake.Snapshot, request string) (string, bool) {
+	if !boss2PreserveSlugs(s) {
+		return request, false
+	}
+	if !strings.Contains(s.Weapon, weaponModel("HyperBlaster")) {
+		hold := isRailgun(s.Weapon)
+		if s.Frame%5 == 0 {
+			return "use HyperBlaster", hold
+		}
+		return "", hold
+	}
+	if request == "use Railgun" {
+		return "", false
+	}
+	return request, false
 }
 
 // Class is a threat estimate, never an assertion about an enemy's remaining HP.
@@ -53,10 +95,6 @@ func economyWeapon(s quake.Snapshot) (string, string) {
 			level = threat
 		}
 	}
-	if target == nil {
-		return "", ""
-	}
-	d := quake.Distance(s.Self, target.Origin)
 	available := func(name, ammo string, reserve int) bool {
 		// Playerstate ammo wins over an inventory reply sampled before the last shot.
 		if s.Ammo <= 0 && strings.Contains(s.Weapon, weaponModel(name)) {
@@ -64,6 +102,25 @@ func economyWeapon(s quake.Snapshot) (string, string) {
 		}
 		return inventoryCount(s, name) > 0 && inventoryCount(s, ammo) >= reserve
 	}
+	if s.Map == "boss2" && os.Getenv("Q2_BOSS2_PREFER_RAILGUN") == "1" &&
+		(os.Getenv("Q2_BOSS2_PREARM_RAILGUN") == "1" ||
+			target != nil && (target.ModelPath == boss2JorgModel || target.ModelPath == boss2MakronModel)) {
+		if boss2PreserveSlugs(s) {
+			// Jorg's larger hull is a better target for projectiles. Spend
+			// the last twelve slugs on the smaller rider instead.
+			return "HyperBlaster", "boss2_hyperblaster_preserve_slugs"
+		}
+		if available("Railgun", "Slugs", 1) {
+			return "Railgun", "boss2_railgun"
+		}
+		if available("HyperBlaster", "Cells", 1) {
+			return "HyperBlaster", "boss2_hyperblaster"
+		}
+	}
+	if target == nil {
+		return "", ""
+	}
+	d := quake.Distance(s.Self, target.Origin)
 	if target.Class == "monster_parasite" || parasite != nil && quake.Distance(s.Self, parasite.Origin) <= 352 {
 		// A nearer infantry or a higher-ranked tank must not make us choose
 		// shotgun range while a nearby observed Parasite constrains retreat.

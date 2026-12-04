@@ -227,13 +227,49 @@ func (p *Planner) rejoinBase3ExitLedge(s quake.Snapshot, cmd quake.UserCmd) (qua
 func (p *Planner) rejoinBase3UnderStairs(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
 	if !base3KeyRouteActive(p.World) || p.World.Goal != "reach_level_exit" || !s.OnGround ||
-		s.Health <= 0 || p.Nav == nil || !p.World.Geometry.MovementComplete() ||
-		x < -16 || x > 23 || y < 495 || y > 514 || math.Abs(z+663.875) > 1 {
+		s.Health <= 0 || p.Nav == nil || !p.World.Geometry.MovementComplete() {
 		return cmd, false
 	}
-	// The crouched hull can move east along the tread to the standing AAS.
-	landing := quake.Vec3{32, y, z}
-	return p.base3CrouchedRouteRejoin(s, cmd, landing, "base3_under_stairs_rejoin")
+	if x >= -16 && x <= 23 && y >= 495 && y <= 514 && math.Abs(z+663.875) <= 1 {
+		// The crouched hull can move east along the tread to the standing AAS.
+		return p.base3CrouchedRouteRejoin(s, cmd, quake.Vec3{32, y, z}, "base3_under_stairs_rejoin")
+	}
+	route := p.World.Route
+	if math.Abs(z+839.875) <= 1 && x >= 1310 && x <= 1320 && y >= 1514 && y < 1524 &&
+		len(route) > 0 && route[0].ToArea == 557 && route[0].Kind == 2 {
+		// The horizontal hull sweep stops at the foot of the incline.
+		// Native pmove can step up the ramp when approached straight on.
+		move := worldMove(cmd, s, -1, 0, 110, cmd.Buttons&1 != 0)
+		move.Up = 0
+		probe := move
+		probe.Msec = 100
+		if step := predictCombatGroundStep(s, probe); step != nil {
+			velocity := step.Velocity
+			velocity[2] = -80
+			g := p.World.Geometry
+			next, ok := g.StepSlidePlayerWithEntities(s.Self, velocity, .1, false, p.campaignDoorMovers(s), s.CollisionBodies)
+			if ok && next.Position[0] <= x-4 && next.Position[2] > z+2 && next.Position[2] <= z+18 &&
+				p.Nav.ExactAreaFor(next.Position) == 557 && !g.PlayerTouchesHazard(next.Position) &&
+				!g.LaserMoveHazard(s.Self, next.Position) {
+				p.routeKnown = false
+				p.World.Command.MoveSource = "base3_key_ramp_step"
+				return move, true
+			}
+		}
+	}
+	if math.Abs(z+839.875) <= 1 && x >= 1312 && x <= 1328 && y >= 1524 && y <= 1558 &&
+		len(route) > 0 && route[0].ToArea == 557 {
+		// The shortest reach clips the side of the ramp from this bank.
+		// Align with its entrance before walking west up the ramp.
+		return p.base3CrouchedRouteRejoin(s, cmd, quake.Vec3{x, 1518, z}, "base3_key_ramp_align")
+	}
+	if math.Abs(z+807.875) <= 1 && x >= 831 && x <= 855 && y >= 1178 && y <= 1212 &&
+		len(route) > 0 && route[0].Position[1] < y && route[0].Position[0] <= x+12 {
+		// The low beam intersects the standing hull at the AAS reach.
+		// Crouch south into the open gallery before following the route.
+		return p.base3CrouchedRouteRejoin(s, cmd, quake.Vec3{x, 1167, z}, "base3_under_beam_rejoin")
+	}
+	return cmd, false
 }
 
 func (p *Planner) base3CrouchedRouteRejoin(s quake.Snapshot, cmd quake.UserCmd, landing quake.Vec3, source string) (quake.UserCmd, bool) {
@@ -359,7 +395,9 @@ func (p *Planner) base3KeyLedgeBrake(s quake.Snapshot, cmd quake.UserCmd) quake.
 	lowerEdge := z >= -486 && z <= -468 &&
 		(x >= 535 && x <= 900 && y >= -850 && y <= -700 ||
 			x >= 830 && x <= 930 && y >= -1075 && y <= -990)
-	upperEdge := x >= 635 && x <= 785 && y >= -670 && y <= -575 && math.Abs(z+231.875) <= 2
+	upperEdge := math.Abs(z+231.875) <= 2 &&
+		(x >= 635 && x <= 785 && y >= -670 && y <= -575 ||
+			x >= 730 && x <= 910 && y >= 80 && y <= 275)
 	keyRoute := base3KeyRouteActive(p.World) || s.Map == "base3" && s.Teammate == nil &&
 		p.World.Campaign != nil && p.World.Campaign.State == "activate_base3_key_gate"
 	if !keyRoute || !s.OnGround || s.Health <= 0 ||

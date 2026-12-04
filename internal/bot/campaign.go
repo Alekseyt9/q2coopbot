@@ -120,12 +120,21 @@ func (p *Planner) campaignGoal(s quake.Snapshot) (quake.Vec3, bool) {
 			return quake.Vec3{}, false
 		}
 		if s.Map != p.CampaignRoute[index] {
-			if index+1 >= len(p.CampaignRoute) || s.Map != p.CampaignRoute[index+1] || p.campaignMap != p.CampaignRoute[index] || p.campaignDestination != s.Map {
+			forward := index+1 < len(p.CampaignRoute) && s.Map == p.CampaignRoute[index+1] &&
+				p.campaignMap == p.CampaignRoute[index] && p.campaignDestination == s.Map
+			switch {
+			case forward:
+				index++
+			case index > 0 && index+1 < len(p.CampaignRoute) && s.Map == "ware1" &&
+				p.CampaignRoute[index-1] == "ware1" && p.CampaignRoute[index] == "bunk1" && p.CampaignRoute[index+1] == "ware2":
+				// Combat can push the player back to the warehouse on the second
+				// visit to the bunker. Re-enter through the same native exit.
+				index--
+			default:
 				d.State = "unexpected_map_change"
 				return quake.Vec3{}, false
 			}
-			p.campaignRouteIndex++
-			index++
+			p.campaignRouteIndex = index
 			p.campaignMap, p.campaignDestination, p.campaignTransition = "", "", ""
 		}
 		d.RouteIndex, d.CompletedLevels = index, index
@@ -161,6 +170,14 @@ func (p *Planner) campaignGoal(s quake.Snapshot) (quake.Vec3, bool) {
 			return goal, true
 		}
 	}
+	if !unitTravel && next == "jail2" && s.Map == "jail1" {
+		if goal, ok := jail1LadderHatchGoal(s, d); ok {
+			return goal, true
+		}
+		if goal, ok := p.jail1TurbineGoal(s, d); ok {
+			return goal, true
+		}
+	}
 	if !unitTravel && p.ware1CubeRequired(s) {
 		if p.campaignDependency == nil {
 			p.campaignDependency = p.ware1ShortcutDependency(s)
@@ -172,6 +189,9 @@ func (p *Planner) campaignGoal(s quake.Snapshot) (quake.Vec3, bool) {
 			}
 			if p.campaignDependency == nil {
 				p.campaignDependency = p.ware1TrainConsoleDependency(s)
+			}
+			if p.campaignDependency == nil {
+				p.campaignDependency = p.ware1EastTrackDoorDependency(s)
 			}
 			if p.campaignDependency != nil {
 				p.routeKnown = false
@@ -217,14 +237,19 @@ func (p *Planner) campaignGoal(s quake.Snapshot) (quake.Vec3, bool) {
 	var contact *quake.Vec3
 	if len(p.CampaignRoute) > 0 && matching > 1 {
 		best := 1e30
+		power2Transit := s.Map == "power2" && (destination == "waste1" || destination == "cool1")
+		var previous *quake.MapExit
 		for i := range exits {
 			x := &exits[i]
 			base, endsUnit := campaignExitDestination(x.Destination)
 			if base != destination || unitTravel && endsUnit {
 				continue
 			}
+			if x.Destination == p.campaignTransition {
+				previous = x
+			}
 			if at, ok := p.campaignExitContact(*x, s.Self); ok {
-				if unitTravel {
+				if unitTravel || power2Transit {
 					if _, reachable := p.campaignDependencyNavigator(s).Route(s.Self, at); !reachable {
 						continue
 					}
@@ -236,6 +261,12 @@ func (p *Planner) campaignGoal(s quake.Snapshot) (quake.Vec3, bool) {
 					contact = &point
 				}
 			}
+		}
+		// During a fall the navigator can briefly lose both contacts. Hold
+		// the selected door until the bot lands and can compare routes again.
+		if power2Transit && !s.OnGround && contact == nil && previous != nil &&
+			p.campaignMap == s.Map && p.campaignDestination == destination {
+			selected = previous
 		}
 	}
 	d.Exit = selected
@@ -275,6 +306,12 @@ func (p *Planner) campaignGoal(s quake.Snapshot) (quake.Vec3, bool) {
 			return goal, ok
 		}
 	}
+	if !unitTravel && s.Map == "power1" && destination == "power2" {
+		if goal, state, ok := p.power1RedKeyGoal(s); ok {
+			d.State = state
+			return goal, true
+		}
+	}
 	if !unitTravel && s.Map == "base3" && destination == "base2" {
 		if dependency := p.base3KeyButtonDependency(s); dependency != nil {
 			p.campaignDependency = dependency
@@ -300,6 +337,11 @@ func (p *Planner) campaignGoal(s quake.Snapshot) (quake.Vec3, bool) {
 		d.State = state
 		p.updateExitPreparation(s)
 		return goal, true
+	}
+	if !unitTravel && s.Map == "jail1" && destination == "jail2" {
+		if goal, ok := p.jail1ExitGoal(s, d); ok {
+			return goal, true
+		}
 	}
 	if !unitTravel && s.Map == "jail2" && destination == "jail3" {
 		if goal, state, ok := p.jail2BlueKeyGoal(s); ok {
@@ -344,6 +386,10 @@ func (p *Planner) campaignGoal(s quake.Snapshot) (quake.Vec3, bool) {
 			return mine2LiftDock, true
 		}
 	}
+	if !unitTravel && s.Map == "mine1" && destination == "mine2" && p.mine1OperationsPending(s) {
+		d.State = "start_mine1_operations"
+		return mine1OperationsSwitch, true
+	}
 	if !unitTravel && s.Map == "mine3" && destination == "fact1" {
 		if goal, pending := p.mine3BridgeGoal(s); pending && !p.mine3AtFactoryElevator(s) {
 			d.State = "lower_mine3_access_bridge"
@@ -358,9 +404,26 @@ func (p *Planner) campaignGoal(s quake.Snapshot) (quake.Vec3, bool) {
 			return goal, true
 		}
 	}
+	if !unitTravel && s.Map == "fact1" && destination == "fact2" && p.fact1LaserSwitchPending(s) {
+		if p.fact1PipeSwitchPending(s) {
+			d.State = "open_fact1_pipe"
+			return fact1PipeSwitch, true
+		}
+		if p.fact1PipeDescentPending(s) {
+			d.State = "descend_fact1_pipe"
+			return fact1PipeApproach, true
+		}
+		d.State = "disable_fact1_lasers"
+		return fact1LaserSwitch, true
+	}
 	if !unitTravel && s.Map == "fact1" && destination == "power1" && selected.Model == 85 {
 		d.State = "approach_fact1_power_exit"
 		return fact1PowerExitStand, true
+	}
+	if !unitTravel && s.Map == "boss1" && destination == "boss2" {
+		if goal, ok := p.boss1HangarGoal(s, d); ok {
+			return goal, true
+		}
 	}
 	p.updateExitPreparation(s)
 	if fallGoal != nil {

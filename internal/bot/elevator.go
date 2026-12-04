@@ -88,8 +88,20 @@ func (p *Planner) elevatorCommand(cmd quake.UserCmd, board quake.Waypoint) quake
 			return move
 		}
 	}
-	if !bottom && (ride.stage == "approach" || ride.stage == "wait_bottom") {
+	if !bottom {
+		// The player can fall back underneath the raised spawn platform
+		// during the exit stage. Clear the trigger and board again.
 		if move, ok := p.bunk1SpawnLiftWait(s, cmd, model, *mover); ok {
+			setStage("wait_bottom")
+			return move
+		}
+	}
+	if !bottom && (ride.stage == "approach" || ride.stage == "wait_bottom") {
+		if move, ok := p.boss2WaitForArenaLift(s, cmd, ride, model, *mover); ok {
+			setStage("wait_bottom")
+			return move
+		}
+		if move, ok := p.bunk1PoolApproachLiftWait(s, cmd, model, *mover); ok {
 			setStage("wait_bottom")
 			return move
 		}
@@ -105,7 +117,7 @@ func (p *Planner) elevatorCommand(cmd quake.UserCmd, board quake.Waypoint) quake
 			move := worldMove(cmd, s, 0, dy, min(110, -dy*8), false)
 			probe := move
 			probe.Msec = 100
-			if p.ware1GroundMoveClear(s, probe, s.Movers) {
+			if p.ware1GroundMoveClear(s, probe, s.Movers) || p.ware1StepUpClear(s, probe) {
 				return move
 			}
 		}
@@ -143,6 +155,17 @@ func (p *Planner) elevatorCommand(cmd quake.UserCmd, board quake.Waypoint) quake
 		log.Printf("elevator model=%d replan from lower floor map=%s frame=%d", ride.model, s.Map, s.Frame)
 		return cmd
 	}
+	if ride.model == 37 && base3KeyRouteActive(p.World) && bottom && !inside && s.OnGround &&
+		s.Health > 0 && math.Abs(s.Self[2]+423.875) <= 2 && p.Nav != nil && p.Nav.ExactAreaFor(s.Self) > 0 &&
+		(ride.stage == "exit" || ride.stage == "landing_probe" || ride.stage == "landing_unconfirmed") {
+		// A fall from the key deck puts the player back on the lower
+		// gallery. The route from there must go around the lift wall.
+		p.elevator = nil
+		p.routeKnown = false
+		p.World.Elevator = "replan_from_lower_floor"
+		log.Printf("elevator model=%d replan from lower floor map=%s frame=%d", ride.model, s.Map, s.Frame)
+		return cmd
+	}
 	landingRoute, landed := p.warehouseLiftLandingRoute(s, ride, model, *mover)
 	if !landed {
 		landingRoute, landed = p.base2LiftLandingRoute(s, ride, model, *mover)
@@ -152,6 +175,9 @@ func (p *Planner) elevatorCommand(cmd quake.UserCmd, board quake.Waypoint) quake
 	}
 	if !landed {
 		landingRoute, landed = p.bunk1PoolApproachLiftLandingRoute(s, ride, *mover)
+	}
+	if !landed {
+		landingRoute, landed = p.power1LiftLandingRoute(s, ride, model, *mover)
 	}
 	if landed {
 		p.completeElevator(cmd, ride, s)
@@ -236,6 +262,9 @@ func (p *Planner) elevatorCommand(cmd quake.UserCmd, board quake.Waypoint) quake
 		if s.Map == "security" && ride.model == 13 && mover.Origin[2] < model.Origin[2]-.125 {
 			// The corridor is at the upper stop. Leaving during ascent
 			// drops the bot back onto the lower floor.
+			return cmd
+		}
+		if s.Map == "jail1" && ride.model == 64 && mover.Origin[2] < model.Origin[2]-.125 {
 			return cmd
 		}
 		// These warehouse lifts open onto their AAS landing at the upper stop.

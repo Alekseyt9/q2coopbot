@@ -29,6 +29,41 @@ func (p *Planner) directCrouchRoute(s quake.Snapshot, goal quake.Vec3) ([]quake.
 	return []quake.Waypoint{{Position: goal, Kind: 2}}, true
 }
 
+func (p *Planner) jail1StartRejoin(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "jail1" || !p.campaignActive(s) || p.campaignDestination != "jail2" || p.Nav == nil ||
+		p.World.Goal != "reach_level_exit" || p.World.Navigation != "unreachable" ||
+		!s.OnGround || s.Health <= 0 || p.jump != nil || p.elevator != nil ||
+		x < -96 || x > 16 || y < -3630 || y > -3525 || z < 87 || z > 90 || !p.World.Geometry.MovementComplete() {
+		return cmd, false
+	}
+	landing := quake.Vec3{-76, -3555, 88.125}
+	if _, ok := p.Nav.Route(landing, p.goalPoint); !ok {
+		return cmd, false
+	}
+	return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, landing, "jail1_start_rejoin", 160)
+}
+
+func (p *Planner) jail1LowerCorridorRejoin(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	if s.Map != "jail1" || !p.campaignActive(s) || s.Teammate != nil || p.campaignDestination != "jail2" ||
+		p.World.Goal != "reach_level_exit" || p.Nav == nil || !p.World.Geometry.MovementComplete() ||
+		!s.OnGround || s.Health <= 0 || p.jump != nil || p.elevator != nil || campaignConfirmedThreat(s) ||
+		p.Nav.ExactAreaFor(s.Self) != 1908 || len(p.World.Route) == 0 || p.World.Route[0].ToArea != 1909 {
+		return cmd, false
+	}
+	// The AAS waypoint cuts across the edge of the doorway. Align with
+	// its opening first so that the standing hull can turn west.
+	to := quake.Vec3{s.Self[0], -976, s.Self[2]}
+	landing, ok := p.cornerGroundStep(s, s.Self, to)
+	if !ok || p.Nav.ExactAreaFor(landing) != 1909 {
+		return cmd, false
+	}
+	if _, reachable := p.campaignDependencyNavigator(s).Route(landing, p.goalPoint); !reachable {
+		return cmd, false
+	}
+	return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, landing, "jail1_lower_corridor_rejoin", 110)
+}
+
 func (p *Planner) jail1StepOverEntryDoor(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
 	if s.Map != "jail1" || s.Teammate != nil || p.campaignDestination != "jail2" ||

@@ -11,12 +11,21 @@ import (
 // It requires a nearby static floor with full hull support and a route onward.
 func (p *Planner) planShortWalkDown() bool {
 	s, g := p.World.Snapshot, p.World.Geometry
-	if (p.World.Goal != "follow_teammate" && p.World.Goal != "regroup_after_respawn" && p.World.Goal != "reach_level_exit") || !s.OnGround || s.Health <= 0 || p.Nav == nil || g == nil || !g.HasCollision() || p.elevator != nil || p.button != nil || len(p.World.Route) == 0 || p.World.Route[0].Kind != 2 {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	base3InletShelf := s.Map == "base3" && p.Campaign && x >= 175 && x <= 212 && y >= 615 && y <= 641 &&
+		math.Abs(z+759.875) <= 2 && len(p.World.Route) > 0 && p.World.Route[0].ToArea == 2841
+	if (p.World.Goal != "follow_teammate" && p.World.Goal != "regroup_after_respawn" && p.World.Goal != "reach_level_exit" &&
+		!(base3InletShelf && p.World.Goal == "recover_health")) || !s.OnGround || s.Health <= 0 || p.Nav == nil || g == nil || !g.HasCollision() || p.elevator != nil || p.button != nil || len(p.World.Route) == 0 || p.World.Route[0].Kind != 2 {
 		return false
 	}
 	target := p.World.Route[0].Position
 	steps := []float64{40, 48, 56, 64}
 	maxDrop := 40.0
+	if s.Map == "base1" && p.World.Route[0].ToArea == 651 && base1DrainLip(s.Self) {
+		// The floor is 40 units below the lip, before trace and network
+		// rounding. Allow the same floor checks with that margin.
+		maxDrop = 44
+	}
 	if s.Map == "base2" && p.campaignExitOverride == 38 &&
 		s.Self[0] >= -452 && s.Self[0] <= -442 && s.Self[1] >= 124 && s.Self[1] <= 142 &&
 		math.Abs(s.Self[2]+127.875) <= 2 {
@@ -25,7 +34,12 @@ func (p *Planner) planShortWalkDown() bool {
 		target = quake.Vec3{s.Self[0], 96, s.Self[2]}
 		steps = []float64{32, 40}
 	}
-	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if base3InletShelf {
+		// The nominal walking waypoint is on the narrow rim between the
+		// lower treads. Aim into the wider connected landing north of it.
+		target = quake.Vec3{255, 649, z}
+		steps = []float64{64, 72, 80}
+	}
 	bunk1Crate := s.Map == "bunk1" && p.campaignDestination == "ware1" && s.Teammate == nil &&
 		p.World.Goal == "reach_level_exit" && bunk1CrateRim(s.Self)
 	if bunk1Crate {
@@ -72,7 +86,7 @@ func (p *Planner) planShortWalkDown() bool {
 		if !valid || !g.PlayerMoveClear(s.Self, above) || !g.PlayerMoveClear(above, landing) || g.DoorShotBlocked(s.Movers, s.Self, above) || g.DoorShotBlocked(s.Movers, above, landing) {
 			continue
 		}
-		if bunk1Crate {
+		if bunk1Crate || base3InletShelf {
 			entry := g.TracePlayerWithEntities(s.Self, above, false, s.Movers, s.CollisionBodies)
 			column := g.TracePlayerWithEntities(above, landing, false, s.Movers, s.CollisionBodies)
 			if !entry.Valid || entry.StartSolid || entry.Fraction < 1 ||
@@ -95,6 +109,15 @@ func (p *Planner) planShortWalkDown() bool {
 			at[0] += (landing[0] - s.Self[0]) * float64(i) / 8
 			at[1] += (landing[1] - s.Self[1]) * float64(i) / 8
 			floor, supported := g.GroundDrop(at, maxDrop)
+			if base3InletShelf && !supported {
+				// The standing hull is supported by the rim even when its
+				// center is beyond it. Check the same hull used for movement.
+				below := at
+				below[2] -= maxDrop
+				trace := g.TracePlayerWithEntities(at, below, false, s.Movers, s.CollisionBodies)
+				supported = trace.Valid && !trace.StartSolid && trace.Fraction < 1 && trace.Normal[2] >= .7 && !g.PlayerTouchesHazard(trace.End)
+				floor = at[2] - trace.End[2]
+			}
 			if !supported || floor > maxDrop {
 				valid = false
 				break
@@ -110,6 +133,30 @@ func (p *Planner) planShortWalkDown() bool {
 		return true
 	}
 	return false
+}
+
+func base1DrainLip(at quake.Vec3) bool {
+	return at[0] >= -50 && at[0] <= -20 && at[1] >= 816 && at[1] <= 860 && math.Abs(at[2]+63.875) <= 2
+}
+
+func (p *Planner) base1DrainWalkDown(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	if s.Map != "base1" || p.campaignDestination != "base2" || p.World.Goal != "reach_level_exit" || s.Health <= 0 {
+		return cmd, false
+	}
+	route := p.World.Route
+	if p.jump == nil && (!base1DrainLip(s.Self) || len(route) == 0 || route[0].ToArea != 651 || !p.planShortWalkDown()) {
+		return cmd, false
+	}
+	if !p.jump.drop || !base1DrainLip(p.jump.from) || math.Abs(p.jump.landing[2]+103.875) > 2 {
+		return cmd, false
+	}
+	decision := p.World.Command
+	move, ok := p.jumpCommand(quake.UserCmd{Msec: cmd.Msec})
+	decision.MoveSource = "base1_drain_walk_down"
+	decision.Skill = p.World.Command.Skill
+	decision.MoveLimitReason = p.World.Command.LimitReason
+	p.World.Command = decision
+	return copyRouteMovement(cmd, move, s), ok
 }
 
 func bunk1CrateRim(at quake.Vec3) bool {
@@ -149,7 +196,10 @@ func (p *Planner) planWalkOffRoute(r []quake.Waypoint) bool {
 func (p *Planner) planWalkOffRouteWithRisk(r []quake.Waypoint, affordable func(int16, int) bool) bool {
 	s, g := p.World.Snapshot, p.World.Geometry
 	bridgeHealth := p.bunk1BridgeHealthDropRoute(s, r)
-	if (p.World.Goal != "follow_teammate" && p.World.Goal != "regroup_after_respawn" && p.World.Goal != "reach_level_exit" && !bridgeHealth) ||
+	localHealth := bunk1ReturnEnabled() && s.Map == "bunk1" && s.Teammate == nil &&
+		p.World.Goal == "recover_health" && p.campaignDestination == "ware1" &&
+		p.goalPoint == (quake.Vec3{-240, 104, -39.75})
+	if (p.World.Goal != "follow_teammate" && p.World.Goal != "regroup_after_respawn" && p.World.Goal != "reach_level_exit" && !bridgeHealth && !localHealth) ||
 		!s.OnGround || s.Health <= 0 || p.Nav == nil || !g.HasCollision() || p.elevator != nil || p.button != nil {
 		return false
 	}
@@ -157,6 +207,9 @@ func (p *Planner) planWalkOffRouteWithRisk(r []quake.Waypoint, affordable func(i
 		r = r[1:]
 	}
 	if len(r) < 2 || r[0].Kind != 7 || r[1].Kind != 7 || r[0].ToArea != r[1].ToArea || quake.Horizontal(s.Self, r[0].Position) > 64 {
+		return false
+	}
+	if localHealth && r[1].ToArea != 3974 {
 		return false
 	}
 	end := r[1].Position
@@ -308,7 +361,11 @@ func (p *Planner) planWalkOffRouteWithRisk(r []quake.Waypoint, affordable func(i
 		// Air steering cannot brake ground velocity immediately. Keep enough
 		// margin for drift after crossing the landing point on a short drop.
 		speed := 60.0
-		if s.Self[2]-landing[2] > 160 {
+		if localHealth {
+			// The kit's shelf starts beyond the open gap under the lip.
+			// Carry enough horizontal speed to reach it before falling past it.
+			speed = 180
+		} else if s.Self[2]-landing[2] > 160 {
 			speed = 40
 		}
 		p.jump = &jumpFlight{from: s.Self, landing: landing, frame: s.Frame, speed: speed, phase: 2, drop: true, expectedDamage: damage}

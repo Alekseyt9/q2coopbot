@@ -94,4 +94,40 @@ func TestJail3GalleryCornerUsesSupportedDiagonal(t *testing.T) {
 		p.World.Command.MoveSource != "jail3_gallery_corner" {
 		t.Fatalf("want supported diagonal out of gallery corner, got %+v (accepted=%t)", move, ok)
 	}
+	for _, trial := range []struct {
+		self quake.Vec3
+		yaw  int16
+	}{
+		{quake.Vec3{-767.5, -935.875, 912.125}, -32768},
+		{quake.Vec3{-665.875, -653.125, 792.125}, 0},
+	} {
+		s.Self = trial.self
+		move, ok := p.jail3GalleryCorner(s, quake.UserCmd{Msec: 100, Up: 200})
+		if !ok || move.Yaw != trial.yaw || move.Forward <= 0 || move.Up != 0 {
+			t.Fatalf("want supported stair movement from %v, got %+v (accepted=%t)", trial.self, move, ok)
+		}
+	}
+}
+
+func TestJail3SupportedStairStepChecksLanding(t *testing.T) {
+	root := os.Getenv("Q2_SEARCH_SCAN_ROOT")
+	if root == "" {
+		t.Skip("assets")
+	}
+	g, err := quake.LoadMap(root, "jail3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := quake.Vec3{-512, -268, 728}
+	p := Planner{Campaign: true, campaignDestination: "security",
+		World: World{Geometry: &g, Goal: "reach_level_exit", Route: []quake.Waypoint{{Position: target, Kind: 2}}}}
+	s := quake.Snapshot{Map: "jail3", Self: quake.Vec3{-512.75, -278.25, 744.125}, Health: 100, OnGround: true}
+	move, ok := p.jail3SupportedStairStep(s, quake.UserCmd{Msec: 100}, target)
+	if !ok || move.Forward <= 0 || move.Up != 0 {
+		t.Fatalf("expected a grounded step onto the next tread, got %+v and %t", move, ok)
+	}
+	target[2] = s.Self[2] - 64
+	if _, ok := p.jail3SupportedStairStep(s, quake.UserCmd{Msec: 100}, target); ok {
+		t.Fatal("accepted a drop beyond the stair step height")
+	}
 }

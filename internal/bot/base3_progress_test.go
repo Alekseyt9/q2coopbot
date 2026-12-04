@@ -35,6 +35,37 @@ func TestBase3KeyRouteCrawlsOutFromUnderStairs(t *testing.T) {
 	}
 }
 
+func TestBase3KeyRouteStepsUpFromRampFoot(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/base3.aas"); os.IsNotExist(err) {
+		t.Skip("requires base3 BSP/AAS")
+	}
+	g, err := quake.LoadMap(root, "base3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nav, err := quake.LoadAAS(root + "/maps/base3.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "base3", Self: quake.Vec3{1312.25, 1518.125, -839.875},
+		Health: 58, Gravity: 800, OnGround: true, PMStateKnown: true, PMFlags: 4}
+	goal := quake.Vec3{-416, -312, -327.625}
+	route, ok := nav.Route(s.Self, goal)
+	if !ok {
+		t.Fatal("expected a route to the blue key")
+	}
+	p := Planner{Nav: nav, goalPoint: goal, World: World{Geometry: &g, Goal: "reach_level_exit", Route: route,
+		Snapshot: s, Campaign: &CampaignDecision{State: "collect_base3_blue_key"}}}
+	fire := quake.UserCmd{Msec: 100, Yaw: 1000, Pitch: 300, Buttons: 1}
+	move, ok := p.rejoinBase3UnderStairs(s, fire)
+	step := predictCombatGroundStep(s, move)
+	if !ok || step == nil || step.Displacement[0] >= 0 || move.Up != 0 ||
+		move.Yaw != fire.Yaw || move.Pitch != fire.Pitch || move.Buttons != fire.Buttons {
+		t.Fatalf("want westward ramp step with aim and fire preserved, got %+v and %+v", move, p.World.Command)
+	}
+}
+
 func TestBase3EastKeyShelfRejoinsCampaignRoute(t *testing.T) {
 	const root = "../../workspace/runtime/q2go/baseq2"
 	if _, err := os.Stat(root + "/maps/base3.aas"); os.IsNotExist(err) {
@@ -622,6 +653,43 @@ func TestBase3BlueKeyPlatformExit(t *testing.T) {
 	s.Movers[0].Origin[2] = 45
 	if _, ok := p.leaveBase3KeyPlatform(s, cmd); ok {
 		t.Fatal("moved off the platform before the upper stop")
+	}
+}
+
+func TestBase3KeyLiftReplansAfterFallingBelowLanding(t *testing.T) {
+	assets := filepath.Join("..", "..", "workspace", "runtime", "q2go", "baseq2")
+	aas := filepath.Join(assets, "maps", "base3.aas")
+	if _, err := os.Stat(aas); os.IsNotExist(err) {
+		t.Skip("requires base3 BSP/AAS")
+	}
+	g, err := quake.LoadMap(assets, "base3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nav, err := quake.LoadAAS(aas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "base3", Self: quake.Vec3{819, 127.875, -423.875}, OnGround: true, Health: 76,
+		Movers: []quake.Mover{{ID: 395, Model: 37, Origin: quake.Vec3{0, 0, -190}, Solid: 31, SolidKnown: true}}}
+	board := quake.Waypoint{Position: quake.Vec3{832, 264, -299}, Model: 37, Rise: 190, ToArea: 1732, ElevatorPhase: "board"}
+	p := Planner{Nav: nav, routeKnown: true, goalPoint: quake.Vec3{-416, -312, -327.625},
+		elevator: &elevatorRide{model: 37, toArea: 1732, gate: board.Position, exit: quake.Vec3{832, 267, -161}, stage: "exit"},
+		World:    World{Geometry: &g, Snapshot: s, Campaign: &CampaignDecision{State: "collect_base3_blue_key"}}}
+	cmd := quake.UserCmd{Msec: 100}
+	if got := p.elevatorCommand(cmd, board); got != cmd || p.elevator != nil || p.routeKnown || p.routeIndex != 0 {
+		t.Fatalf("expected the lost lift to force a fresh route without completing the ride: %+v", got)
+	}
+	route, ok := p.Nav.Route(s.Self, p.goalPoint)
+	if !ok || len(route) == 0 || route[0].Kind != 2 || route[0].Position[0] <= s.Self[0] {
+		t.Fatalf("expected an approach around the east side of the wall: %v", route)
+	}
+	s.Self = quake.Vec3{861, 294, -431.875}
+	s.Movers[0].Origin[2] = 0
+	p.World.Snapshot = s
+	p.elevator = &elevatorRide{model: 37, toArea: 1732, gate: board.Position, exit: quake.Vec3{832, 267, -161}, stage: "wait_bottom"}
+	if move := p.elevatorCommand(cmd, board); move.Forward <= 0 || p.World.Elevator != "wait_bottom" {
+		t.Fatalf("expected the player to step out of the raised platform's trigger, got %+v", move)
 	}
 }
 

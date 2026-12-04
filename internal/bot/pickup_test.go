@@ -6,6 +6,25 @@ import (
 	"testing"
 )
 
+func TestCampaignBossLoadoutCollectsStockWeaponsAndReserves(t *testing.T) {
+	s := quake.Snapshot{Map: "jail3"}
+	if campaignBossLoadoutRank(s, "weapon_hyperblaster") != 6 || campaignBossLoadoutRank(s, "ammo_cells") != 0 {
+		t.Fatal("prioritize the weapon before its ammunition")
+	}
+	s.Map = "city3"
+	s.Inventory = []quake.InventoryItem{
+		{Name: "Railgun", Count: 1}, {Name: "Slugs", Count: 29},
+		{Name: "HyperBlaster", Count: 1}, {Name: "Cells", Count: 149},
+	}
+	if campaignBossLoadoutRank(s, "ammo_slugs") != 4 || campaignBossLoadoutRank(s, "ammo_cells") != 4 {
+		t.Fatal("prioritize both ammunition pools below the boss reserve")
+	}
+	s.Inventory[1].Count, s.Inventory[3].Count = 30, 150
+	if campaignBossLoadoutRank(s, "ammo_slugs") != 0 || campaignBossLoadoutRank(s, "ammo_cells") != 0 {
+		t.Fatal("stop prioritizing ammunition once the boss reserve is met")
+	}
+}
+
 func TestReturnPickupKeepsParentAndYieldsToPlayer(t *testing.T) {
 	for _, meet := range []bool{false, true} {
 		parent := &respawnRegroup{target: quake.Vec3{500, 0, 0}}

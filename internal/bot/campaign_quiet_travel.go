@@ -119,6 +119,9 @@ func campaignOcclusionTravel(w World) bool {
 	if s.Map == "jail2" {
 		return w.Campaign.State == "collect_jail2_blue_key" || w.Campaign.State == "unlock_jail2_blue_doors"
 	}
+	if s.Map == "mine1" {
+		return w.Campaign.State == "start_mine1_operations" || w.Campaign.State == "approach_exit"
+	}
 	if s.Map == "mine2" {
 		return w.Campaign.State == "activate_mine2_machinery" || w.Campaign.State == "return_mine2_lift"
 	}

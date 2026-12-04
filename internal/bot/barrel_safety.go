@@ -85,6 +85,53 @@ func (p *Planner) guardBarrelShot(s quake.Snapshot, cmd quake.UserCmd) quake.Use
 	return cmd
 }
 
+// A monster can detonate the same barrel that blocked our shot. Reposition
+// while the firing lane is blocked and preserve the model's aim.
+func (p *Planner) retreatFromCombatBarrel(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	g := p.World.Geometry
+	if !s.OnGround || g == nil || !g.MovementComplete() || s.Teammate != nil || s.LastTeammate != nil {
+		return cmd, false
+	}
+	barrelDistance := func(at quake.Vec3) float64 {
+		d := math.Inf(1)
+		for _, barrel := range s.Barrels {
+			d = math.Min(d, quake.Distance(at, barrel.Origin))
+		}
+		return d
+	}
+	from := barrelDistance(s.Self)
+	if from >= 190 {
+		return cmd, false
+	}
+	score := func(move quake.UserCmd) float64 {
+		step := predictCombatGroundStep(s, move)
+		if step == nil {
+			return from
+		}
+		slide, ok := g.StepSlidePlayerWithEntities(s.Self, step.Velocity, float64(move.Msec)/1000,
+			move.Up < 0, s.Movers, s.CollisionBodies)
+		if !ok || !coverWalkClear(p.World, s.Self, slide.Position) {
+			return from
+		}
+		for _, enemy := range s.Enemies {
+			d := quake.Distance(s.Self, enemy.Origin)
+			if d < 140 && quake.Distance(slide.Position, enemy.Origin) < d-4 {
+				return from
+			}
+		}
+		return barrelDistance(slide.Position)
+	}
+	best, bestDistance := cmd, math.Max(from+4, score(cmd))
+	for _, direction := range [][2]float64{{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {-1, 1}, {1, -1}, {-1, -1}} {
+		move := worldMove(cmd, s, direction[0], direction[1], 300, true)
+		move.Up = 0
+		if d := score(move); d > bestDistance {
+			best, bestDistance = move, d
+		}
+	}
+	return best, best != cmd
+}
+
 // Conservative padded stock barrel box, including network quantization.
 func barrelRay(from, to, at quake.Vec3) bool {
 	return paddedBarrelRay(from, to, at, 0)

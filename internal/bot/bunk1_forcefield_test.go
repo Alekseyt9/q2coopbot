@@ -8,6 +8,31 @@ import (
 	"q2coopbot/internal/quake"
 )
 
+func TestBunk1RaisedSpawnLiftRejoinsFromWesternEdge(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/bunk1.aas"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 BSP/AAS")
+	}
+	t.Setenv("Q2_BUNK1_LIFT_RETURN", "1")
+	g, err := quake.LoadMap(root, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nav, err := quake.LoadAAS(root + "/maps/bunk1.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "bunk1", Self: quake.Vec3{79.75, -848.125, 24.125},
+		Health: 79, OnGround: true, Movers: []quake.Mover{{Model: 143, Solid: 31, SolidKnown: true}}}
+	p := Planner{Nav: nav, campaignDestination: "ware1", goalPoint: quake.Vec3{-3128, 1464, 152.125},
+		World: World{Geometry: &g, Goal: "reach_level_exit", Navigation: "unreachable"}}
+	move, ok := p.bunk1SpawnLiftRejoin(s, quake.UserCmd{Msec: 100})
+	step := predictCombatGroundStep(s, move)
+	if !ok || step == nil || step.Displacement[0] <= 0 || step.Displacement[1] <= 0 {
+		t.Fatalf("want a supported step toward the connected lift area, got %+v and %+v", move, p.World.Command)
+	}
+}
+
 func TestBunk1NorthRampRejoinsFromOuterSlope(t *testing.T) {
 	const root = "../../workspace/runtime/q2go/baseq2"
 	if _, err := os.Stat(root + "/maps/bunk1.aas"); os.IsNotExist(err) {
@@ -89,6 +114,11 @@ func TestBunk1SideHallRejoinsAndBridgeDropIsChecked(t *testing.T) {
 	if !ok || move.Forward == 0 && move.Side == 0 || p.World.Command.LimitReason != "bunk1_side_hall_rejoin" {
 		t.Fatalf("expected a supported step back onto the AAS route, got %+v and %t", move, ok)
 	}
+	s.Self = quake.Vec3{355.25, -912, 24.125}
+	move, ok = p.bunk1SideHallRejoin(s, cmd)
+	if !ok || move.Forward <= 0 || move.Yaw != 16384 {
+		t.Fatalf("expected a northward step out of the east alcove, got %+v and %t", move, ok)
+	}
 
 	t.Setenv("Q2_BUNK1_BRIDGE_LOW_DROP", "1")
 	s.Health, s.Self = 21, quake.Vec3{-512.25, 19.875, 240.125}
@@ -124,18 +154,18 @@ func TestBunk1WestCrateBypassUsesNorthLane(t *testing.T) {
 	}
 	p := Planner{campaignDestination: "ware1", World: World{Geometry: &g, Goal: "reach_level_exit",
 		Route: []quake.Waypoint{{Position: quake.Vec3{-1068, 813.9, -40}, Kind: 2, ToArea: 2340}}}}
-	s := quake.Snapshot{Map: "bunk1", Self: quake.Vec3{-916.125, 826.375, -39.875}, OnGround: true,
+	s := quake.Snapshot{Map: "bunk1", Self: quake.Vec3{-913.125, 809.25, -39.875}, OnGround: true,
 		Health: 73, PMStateKnown: true, PMFlags: 4, Movers: []quake.Mover{{ID: 96, Model: 96, Solid: 31, SolidKnown: true}}}
 	cmd := quake.UserCmd{Msec: 100, Buttons: 1}
-	if move, ok := p.bunk1WestCrateBypass(s, cmd); !ok || move.Side >= 0 || move.Forward != 0 || move.Buttons != cmd.Buttons {
+	if move, ok := p.bunk1WestCrateBypass(s, cmd, true); !ok || move.Side >= 0 || move.Forward != 0 || move.Buttons != cmd.Buttons {
 		t.Fatalf("expected a supported northward step beside the crate, got %+v and %t", move, ok)
 	}
 	s.Self[1] = 845
-	if move, ok := p.bunk1WestCrateBypass(s, cmd); !ok || move.Forward >= 0 || move.Side != 0 {
+	if move, ok := p.bunk1WestCrateBypass(s, cmd, true); !ok || move.Forward >= 0 || move.Side != 0 {
 		t.Fatalf("expected a supported westward step past the crate, got %+v and %t", move, ok)
 	}
 	s.Movers = nil
-	if _, ok := p.bunk1WestCrateBypass(s, cmd); ok {
+	if _, ok := p.bunk1WestCrateBypass(s, cmd, true); ok {
 		t.Fatal("detoured around a crate absent from the snapshot")
 	}
 }
@@ -787,6 +817,31 @@ func TestBunk1PoolLiftWaitsOnDockDuringCombat(t *testing.T) {
 	}
 }
 
+func TestBunk1PoolLiftRetriesAfterMissedBoarding(t *testing.T) {
+	s := quake.Snapshot{Map: "bunk1", Frame: 23633, Self: quake.Vec3{62.375, 603.125, 88.125}, OnGround: true,
+		Movers: []quake.Mover{{Model: 79, Origin: quake.Vec3{0, 0, -6}}, {Model: 80}}}
+	d := &CampaignDependency{DoorModel: 79, ButtonMoved: true, LiftBoarding: true, buttonMovedAt: 23481}
+	p := &Planner{campaignDependency: d, routeKnown: true}
+	if p.rearmBunk1PoolLift(s, d) || !d.ButtonMoved || !d.LiftBoarding {
+		t.Fatal("cleared the boarding task while the lift was still moving")
+	}
+	s.Movers[0].Origin[2] = 0
+	if !p.rearmBunk1PoolLift(s, d) || d.ButtonMoved || d.LiftBoarding || d.started != s.Frame || p.routeKnown {
+		t.Fatalf("want a new button attempt after the lift returned to rest, got %+v", d)
+	}
+}
+
+func TestBunk1CrateLiftReopensDoorsDuringBoarding(t *testing.T) {
+	t.Setenv("Q2_BUNK1_LIFT_RETURN", "1")
+	s := quake.Snapshot{Map: "bunk1", Self: quake.Vec3{-1536.125, 1920, -103.875}, OnGround: true,
+		Movers: []quake.Mover{{Model: 63, Solid: 31, SolidKnown: true}, {Model: 64, Solid: 31, SolidKnown: true}}}
+	p := Planner{campaignDestination: "ware1", bunk1CrateRoomReached: true, bunk1CrateLiftOpened: true,
+		routeKnown: true, elevator: &elevatorRide{model: 62, stage: "board"}, World: World{Goal: "reach_level_exit"}}
+	if goal, ok := p.bunk1CrateRoomGoal(s); !ok || goal != bunk1CrateLiftButtonStand || p.elevator != nil || p.routeKnown {
+		t.Fatalf("want route back to the closed lift doors' button, got %v, elevator %+v", goal, p.elevator)
+	}
+}
+
 func TestBunk1IntermediateLiftResumesRouteAbovePoolGoal(t *testing.T) {
 	const assets = "../../workspace/runtime/q2go/baseq2"
 	if _, err := os.Stat(assets + "/maps/bunk1.aas"); os.IsNotExist(err) {
@@ -1014,6 +1069,98 @@ func TestBunk1SouthShelfJumpUsesIntermediateLanding(t *testing.T) {
 	}
 }
 
+func TestBunk1LowerDetourDoesNotReturnToGalleryLift(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/bunk1.aas"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 BSP/AAS")
+	}
+	t.Setenv("Q2_BUNK1_LIFT_RETURN", "1")
+	g, err := quake.LoadMap(root, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nav, err := quake.LoadAAS(root + "/maps/bunk1.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := Planner{Campaign: true, campaignDestination: "ware1", Nav: nav,
+		World: World{Geometry: &g, Goal: "reach_level_exit"}}
+	s := quake.Snapshot{Map: "bunk1", Health: 19, Gravity: 800, OnGround: true,
+		Movers: []quake.Mover{{Model: 99, Origin: quake.Vec3{0, -250, 0}}, {Model: 103}, {Model: 136}}}
+	for _, start := range []quake.Vec3{{-739.5, -303.875, 152.125}, {-812.75, -74.375, 24.125}} {
+		s.Self = start
+		route, ok := p.campaignOpenedRoute(s, quake.Vec3{-3128, 1464, 152.125})
+		if !ok || len(route) == 0 {
+			t.Fatalf("no detour from %v", start)
+		}
+		for _, step := range route {
+			if step.Model == 100 {
+				t.Fatalf("detour from %v loops back through lift 100", start)
+			}
+		}
+	}
+}
+
+func TestBunk1PoolJumpWalksToTakeoffOnSupportedStrip(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/bunk1.aas"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 BSP/AAS")
+	}
+	t.Setenv("Q2_BUNK1_LIFT_RETURN", "1")
+	g, err := quake.LoadMap(root, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := Planner{Campaign: true, campaignDestination: "ware1",
+		World: World{Geometry: &g, Goal: "reach_level_exit", Route: []quake.Waypoint{
+			{Kind: 5, Jump: true, ToArea: 3908, Position: quake.Vec3{-599, 200, 32}},
+			{Kind: 5, Jump: true, ToArea: 3908, Position: quake.Vec3{-737, 200, 24}},
+		}}}
+	s := quake.Snapshot{Map: "bunk1", Self: quake.Vec3{-592, 50, 32.125}, OnGround: true, Health: 18}
+	move, ok := p.bunk1BypassJumpCommand(s, quake.UserCmd{Msec: 100})
+	if !ok || move.Forward <= 0 || move.Up != 0 || p.World.Command.LimitReason != "bunk1_pool_takeoff_approach" {
+		t.Fatalf("expected a verified walk to the jump takeoff, got %+v and %+v", move, p.World.Command)
+	}
+	s.Movers = []quake.Mover{{Model: 99, Origin: quake.Vec3{0, -250, 0}}}
+	if move, ok := p.bunk1BypassJumpCommand(s, quake.UserCmd{Msec: 100}); !ok || move.Up != 0 ||
+		p.World.Command.LimitReason != "bunk1_pool_deck_approach" {
+		t.Fatalf("expected to rejoin the open bridge on foot, got %+v and %+v", move, p.World.Command)
+	}
+	p.World.Route = p.World.Route[1:]
+	if _, ok := p.bunk1WalkToPoolTakeoff(s, quake.UserCmd{Msec: 100}, p.World.Route); ok {
+		t.Fatal("the walk applies to the approach, before the jump landing waypoint")
+	}
+}
+
+func TestBunk1UpperKitReturnAvoidsLongDropAtLowHealth(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/bunk1.aas"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 BSP/AAS")
+	}
+	t.Setenv("Q2_BUNK1_LIFT_RETURN", "1")
+	g, err := quake.LoadMap(root, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nav, err := quake.LoadAAS(root + "/maps/bunk1.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "bunk1", Self: quake.Vec3{-654.875, -244.875, 216.125},
+		Health: 15, Gravity: 800, OnGround: true}
+	p := Planner{Campaign: true, campaignDestination: "ware1", Nav: nav,
+		goalPoint: quake.Vec3{-3128, 1464, 152.125},
+		World: World{Geometry: &g, Goal: "reach_level_exit", Snapshot: s,
+			Route: []quake.Waypoint{
+				{Position: quake.Vec3{-655, -241, 216}, Kind: 7, ToArea: 3946},
+				{Position: quake.Vec3{-655, -239, 24}, Kind: 7, ToArea: 3946},
+			}}}
+	if !p.planBunk1UpperKitReturn(s) || p.jump == nil || p.jump.drop ||
+		p.jump.landing[2] <= s.Self[2] || p.jump.expectedDamage != 0 {
+		t.Fatalf("want a checked jump back to the upper gallery, got %+v", p.jump)
+	}
+}
+
 func TestBunk1BridgeFarEdgeRejoinsDoorway(t *testing.T) {
 	root := os.Getenv("Q2_SEARCH_SCAN_ROOT")
 	if root == "" {
@@ -1095,6 +1242,34 @@ func TestBunk1PoolLowerShelfClearsCorner(t *testing.T) {
 	}
 }
 
+func TestBunk1PoolRimEntryClearsLipWithCombatAim(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/bunk1.aas"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 BSP/AAS")
+	}
+	t.Setenv("Q2_BUNK1_LIFT_RETURN", "1")
+	g, err := quake.LoadMap(root, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nav, err := quake.LoadAAS(root + "/maps/bunk1.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "bunk1", Self: quake.Vec3{-1041, 1523.5, -7.875}, Health: 76, OnGround: true}
+	p := Planner{Nav: nav, campaignDestination: "ware1", World: World{Geometry: &g, Goal: "reach_level_exit",
+		Route: []quake.Waypoint{{Kind: 7, ToArea: 712}, {Kind: 7, ToArea: 712}, {Kind: 8}}}}
+	cmd := quake.UserCmd{Pitch: 8475, Yaw: 27543, Buttons: 1, Msec: 100}
+	move, ok := p.bunk1PoolRimEntry(s, cmd, true)
+	if !ok || move != worldMove(cmd, s, 0, -1, 200, true) || p.World.Command.MoveSource != "bunk1_pool_rim_entry" {
+		t.Fatalf("expected the southward water entry preserving aim and attack, got %+v", move)
+	}
+	p.World.Route[2].Kind = 2
+	if _, ok := p.bunk1PoolRimEntry(s, cmd, true); ok {
+		t.Fatal("enter the pool only if the drop leads into the planned swim reach")
+	}
+}
+
 func TestBunk1PoolBreathePreservesCombatAimAndFire(t *testing.T) {
 	root := os.Getenv("Q2_SEARCH_SCAN_ROOT")
 	if root == "" {
@@ -1120,6 +1295,31 @@ func TestBunk1PoolBreathePreservesCombatAimAndFire(t *testing.T) {
 	s.Frame++
 	if _, ok := p.bunk1PoolBreathe(s, cmd); ok || p.bunk1PoolSubmergedAt != 0 {
 		t.Fatal("breathing did not reset the underwater duration")
+	}
+}
+
+func TestBunk1PoolSouthCornerSwimsAroundUnderwaterWall(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/bunk1.aas"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 BSP/AAS")
+	}
+	g, err := quake.LoadMap(root, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "bunk1", Self: quake.Vec3{-928.125, 1152.125, -48.25}, Health: 92}
+	p := Planner{World: World{Geometry: &g, Goal: "reach_level_exit", Route: []quake.Waypoint{
+		{Kind: 8, Position: quake.Vec3{-742.6, 1153, -62.4}, ToArea: 727},
+	}}}
+	cmd := quake.UserCmd{Msec: 100, Buttons: 1}
+	move, ok := p.bunk1PoolSwimCommand(s, cmd, true)
+	if !ok || move.Side <= 0 || move.Buttons != 1 || p.World.Command.MoveSource != "bunk1_pool_south_detour" {
+		t.Fatalf("expected the southern detour with aim preserved, got %+v (%t)", move, ok)
+	}
+	s.Self[1] = 1136.125
+	move, ok = p.bunk1PoolSwimCommand(s, cmd, true)
+	if !ok || move.Forward <= 0 || move.Buttons != 1 {
+		t.Fatalf("expected to swim east once south of the wall, got %+v (%t)", move, ok)
 	}
 }
 
@@ -1185,6 +1385,43 @@ func TestBunk1EastHealthShelfWalkOffFindsReturnLift(t *testing.T) {
 		if d := p.bunk1ReturnDependency(s); d == nil || d.DoorModel != 112 {
 			t.Fatalf("landing from %v has no route to the return lift: %+v", from, d)
 		}
+	}
+}
+
+func TestBunk1UpperEastShelfWalkOffRejoinsLowerShelf(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/bunk1.aas"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 BSP/AAS")
+	}
+	t.Setenv("Q2_BUNK1_LIFT_RETURN", "1")
+	t.Setenv("Q2_BUNK1_WARE1_BUTTON", "1")
+	g, err := quake.LoadMap(root, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := quake.LoadAAS(root + "/maps/bunk1.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "bunk1", Self: quake.Vec3{-208.125, 88.5, -39.875},
+		Health: 49, Gravity: 800, OnGround: true, Movers: []quake.Mover{{Model: 112}}}
+	p := Planner{Campaign: true, campaignDestination: "ware1", Nav: n,
+		World: World{Geometry: &g, Snapshot: s, Goal: "reach_level_exit", Navigation: "unreachable"}}
+	move, ok := p.bunk1EastShelfApproach(s, quake.UserCmd{})
+	if !ok || move.Forward <= 0 {
+		t.Fatalf("want a supported westward approach, got %+v (%t)", move, ok)
+	}
+	s.Self[0] = -255
+	p.World.Snapshot = s
+	p.planBunk1EastShelfWalkOff(s)
+	if p.jump == nil || n.ExactAreaFor(p.jump.landing) != 3997 || p.jump.expectedDamage != 0 {
+		t.Fatalf("want a safe first drop onto the middle shelf, got %+v", p.jump)
+	}
+	s.Self, p.jump = p.jump.landing, nil
+	p.World.Snapshot = s
+	p.planBunk1EastShelfWalkOff(s)
+	if p.jump == nil || n.ExactAreaFor(p.jump.landing) != 4006 || p.jump.expectedDamage != 0 {
+		t.Fatalf("want a safe second drop onto the return-lift floor, got %+v", p.jump)
 	}
 }
 
@@ -1305,9 +1542,177 @@ func TestBunk1SpawnLiftWaitClearsRaisedPlatform(t *testing.T) {
 	if !ok || move != cmd || p.World.Command.LimitReason != "bunk1_spawn_lift_clear_wait" {
 		t.Fatalf("want to wait outside the descending platform, got %+v and %t", move, ok)
 	}
+	s.Self = quake.Vec3{121.125, -848.125, -111.875}
+	s.Ducked = true
+	p.World.Snapshot = s
+	board := quake.Waypoint{Model: 143, Rise: 120, ToArea: 3661}
+	p.elevator = &elevatorRide{model: 143, toArea: 3661, stage: "exit"}
+	move = p.elevatorCommand(cmd, board)
+	if p.elevator.stage != "wait_bottom" || move.Forward <= 0 ||
+		p.World.Command.LimitReason != "bunk1_spawn_lift_clear_trigger" {
+		t.Fatalf("want to clear the trigger after falling below the lift, got %+v and %+v", move, p.elevator)
+	}
 	s.Movers[1].Origin[1] = 0
 	if _, ok := p.bunk1SpawnLiftWait(s, cmd, model, lift); ok {
 		t.Fatal("the bot still needs to call the unactivated lift")
+	}
+}
+
+func TestBunk1WarehouseReturnGuardKeepsShot(t *testing.T) {
+	root := os.Getenv("Q2_SEARCH_SCAN_ROOT")
+	if root == "" {
+		t.Skip("requires local bunk1 BSP")
+	}
+	g, err := quake.LoadMap(root, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "bunk1", Self: quake.Vec3{-3055.125, 1471, 152.125}, OnGround: true, Health: 100}
+	p := Planner{Campaign: true, CampaignRoute: []string{"ware1", "bunk1", "ware2"},
+		campaignRouteIndex: 1, World: World{Geometry: &g}}
+	retreat := quake.UserCmd{Msec: 100, Forward: -250, Buttons: 1}
+	move := p.guardBunk1WarehouseReturn(s, retreat)
+	if move.Forward <= 0 || move.Buttons != retreat.Buttons || move.Yaw != retreat.Yaw {
+		t.Fatalf("expected an inward step with the original shot: %+v", move)
+	}
+	p.CampaignRoute = []string{"base2", "bunk1", "ware1"}
+	if move := p.guardBunk1WarehouseReturn(s, retreat); move != retreat {
+		t.Fatalf("the intentional warehouse exit was blocked: %+v", move)
+	}
+}
+
+func TestBunk1WarehouseCubeReachesTriggerBeyondWaypoint(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/pak0.pak"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 BSP")
+	}
+	g, err := quake.LoadMap(root, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "bunk1", Health: 89, Gravity: 800, OnGround: true,
+		Self: quake.Vec3{-1248.25, 1839.875, 296.125}, InventoryKnown: true,
+		Inventory: []quake.InventoryItem{{Name: "Power Cube", Count: 2}},
+		Movers:    []quake.Mover{{Model: 25, Origin: quake.Vec3{0, 0, 122}}}}
+	p := Planner{World: World{Geometry: &g, Goal: "reach_level_exit",
+		Campaign: &CampaignDecision{State: "insert_warehouse_power_cube"}}}
+	move, ok := p.bunk1WarehouseLiftMove(s, quake.UserCmd{Msec: 100}, false)
+	step := predictCombatGroundStep(s, move)
+	if !ok || step == nil || step.Displacement[1] >= 0 ||
+		p.World.Command.LimitReason != "bunk1_warehouse_cube_contact" {
+		t.Fatalf("want a supported step toward the trigger center, got %+v (%t)", move, ok)
+	}
+}
+
+func TestBunk1WarehouseRecognizesInstalledFuse(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/bunk1.aas"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 BSP/AAS")
+	}
+	t.Setenv("Q2_WARE1_POWER_CUBE_ROUTE", "1")
+	g, err := quake.LoadMap(root, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := quake.LoadAAS(root + "/maps/bunk1.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "bunk1", Health: 26, Self: quake.Vec3{-1247.75, 1827.5, 296.125},
+		InventoryKnown: true, Inventory: []quake.InventoryItem{{Name: "Power Cube", Count: 1}},
+		CollisionBodies: []quake.Object{{ModelPath: "models/items/keys/power/tris.md2",
+			Origin: quake.Vec3{-1248, 1872, 343}}}}
+	p := Planner{Nav: n, CampaignRoute: []string{"ware1", "bunk1", "ware2"}, campaignRouteIndex: 1,
+		World: World{Geometry: &g, Campaign: &CampaignDecision{}}}
+	if goal, ok := p.bunk1WarehouseGoal(s); !ok || goal != bunk1WarehouseLiftSwitch ||
+		p.World.Campaign.State != "call_warehouse_lift" {
+		t.Fatalf("want to call the lift from the powered socket, got %v (%t)", goal, ok)
+	}
+	p.bunk1Warehouse.liftExited, p.bunk1Warehouse.liftRunning = true, true
+	s.Self = quake.Vec3{-912.75, 1748.25, 296.125}
+	s.OnGround = true
+	if goal, ok := p.bunk1WarehouseGoal(s); !ok || goal != bunk1WarehouseLiftDock || p.bunk1Warehouse.liftExited {
+		t.Fatalf("want to board the lift again after falling, got %v (%t)", goal, ok)
+	}
+}
+
+func TestBunk1WarehouseLandingMovesAwayFromShaftEdge(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/pak0.pak"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 BSP")
+	}
+	g, err := quake.LoadMap(root, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "bunk1", Health: 100, Gravity: 800, OnGround: true,
+		Self: quake.Vec3{-970.375, 1649.375, 920.125}, SelfVelocity: quake.Vec3{303.75, -34.75, 0},
+		DeltaAngles: [3]int16{0, -32768, 0}}
+	p := Planner{World: World{Geometry: &g}, bunk1Warehouse: bunk1WarehouseProgress{liftExited: true}}
+	fire := quake.UserCmd{Pitch: 3187, Yaw: -8534, Buttons: 1, Msec: 100}
+	move := p.bunk1WarehouseLandingBrake(s, fire)
+	step := predictCombatGroundStep(s, move)
+	if step == nil || step.Displacement[0] >= 0 || step.Displacement[1] <= 0 ||
+		move.Yaw != fire.Yaw || move.Pitch != fire.Pitch || move.Buttons != fire.Buttons {
+		t.Fatalf("want to counter momentum toward the shaft while firing, got %+v", move)
+	}
+}
+
+func TestBunk1WarehouseLiftRoofDropsToGallery(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/bunk1.aas"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 BSP/AAS")
+	}
+	g, err := quake.LoadMap(root, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := quake.LoadAAS(root + "/maps/bunk1.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "bunk1", Health: 32, Gravity: 800, OnGround: true,
+		Self:   quake.Vec3{-781.375, 1697.25, 977.125},
+		Movers: []quake.Mover{{Model: 37, Origin: quake.Vec3{1, 1, 617}}}}
+	p := Planner{Nav: n, World: World{Geometry: &g, Snapshot: s},
+		bunk1Warehouse: bunk1WarehouseProgress{powered: true, liftRunning: true}}
+	if _, ok := p.bunk1WarehouseLiftMove(s, quake.UserCmd{Msec: 100}, false); !ok ||
+		p.jump == nil || p.jump.expectedDamage != 0 || p.jump.landing[0] >= -847 ||
+		math.Abs(p.jump.landing[2]-920.125) > 2 {
+		t.Fatalf("want a safe drop from the hoist roof onto the west gallery, got %+v", p.jump)
+	}
+	s.Frame += 2
+	p.World.Snapshot = s
+	fire := quake.UserCmd{Msec: 100, Yaw: 1000, Pitch: 2000, Buttons: 1}
+	move, ok := p.bunk1WarehouseLiftMove(s, fire, true)
+	step := predictCombatGroundStep(s, move)
+	if !ok || step == nil || step.Displacement[0] >= 0 ||
+		move.Yaw != fire.Yaw || move.Pitch != fire.Pitch || move.Buttons != fire.Buttons {
+		t.Fatalf("want to continue the walk-off while aiming and firing, got %+v (%t)", move, ok)
+	}
+}
+
+func TestBunk1CrateDeckRejoinsGalleryWithLowHealth(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/bunk1.aas"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 BSP/AAS")
+	}
+	t.Setenv("Q2_BUNK1_LIFT_RETURN", "1")
+	g, err := quake.LoadMap(root, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := quake.LoadAAS(root + "/maps/bunk1.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "bunk1", Health: 9, Gravity: 800, OnGround: true,
+		Self: quake.Vec3{-2063.875, 1757.875, 330.25}}
+	p := Planner{Nav: n, campaignDestination: "ware1", goalPoint: bunk1DescentButtonStand,
+		World: World{Geometry: &g, Goal: "reach_level_exit", Snapshot: s}}
+	p.planBunk1CrateDeckRejoin(s)
+	if p.jump == nil || p.jump.expectedDamage != 0 || p.jump.landing[1] <= s.Self[1] {
+		t.Fatalf("want a safe northward drop to the gallery, got %+v", p.jump)
 	}
 }
 

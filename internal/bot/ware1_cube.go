@@ -35,6 +35,39 @@ func (p *Planner) ware1EntryRampRejoin(s quake.Snapshot, cmd quake.UserCmd) (qua
 	return move, true
 }
 
+// A fall under the shortcut button can leave the player between the
+// navigation areas. Follow the floor into the ramp's connected approach.
+func (p *Planner) ware1FuseRampFoot(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if !p.ware1CubeRequired(s) || p.ware1Cubes.fusePicked || p.World.Goal != "reach_level_exit" ||
+		p.World.Navigation != "unreachable" || !s.OnGround || s.Health <= 0 ||
+		p.Nav == nil || !p.World.Geometry.MovementComplete() || p.jump != nil || p.elevator != nil ||
+		x < -1242 || x > -1216 || y < -90 || y > -72 || math.Abs(z+7.875) > 2 {
+		return cmd, false
+	}
+	move := worldMove(cmd, s, 0, -1, 200, true)
+	move.Up = 0
+	probe := move
+	probe.Msec = 100
+	step := predictCombatGroundStep(s, probe)
+	if step == nil {
+		return cmd, false
+	}
+	velocity := step.Velocity
+	velocity[2] = -80
+	at, ok := p.bunk1SupportedRouteStep(s.Self, velocity, s.Movers, s.CollisionBodies)
+	if !ok || at[1] >= y-2 {
+		return cmd, false
+	}
+	at[2] += .01
+	if _, ok := p.Nav.Route(at, p.goalPoint); !ok {
+		return cmd, false
+	}
+	p.routeKnown = false
+	p.World.Command.MoveSource = "ware1_fuse_ramp_foot"
+	return move, true
+}
+
 func (p *Planner) ware1ClearWestButtonCorner(s quake.Snapshot, cmd quake.UserCmd) quake.UserCmd {
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
 	g := p.World.Geometry
@@ -179,6 +212,9 @@ func (p *Planner) ware1AvoidPrematureReturn(s quake.Snapshot, cmd quake.UserCmd)
 
 type ware1CubeProgress struct {
 	cubeCount              int
+	cubeContact            quake.Vec3
+	cubeContactFrame       int
+	cubeContactKnown       bool
 	fusePicked, flagPicked bool
 	floorDoorActivated     bool
 	trainBankReached       bool
@@ -267,11 +303,27 @@ func (p *Planner) ware1CubeGoal() (quake.Vec3, bool) {
 			return ware1HoistButtonApproach, p.Nav.ExactAreaFor(ware1HoistButtonApproach) > 0
 		}
 	}
+	belowReturnLadder := s.OnGround && x >= 334 && x <= 368 && y >= -786 && y <= -674 && z >= -234 && z <= -190
+	if belowReturnLadder {
+		area := p.Nav.ExactAreaFor(s.Self)
+		belowReturnLadder = area == 696 || area == 691
+	}
+	if progress.storageHoistsStarted && progress.storageHoistExited && belowReturnLadder {
+		// A fall can leave the player in the AAS ladder area far below
+		// where the ladder starts. The powered hoists still offer a return.
+		if _, ok := p.Nav.Route(s.Self, ware1HoistStaging); ok {
+			progress.storageHoistExited = false
+			p.routeKnown = false
+		}
+	}
 	if progress.storageHoistsStarted && !progress.storageHoistExited &&
-		inStorageWing && z < -260 && p.Nav.ExactAreaFor(ware1HoistStaging) > 0 {
+		inStorageWing && (z < -260 || belowReturnLadder) && p.Nav.ExactAreaFor(ware1HoistStaging) > 0 {
 		return ware1HoistStaging, true
 	}
-	if progress.floorDoorActivated && (!progress.thirdCubePicked || !progress.trackLadderClimbed) {
+	// Reaching the cargo hoist after a respawn is physical evidence that
+	// there is no need to redo the train ladder on this attempt.
+	storageReached := progress.storageHoistExited || inStorageWing && progress.storageHoistsStarted
+	if progress.floorDoorActivated && (!progress.thirdCubePicked || !progress.trackLadderClimbed && !storageReached) {
 		// The gate to the east is opened from its far side. Approach
 		// the supply train room from the conveyor entrance to the south.
 		if s.OnGround && s.Self[1] < -2171 && math.Abs(s.Self[2]+199.875) < 4 {
@@ -347,12 +399,27 @@ func (p *Planner) ware1ReentryGoal(s quake.Snapshot) (quake.Vec3, bool) {
 }
 
 func (c *ware1CubeProgress) observePickup(s quake.Snapshot, goal quake.Vec3) bool {
+	if s.Health <= 0 {
+		c.cubeContactKnown = false
+		return false
+	}
+	near := quake.Distance(s.Self, goal) < 48
+	if near {
+		c.cubeContact, c.cubeContactFrame, c.cubeContactKnown = goal, s.Frame, true
+	}
 	if !s.InventoryKnown {
 		return false
 	}
 	count := inventoryCount(s, "Power Cube")
-	picked := count > c.cubeCount && s.Health > 0 && quake.Distance(s.Self, goal) < 48
+	// Inventory is requested every 20 frames. The bot may clear the
+	// pickup volume before the next response confirms the new count.
+	recentContact := c.cubeContactKnown && c.cubeContact == goal && s.Frame-c.cubeContactFrame <= 22 &&
+		s.Frame-s.InventoryAgeFrames >= c.cubeContactFrame
+	picked := count > c.cubeCount && (near || recentContact)
 	c.cubeCount = count
+	if picked {
+		c.cubeContactKnown = false
+	}
 	return picked
 }
 
@@ -579,10 +646,32 @@ func (p *Planner) ware1CubeRoute(s quake.Snapshot, goal quake.Vec3) ([]quake.Way
 		}
 		blockers = append(blockers, blocker)
 	}
-	if len(blockers) == 0 {
-		return nil, false
+	if len(blockers) != 0 {
+		nav := ware1NavigatorWithoutTrackDrops(p.campaignNavigatorAvoiding(blockers, 0))
+		if route, ok := nav.Route(s.Self, goal); ok {
+			return route, true
+		}
 	}
-	return p.campaignNavigatorAvoiding(blockers, 0).Route(s.Self, goal)
+	return ware1NavigatorWithoutTrackDrops(p.Nav).Route(s.Self, goal)
+}
+
+func ware1NavigatorWithoutTrackDrops(nav *quake.Navigator) *quake.Navigator {
+	const upperEastTrackArea = 2235
+	if upperEastTrackArea >= len(nav.Edges) {
+		return nav
+	}
+	// The rail blocks the deep AAS walk-offs from the upper track.
+	// Keep the shallow entrance to the stairway at its southern end.
+	filtered := *nav
+	filtered.Edges = append([][]quake.Edge(nil), nav.Edges...)
+	var kept []quake.Edge
+	for _, edge := range nav.Edges[upperEastTrackArea] {
+		if edge.Kind != 7 || edge.Start[2]-edge.End[2] <= 32 {
+			kept = append(kept, edge)
+		}
+	}
+	filtered.Edges[upperEastTrackArea] = kept
+	return &filtered
 }
 
 func ware1ReturnDoorPair(s quake.Snapshot, d *CampaignDependency) bool {
@@ -690,6 +779,34 @@ func (p *Planner) confirmWare1ReturnDoors(s quake.Snapshot, d *CampaignDependenc
 	return true
 }
 
+func (p *Planner) ware1ReturnDoorApproach(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if !ware1CubeTrial(s) || !p.ware1Cubes.flagPicked || p.World.Goal != "reach_level_exit" ||
+		p.World.Geometry == nil || !s.OnGround || s.Health <= 0 || campaignConfirmedThreat(s) ||
+		x < 175 || x > 280 || y < 150 || y > 192 || math.Abs(z-24.125) > 2 {
+		return cmd, false
+	}
+	d := p.campaignDependency
+	if d != nil && d.DoorModel != 78 {
+		return cmd, false
+	}
+
+	// The shortest AAS reach cuts across the edge of this cabinet.
+	// Align with the supported opening before continuing west.
+	target := quake.Vec3{170, 184, z}
+	if x >= 246 && math.Abs(y-target[1]) > 3 {
+		target[0] = x
+	}
+	move := worldMove(cmd, s, target[0]-x, target[1]-y, min(100, 10*quake.Horizontal(s.Self, target)), false)
+	probe := move
+	probe.Msec = 100
+	if !p.ware1GroundMoveClear(s, probe, s.Movers) {
+		return cmd, false
+	}
+	p.World.Command.MoveSource = "ware1_return_door_approach"
+	return move, true
+}
+
 func (p *Planner) ware1EnterReturnAirlock(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
 	if p.World.Geometry == nil || !s.OnGround || s.Health <= 0 || campaignConfirmedThreat(s) ||
@@ -750,6 +867,50 @@ func (p *Planner) ware1LeaveReturnAirlock(s quake.Snapshot, cmd quake.UserCmd) (
 	}
 	p.World.Command.MoveSource = "ware1_return_airlock_exit"
 	return move, true
+}
+
+func (p *Planner) planWare1CubeCrateDrop(s quake.Snapshot) bool {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	d, route, g := p.World.Campaign, p.World.Route, p.World.Geometry
+	if !ware1CubeTrial(s) || d == nil || (d.State != "collect_ware1_power_cube" && d.State != "unlock_exit_route") || p.World.Goal != "reach_level_exit" ||
+		!s.OnGround || s.Health <= 0 || p.jump != nil || p.elevator != nil || p.Nav == nil || !g.MovementComplete() ||
+		x < -1259 || x > -1237 || y < -168 || y > -130 || math.Abs(z-56.125) > 2 ||
+		len(route) == 0 || route[0].Kind != 7 || route[0].ToArea != 1301 {
+		return false
+	}
+	// The native reach ends against the crate edge. A short westward
+	// walk off the upper crate lands on the center of the next one.
+	above := quake.Vec3{-1274, y, z}
+	path := g.TracePlayerWithEntities(s.Self, above, false, s.Movers, s.CollisionBodies)
+	below := above
+	below[2] -= 40
+	floor := g.TracePlayerWithEntities(above, below, false, s.Movers, s.CollisionBodies)
+	if !path.Valid || path.StartSolid || path.Fraction < 1 || !floor.Valid || floor.StartSolid ||
+		floor.Fraction >= 1 || floor.Normal[2] < .7 || math.Abs(floor.End[2]-24.125) > 2 ||
+		g.PlayerTouchesHazard(floor.End) || g.LaserMoveHazard(s.Self, above) || g.LaserMoveHazard(above, floor.End) {
+		return false
+	}
+	landing := floor.End
+	landing[2] += .125
+	if _, ok := p.Nav.Route(landing, p.goalPoint); !ok {
+		return false
+	}
+	p.jump = &jumpFlight{from: s.Self, landing: landing, frame: s.Frame, speed: 60, phase: 2, drop: true}
+	return true
+}
+
+func (p *Planner) ware1CubeServiceStairs(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	d, route := p.World.Campaign, p.World.Route
+	if !ware1CubeTrial(s) || d == nil || d.State != "collect_ware1_power_cube" || p.World.Goal != "reach_level_exit" ||
+		!s.OnGround || s.Health <= 0 || p.jump != nil || p.elevator != nil || !p.World.Geometry.MovementComplete() ||
+		x < 618 || x > 665 || y < -965 || y > -837 || z < -233 || z > -165 ||
+		len(route) == 0 || route[0].Kind != 2 || math.Abs(route[0].Position[0]-640) > 2 || route[0].Position[1] <= y {
+		return cmd, false
+	}
+	// These are supported treads. Carry the walking command across the
+	// edge instead of starting a fall search at each AAS height change.
+	return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, quake.Vec3{640, -816, z}, "ware1_cube_service_stairs", 100)
 }
 
 func (p *Planner) ware1ReturnStairs(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
@@ -1004,6 +1165,22 @@ func (p *Planner) ware1LeaveShortcutLift(s quake.Snapshot, cmd quake.UserCmd) (q
 		p.World.Goal != "reach_level_exit" || !s.OnGround || s.Health <= 0 ||
 		math.Abs(s.Self[2]-88.125) > 2 || p.Nav == nil || g == nil || campaignConfirmedThreat(s) {
 		return cmd, false
+	}
+	if p.jump == nil && p.World.Navigation == "unreachable" && p.Nav.ExactAreaFor(s.Self) == 1177 &&
+		s.Self[0] >= -1328 && s.Self[0] <= -1296 && s.Self[1] >= -480 && s.Self[1] <= -448 {
+		// If the lift has already descended, the narrow west lip is
+		// isolated. Use the fixed floor outside the moving shaft.
+		landing := quake.Vec3{-1380, -464, d.ProbeFrom[2]}
+		area := p.Nav.ExactAreaFor(landing)
+		if _, ok := p.Nav.Route(landing, d.ProbeFrom); area > 0 && ok && p.planWalkOffRouteWithRisk([]quake.Waypoint{
+			{Kind: 7, ToArea: area, Position: s.Self},
+			{Kind: 7, ToArea: area, Position: landing},
+		}, affordableWare1ExitDrop) {
+			cmd.Forward, cmd.Side, cmd.Up = 0, 0, 0
+			move, active := p.jumpCommand(cmd)
+			p.World.Command.MoveSource = "ware1_shortcut_west_lip"
+			return move, active
+		}
 	}
 	for _, mover := range s.Movers {
 		if mover.Model != 99 || mover.Origin != (quake.Vec3{}) {

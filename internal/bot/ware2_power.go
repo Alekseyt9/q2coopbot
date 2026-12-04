@@ -190,10 +190,19 @@ func (p *Planner) ware2ExitStairsMove(s quake.Snapshot, cmd quake.UserCmd) (quak
 func (p *Planner) ware2ConsoleCombatMove(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
 	d := p.campaignDependency
 	if s.Map != "ware2" || p.World.Goal != "reach_level_exit" || p.World.Geometry == nil ||
-		!s.OnGround || s.Health <= 0 || p.jump != nil || p.elevator != nil {
+		!s.OnGround || s.Health <= 0 || p.jump != nil {
+		return cmd, false
+	}
+	if move, ok := p.ware2LeaveUpperPowerLift(s, cmd); ok {
+		return move, true
+	}
+	if p.elevator != nil {
 		return cmd, false
 	}
 	if d == nil {
+		if move, ok := p.ware2DetentionConsoleMove(s, cmd); ok {
+			return move, true
+		}
 		return p.ware2LowerWestCombatMove(s, cmd)
 	}
 	if math.Abs(s.Self[2]-d.Goal[2]) > 4 {
@@ -252,6 +261,74 @@ func (p *Planner) ware2ConsoleCombatMove(s quake.Snapshot, cmd quake.UserCmd) (q
 		return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, d.Goal, "ware2_console_combat_final_leg", 180)
 	}
 	return cmd, false
+}
+
+// Combat can return the player to the raised power lift after the ride
+// has completed. Its center has no outgoing walking reach at this height.
+func (p *Planner) ware2LeaveUpperPowerLift(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	g := p.World.Geometry
+	if s.Map != "ware2" || p.campaignDestination != "jail1" || !p.ware2Power.powered ||
+		p.World.Goal != "reach_level_exit" || !s.OnGround || s.Health <= 0 ||
+		p.jump != nil || p.Nav == nil || !g.MovementComplete() ||
+		x < 78 || x > 178 || y < -1058 || y > -956 || math.Abs(z-216.125) > 2 {
+		return cmd, false
+	}
+	if ride := p.elevator; ride != nil && (ride.model != 93 || ride.stage != "ride" && ride.stage != "exit") {
+		return cmd, false
+	}
+	for _, mover := range s.Movers {
+		if mover.Model != 93 || mover.Origin != (quake.Vec3{}) || !mover.SolidKnown || mover.Solid != 31 {
+			continue
+		}
+		const speed = 140.0
+		at := s.Self
+		for range 8 {
+			next, ok := p.bunk1SupportedRouteStep(at, quake.Vec3{0, speed, -80}, s.Movers, s.CollisionBodies)
+			if !ok || next[1] < at[1]+4 || math.Abs(next[2]-z) > 4 {
+				break
+			}
+			at = next
+			at[2] += .01
+			if at[1] > -967 {
+				if _, ok := p.Nav.Route(at, p.goalPoint); ok {
+					if move, ok := p.bunk1SupportedCombatMoveAtSpeed(s, cmd, at, "ware2_upper_power_lift_rejoin", speed); ok {
+						// Learned combat can take ownership before the elevator
+						// command advances from ride to exit at the upper stop.
+						p.elevator = nil
+						p.World.Elevator = ""
+						p.routeKnown = false
+						return move, true
+					}
+				}
+			}
+		}
+	}
+	return cmd, false
+}
+
+// Once the last console is in reach, take its supported approach while
+// firing at the enemies behind the player. Retreating away from the
+// console at this point sends the player back through the same hallway.
+func (p *Planner) ware2DetentionConsoleMove(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	if p.World.Campaign == nil || p.World.Campaign.State != "open_ware2_detention_route" ||
+		p.World.Navigation != "ready" || s.Health < 32 || !p.World.Geometry.MovementComplete() ||
+		math.Abs(s.Self[2]-p.goalPoint[2]) > 1 {
+		return cmd, false
+	}
+	distance := quake.Horizontal(s.Self, p.goalPoint)
+	if distance < 8 || distance > 120 {
+		return cmd, false
+	}
+	path := p.World.Geometry.TracePlayerWithEntities(s.Self, p.goalPoint, false, s.Movers, s.CollisionBodies)
+	if !path.Valid || path.StartSolid || path.Fraction < 1 {
+		return cmd, false
+	}
+	mid := quake.Vec3{(s.Self[0] + p.goalPoint[0]) / 2, (s.Self[1] + p.goalPoint[1]) / 2, s.Self[2]}
+	if !coverWalkClear(p.World, s.Self, mid) || !coverWalkClear(p.World, mid, p.goalPoint) {
+		return cmd, false
+	}
+	return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, p.goalPoint, "ware2_detention_console_combat", 270)
 }
 
 func (p *Planner) ware2LowerWestCombatMove(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
@@ -346,16 +423,22 @@ func (p *Planner) ware2BreakJumpApproach(s quake.Snapshot, prev, cmd quake.UserC
 func (p *Planner) ware2PowerGoal(s quake.Snapshot) (quake.Vec3, bool) {
 	g := p.World.Geometry
 	progress := &p.ware2Power
-	if s.Map != "ware2" || s.Teammate != nil || progress.exitOpened || g == nil || p.Nav == nil ||
-		!s.InventoryKnown || s.Health <= 0 {
+	if s.Map != "ware2" || s.Teammate != nil || progress.exitOpened || g == nil || p.Nav == nil || s.Health <= 0 {
 		return quake.Vec3{}, false
 	}
 	model, target, state := 95, "t254", "insert_ware2_power_cube"
+	fuse := quake.Vec3{-96, -1168, 71}
 	if progress.powered {
 		model, target, state = 74, "t276", "unlock_ware2_cargo_doors"
+		fuse = quake.Vec3{1040, 576, -440.875}
 	}
 	if progress.unlocked {
 		model, target, state = 54, "t299", "open_ware2_detention_route"
+		fuse = quake.Vec3{1216, 16, -120}
+	}
+	powered := warehouseFusePresent(s, fuse)
+	if !s.InventoryKnown && !powered {
+		return quake.Vec3{}, false
 	}
 	for _, e := range g.Entities {
 		if e.Model != model || e.Class != "trigger_multiple" || e.Target != target {
@@ -371,8 +454,10 @@ func (p *Planner) ware2PowerGoal(s quake.Snapshot) (quake.Vec3, bool) {
 			(bounds.Min[2] + bounds.Max[2]) / 2,
 		}
 		count := inventoryCount(s, "Power Cube")
-		if count < progress.cubes && quake.Distance(s.Self, center) < 56 {
-			progress.cubes = count
+		if powered || count < progress.cubes && quake.Distance(s.Self, center) < 56 {
+			if s.InventoryKnown {
+				progress.cubes = count
+			}
 			p.routeKnown = false
 			switch {
 			case progress.unlocked:
@@ -444,7 +529,8 @@ func (p *Planner) ware2NorthStairsMove(s quake.Snapshot, cmd quake.UserCmd, keep
 
 func (p *Planner) ware2CargoStairWalk(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
 	d := p.World.Campaign
-	if s.Map != "ware2" || s.Teammate != nil || d == nil || d.State != "unlock_ware2_cargo_doors" ||
+	if s.Map != "ware2" || s.Teammate != nil || d == nil ||
+		(d.State != "unlock_ware2_cargo_doors" && d.State != "open_ware2_detention_route") ||
 		p.World.Geometry == nil || p.World.Goal != "reach_level_exit" || !s.OnGround ||
 		s.Health <= 0 || campaignConfirmedThreat(s) ||
 		p.jump != nil && (p.jump.airborne || p.jump.phase != 0) {

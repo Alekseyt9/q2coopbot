@@ -678,6 +678,11 @@ func (d *Decoder) Parse(data []byte) ([]Frame, error) {
 				if e = r.skip(9); e != nil {
 					return frames, e
 				}
+			} else if effect == 22 {
+				// TE_BOSSTPORT carries a position for particles and sound.
+				if e = r.skip(6); e != nil {
+					return frames, e
+				}
 			} else if effect == 5 || effect == 6 || effect == 7 || effect == 8 || effect == 17 || effect == 18 || effect == 20 || effect == 21 {
 				// Explosion temporary entities carry one packed position.
 				var position Vec3
@@ -814,6 +819,7 @@ type Mover struct {
 	SolidKnown bool   `json:"solid_known,omitempty"`
 	ID         int    `json:"id"`
 	Model      int    `json:"model"`
+	Frame      int    `json:"frame,omitempty"`
 	Origin     Vec3   `json:"origin"`
 	Angles     Vec3   `json:"angles"`
 }
@@ -953,9 +959,12 @@ func (d *Decoder) Snapshot(f Frame) Snapshot {
 		if path == "models/objects/laser/tris.md2" {
 			s.Projectiles = append(s.Projectiles, Object{ID: entity.Number, Class: "blaster_bolt", Origin: entity.Origin})
 		}
+		if path == "sprites/s_bfg1.sp2" {
+			s.Projectiles = append(s.Projectiles, Object{ID: entity.Number, Class: "bfg_ball", Origin: entity.Origin, Angles: entity.Angles})
+		}
 		if strings.HasPrefix(path, "*") {
 			if model, err := strconv.Atoi(strings.TrimPrefix(path, "*")); err == nil {
-				s.Movers = append(s.Movers, Mover{ID: entity.Number, Model: model, Origin: entity.Origin, Angles: entity.Angles, Solid: entity.Solid, SolidKnown: true})
+				s.Movers = append(s.Movers, Mover{ID: entity.Number, Model: model, Frame: entity.Frame, Origin: entity.Origin, Angles: entity.Angles, Solid: entity.Solid, SolidKnown: true})
 			}
 		}
 		if strings.Contains(path, "/monsters/") && Distance(entity.Origin, f.Origin) < 1024 {

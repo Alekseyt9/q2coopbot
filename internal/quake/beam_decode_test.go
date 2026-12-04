@@ -40,3 +40,14 @@ func TestLaserSparksTempEntityDoesNotBreakPacket(t *testing.T) {
 		t.Fatalf("following command lost: %v", d.Commands)
 	}
 }
+
+func TestBossTeleportTempEntityDoesNotBreakPacket(t *testing.T) {
+	d := NewDecoder()
+	packet := []byte{3, 22, 8, 0, 16, 0, 24, 0, 11, 'o', 'k', 0}
+	if _, err := d.Parse(packet); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Commands) != 1 || d.Commands[0] != "ok" || len(d.Explosions) != 0 {
+		t.Fatalf("unexpected decoded command or explosion: %v %v", d.Commands, d.Explosions)
+	}
+}

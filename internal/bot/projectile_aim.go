@@ -2,6 +2,7 @@ package bot
 
 import (
 	"math"
+	"os"
 	"q2coopbot/internal/quake"
 	"strings"
 )
@@ -199,4 +200,103 @@ func clearCampaignBolt(g *quake.MapInfo, s quake.Snapshot, cmd quake.UserCmd, di
 	return launch.Valid && !launch.StartSolid && launch.Fraction == 1 &&
 		flight.Valid && !flight.StartSolid && flight.Fraction == 1 &&
 		!g.DoorShotBlocked(s.Movers, s.Self, muzzle) && !g.DoorShotBlocked(s.Movers, muzzle, end)
+}
+
+func (p *Planner) boss2VerifiedAim(s quake.Snapshot, targetID int, cmd quake.UserCmd) (quake.UserCmd, string) {
+	g := p.World.Geometry
+	if s.Map != "boss2" || s.Teammate != nil || cmd.Buttons&1 == 0 || !g.HasCollision() {
+		return cmd, ""
+	}
+	muzzle, reason := boss2HyperMuzzle, "boss2_hyper_launch"
+	reserveRail := false
+	verifyHyper := strings.Contains(s.Weapon, "/v_hyperb/") && os.Getenv("Q2_BOSS2_HYPER_AIM") == "1"
+	if isRailgun(s.Weapon) && os.Getenv("Q2_BOSS2_RAIL_AIM") == "1" {
+		muzzle, reason = boss2RailMuzzle, "boss2_rail_launch"
+		reserveRail = os.Getenv("Q2_BOSS2_RAIL_RESERVE") == "1"
+	} else if !verifyHyper {
+		return cmd, ""
+	}
+	for _, target := range s.Enemies {
+		if target.ID != targetID || (target.ModelPath != boss2JorgModel && target.ModelPath != boss2MakronModel) ||
+			target.Solid == 31 || target.Solid&31 == 0 ||
+			!reserveRail && !verifyHyper && (target.ClearShot == nil || !*target.ClearShot) {
+			continue
+		}
+		radius := float64(target.Solid&31) * 8
+		bottom := -float64((target.Solid>>5)&31) * 8
+		top := float64((target.Solid>>10)&63)*8 - 32
+		if top <= bottom {
+			break
+		}
+		low, high := target.Origin, target.Origin
+		low[0], low[1], low[2] = low[0]-radius, low[1]-radius, low[2]+bottom
+		high[0], high[1], high[2] = high[0]+radius, high[1]+radius, high[2]+top
+		clear := func(shot quake.UserCmd) bool {
+			from, axis := muzzle(s, shot)
+			end := from
+			for i := range end {
+				end[i] += 8192 * axis[i]
+			}
+			fraction, hit := learnedRayBox(from, end, low, high)
+			if !hit {
+				return false
+			}
+			for i := range end {
+				end[i] = from[i] + (end[i]-from[i])*fraction
+			}
+			launch, _ := g.TraceProjectileWithObservedMovers(s.Self, from, s.Movers)
+			flight, _ := g.TraceProjectileWithObservedMovers(from, end, s.Movers)
+			return launch.Valid && launch.Fraction == 1 && flight.Valid && flight.Fraction == 1
+		}
+		if clear(cmd) {
+			return cmd, ""
+		}
+		adjusted, point := cmd, target.AimPoint()
+		for i := 0; i < 2; i++ {
+			from, _ := muzzle(s, adjusted)
+			adjusted.Yaw = quake.YawTo(from, point, s.DeltaAngles[1])
+			adjusted.Pitch = quake.PitchTo(from, point, s.DeltaAngles[0])
+		}
+		yaw := float64(int16(uint16(adjusted.Yaw) - uint16(cmd.Yaw)))
+		pitch := float64(int16(uint16(adjusted.Pitch) - uint16(cmd.Pitch)))
+		if math.Hypot(yaw, pitch)*360/65536 <= 25 && clear(adjusted) {
+			return copyRouteMovement(adjusted, cmd, s), reason
+		}
+		cmd.Buttons &^= 1
+		return cmd, reason
+	}
+	if reserveRail {
+		// Hold the limited slugs until a live boss has a usable collision
+		// box and the shot can be verified from the weapon's muzzle.
+		cmd.Buttons &^= 1
+		return cmd, "boss2_rail_hold"
+	}
+	if verifyHyper {
+		cmd.Buttons &^= 1
+		return cmd, "boss2_hyper_hold"
+	}
+	return cmd, ""
+}
+
+func boss2RailMuzzle(s quake.Snapshot, cmd quake.UserCmd) (quake.Vec3, quake.Vec3) {
+	axis, muzzles, _ := boltLaunchPaths(s, cmd)
+	start := muzzles[0]
+	yaw := float64(int16(uint16(cmd.Yaw)+uint16(s.DeltaAngles[1]))) * 2 * math.Pi / 65536
+	for i := range start {
+		start[i] -= 24 * axis[i]
+	}
+	start[0] -= math.Sin(yaw)
+	start[1] += math.Cos(yaw)
+	return start, axis
+}
+
+func boss2HyperMuzzle(s quake.Snapshot, cmd quake.UserCmd) (quake.Vec3, quake.Vec3) {
+	axis, muzzles, _ := boltLaunchPaths(s, cmd)
+	start := muzzles[0]
+	rotation := float64(s.GunFrame-5) * 2 * math.Pi / 6
+	for i := range start {
+		start[i] -= 4 * math.Sin(rotation) * axis[i]
+	}
+	start[2] += 4 * math.Cos(rotation)
+	return start, axis
 }

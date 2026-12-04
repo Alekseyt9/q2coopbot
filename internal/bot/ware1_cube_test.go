@@ -7,6 +7,94 @@ import (
 	"q2coopbot/internal/quake"
 )
 
+func TestWare1CubePickupConfirmsAfterLeavingContact(t *testing.T) {
+	cube := quake.Vec3{-8, -528, -103.625}
+	near := quake.Snapshot{Frame: 19, Health: 100, Self: quake.Vec3{-14.625, -501.375, -103.875}}
+	confirmed := quake.Snapshot{Frame: 20, Health: 100, Self: quake.Vec3{-31.875, -480.125, -103.875},
+		InventoryKnown: true, Inventory: []quake.InventoryItem{{Name: "Power Cube", Count: 1}}}
+	var progress ware1CubeProgress
+	if progress.observePickup(near, cube) || !progress.observePickup(confirmed, cube) {
+		t.Fatal("expected inventory confirmation just after the bot left the pickup")
+	}
+	progress = ware1CubeProgress{}
+	progress.observePickup(near, cube)
+	if progress.observePickup(confirmed, quake.Vec3{120, -528, -103.625}) {
+		t.Fatal("assigned the inventory change to a different cube")
+	}
+}
+
+func TestWare1CubeRouteFindsTheLowerCrate(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/ware1.aas"); os.IsNotExist(err) {
+		t.Skip("requires ware1 BSP/AAS")
+	}
+	t.Setenv("Q2_WARE1_POWER_CUBE_ROUTE", "1")
+	g, err := quake.LoadMap(root, "ware1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nav, err := quake.LoadAAS(root + "/maps/ware1.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "ware1", Self: quake.Vec3{-1253.5, -149.75, 56.125}, OnGround: true, Health: 87, Gravity: 800}
+	p := Planner{Nav: nav, goalPoint: quake.Vec3{-480, -208, 88.375},
+		World: World{Geometry: &g, Goal: "reach_level_exit", Snapshot: s, Campaign: &CampaignDecision{State: "collect_ware1_power_cube"},
+			Route: []quake.Waypoint{{Position: quake.Vec3{-1255, -149, 56}, Kind: 7, ToArea: 1301}}}}
+	if !p.planWare1CubeCrateDrop(s) || p.jump == nil || !p.jump.drop || p.jump.landing[0] >= s.Self[0]-16 || p.jump.landing[2] > 26 {
+		t.Fatalf("expected a verified westward drop to the next crate, got %+v", p.jump)
+	}
+}
+
+func TestWare1CubeServiceStairsTakesCheckedStep(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/pak0.pak"); os.IsNotExist(err) {
+		t.Skip("requires ware1 BSP")
+	}
+	t.Setenv("Q2_WARE1_POWER_CUBE_ROUTE", "1")
+	g, err := quake.LoadMap(root, "ware1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "ware1", Self: quake.Vec3{644.375, -953.875, -167.875}, OnGround: true, Health: 99}
+	p := Planner{World: World{Geometry: &g, Goal: "reach_level_exit", Campaign: &CampaignDecision{State: "collect_ware1_power_cube"},
+		Route: []quake.Waypoint{{Position: quake.Vec3{640, -940, -184}, Kind: 2, ToArea: 2211}}}}
+	cmd := quake.UserCmd{Msec: 100, Buttons: 1}
+	if move, ok := p.ware1CubeServiceStairs(s, cmd); !ok || move.Side >= 0 || move.Up != 0 || move.Buttons != cmd.Buttons {
+		t.Fatalf("expected a supported walking step and the original shot, got %+v %t", move, ok)
+	}
+	p.World.Route[0].Position[1] = -980
+	if _, ok := p.ware1CubeServiceStairs(s, cmd); ok {
+		t.Fatal("descended while the requested route led uphill")
+	}
+}
+
+func TestWare1ReturnDoorApproachAlignsWithCabinetOpening(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/pak0.pak"); os.IsNotExist(err) {
+		t.Skip("requires ware1 BSP")
+	}
+	t.Setenv("Q2_WARE1_POWER_CUBE_ROUTE", "1")
+	g, err := quake.LoadMap(root, "ware1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "ware1", Health: 69, Gravity: 800, OnGround: true,
+		Self: quake.Vec3{264.125, 159.875, 24.125}}
+	p := Planner{World: World{Geometry: &g, Goal: "reach_level_exit"},
+		ware1Cubes: ware1CubeProgress{flagPicked: true}}
+	cmd := quake.UserCmd{Msec: 100}
+	move, ok := p.ware1ReturnDoorApproach(s, cmd)
+	if step := predictCombatGroundStep(s, move); !ok || step == nil || step.Displacement[1] <= 0 {
+		t.Fatalf("want to align north of the cabinet, got %+v (%t)", move, ok)
+	}
+	s.Self[1] = 184
+	move, ok = p.ware1ReturnDoorApproach(s, cmd)
+	if step := predictCombatGroundStep(s, move); !ok || step == nil || step.Displacement[0] >= 0 {
+		t.Fatalf("want to go west through the opening, got %+v (%t)", move, ok)
+	}
+}
+
 func TestWarehouseEntryRampRejoinsFromSlope(t *testing.T) {
 	const root = "../../workspace/runtime/q2go/baseq2"
 	if _, err := os.Stat(root + "/pak0.pak"); os.IsNotExist(err) {

@@ -6,6 +6,40 @@ import (
 	"q2coopbot/internal/quake"
 )
 
+// The pool lip runs parallel to the nominal AAS drop. Move past the lip
+// before descending into the same connected water area.
+func (p *Planner) bunk1PoolRimEntry(s quake.Snapshot, cmd quake.UserCmd, keepAim bool) (quake.UserCmd, bool) {
+	g, route := p.World.Geometry, p.World.Route
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "bunk1" || !bunk1ReturnEnabled() ||
+		p.World.Goal != "reach_level_exit" || s.Teammate != nil || s.Health <= 0 || !s.OnGround || s.Ducked ||
+		p.jump != nil || p.elevator != nil || p.Nav == nil || !g.MovementComplete() ||
+		x < -1068 || x > -1016 || y < 1507 || y > 1534 || math.Abs(z+7.875) > 2 ||
+		len(route) < 3 || route[0].Kind != 7 || route[1].Kind != 7 || route[0].ToArea != 712 ||
+		route[1].ToArea != 712 || route[2].Kind != 8 {
+		return cmd, false
+	}
+	above := quake.Vec3{x, 1491.5, z}
+	water := above
+	water[2] = -74.875
+	contents, known := g.StaticPointContents(water)
+	if !known || contents&32 == 0 || contents&24 != 0 || p.Nav.ExactAreaFor(water) != route[1].ToArea {
+		return cmd, false
+	}
+	path := g.TracePlayerWithEntities(s.Self, above, false, s.Movers, s.CollisionBodies)
+	descent := g.TracePlayerWithEntities(above, water, false, s.Movers, s.CollisionBodies)
+	if !path.Valid || path.StartSolid || path.Fraction < 1 || !descent.Valid || descent.StartSolid ||
+		descent.Fraction < 1 || g.LaserMoveHazard(s.Self, above) || g.LaserMoveHazard(above, water) {
+		return cmd, false
+	}
+	move := worldMove(cmd, s, 0, -1, 200, keepAim)
+	move.Up = 0
+	p.World.Command.MoveSource = "bunk1_pool_rim_entry"
+	p.World.Command.LimitReason = ""
+	p.World.Command.MoveLimitReason = ""
+	return move, true
+}
+
 // Combat pitch can keep swim input pointed down. Save time to reach air
 // without taking the learned policy's aim or attack away.
 func (p *Planner) bunk1PoolBreathe(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
@@ -58,9 +92,11 @@ func (p *Planner) bunk1PoolBreathe(s quake.Snapshot, cmd quake.UserCmd) (quake.U
 // movement checks cannot execute these reaches from the bottom of the pool.
 func (p *Planner) bunk1PoolSwimCommand(s quake.Snapshot, cmd quake.UserCmd, keepAim bool) (quake.UserCmd, bool) {
 	g, route := p.World.Geometry, p.World.Route
-	if !p.bunk1PoolGateReady() || s.Map != "bunk1" || p.World.Goal != "reach_level_exit" || p.jump != nil ||
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	southCorner := x >= -950 && x <= -850 && y >= 1135 && y <= 1160 && z >= -82
+	if s.Map != "bunk1" || p.World.Goal != "reach_level_exit" || p.jump != nil ||
 		s.Health <= 0 || !g.MovementComplete() || len(route) == 0 || route[0].Kind != 8 ||
-		s.Self[0] < -1120 || s.Self[0] > -500 || s.Self[1] < 1140 || s.Self[1] > 1720 || s.Self[2] > -44 {
+		x < -1120 || x > -500 || y < 1140 && !southCorner || y > 1720 || z > -44 {
 		return cmd, false
 	}
 	for _, height := range [...]float64{-23, 0} {
@@ -78,7 +114,11 @@ func (p *Planner) bunk1PoolSwimCommand(s quake.Snapshot, cmd quake.UserCmd, keep
 		distance = quake.Distance(s.Self, target)
 	}
 	source := "bunk1_pool_swim"
-	if detour, ok := p.bunk1PoolCrateDetour(s, target); ok {
+	if detour, ok := p.bunk1PoolSouthDetour(s, target, southCorner); ok {
+		target = detour
+		distance = quake.Distance(s.Self, target)
+		source = "bunk1_pool_south_detour"
+	} else if detour, ok := p.bunk1PoolCrateDetour(s, target); ok {
 		target = detour
 		distance = quake.Distance(s.Self, target)
 		source = "bunk1_pool_crate_detour"
@@ -106,11 +146,44 @@ func (p *Planner) bunk1PoolSwimCommand(s quake.Snapshot, cmd quake.UserCmd, keep
 		cmd.Pitch = -s.DeltaAngles[0]
 		cmd.Yaw = quake.YawTo(s.Self, target, s.DeltaAngles[1])
 	}
+	move, ok := swimToward(s, cmd, delta, min(220/distance, 12))
+	if !ok {
+		return cmd, false
+	}
+	p.World.Command.MoveSource = source
+	return move, true
+}
+
+func (p *Planner) bunk1PoolSouthDetour(s quake.Snapshot, target quake.Vec3, corner bool) (quake.Vec3, bool) {
+	if !corner || target[0] < -800 || target[1] > 1180 {
+		return quake.Vec3{}, false
+	}
+	g := p.World.Geometry
+	clearWater := func(from, to quake.Vec3) bool {
+		contents, known := g.StaticPointContents(to)
+		trace := g.TracePlayerWithEntities(from, to, false, s.Movers, s.CollisionBodies)
+		return known && contents&32 != 0 && contents&24 == 0 && trace.Valid && !trace.StartSolid &&
+			trace.Fraction == 1 && !g.PlayerTouchesHazard(to) && !g.LaserMoveHazard(from, to)
+	}
+	if clearWater(s.Self, target) {
+		return quake.Vec3{}, false
+	}
+	south := quake.Vec3{s.Self[0], 1136.125, s.Self[2]}
+	east := quake.Vec3{-864.125, south[1], south[2]}
+	if !clearWater(s.Self, south) || !clearWater(south, east) || !clearWater(east, target) {
+		return quake.Vec3{}, false
+	}
+	if quake.Distance(s.Self, south) >= 4 || !clearWater(s.Self, east) {
+		return south, true
+	}
+	return east, true
+}
+
+func swimToward(s quake.Snapshot, cmd quake.UserCmd, delta quake.Vec3, scale float64) (quake.UserCmd, bool) {
 	const angleScale = 2 * math.Pi / 65536
 	yaw := float64(int16(uint16(cmd.Yaw)+uint16(s.DeltaAngles[1]))) * angleScale
 	pitch := float64(int16(uint16(cmd.Pitch)+uint16(s.DeltaAngles[0]))) * angleScale
 	pitch = max(-89*math.Pi/180, min(89*math.Pi/180, pitch))
-	scale := min(220/distance, 12)
 	// Native water movement uses the full view pitch. Compensate for the
 	// forward input's vertical component while keeping the requested depth.
 	forward := scale * (delta[0]*math.Cos(yaw) + delta[1]*math.Sin(yaw)) / math.Cos(pitch)
@@ -121,7 +194,6 @@ func (p *Planner) bunk1PoolSwimCommand(s quake.Snapshot, cmd quake.UserCmd, keep
 	cmd.Forward = int16(math.Round(forward))
 	cmd.Side = int16(math.Round(scale * (delta[0]*math.Sin(yaw) - delta[1]*math.Cos(yaw))))
 	cmd.Up = int16(math.Round(up))
-	p.World.Command.MoveSource = source
 	return cmd, true
 }
 
@@ -130,8 +202,7 @@ func (p *Planner) bunk1PoolSwimCommand(s quake.Snapshot, cmd quake.UserCmd, keep
 func (p *Planner) bunk1PoolCrateDetour(s quake.Snapshot, target quake.Vec3) (quake.Vec3, bool) {
 	g := p.World.Geometry
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
-	if x < -800 || x > -620 || y < 1240 || y > 1440 ||
-		target[0] < -630 || target[0] > -580 || target[1] > 1370 {
+	if x < -800 || x > -620 || y < 1240 || y > 1440 || target[1] > 1370 {
 		return quake.Vec3{}, false
 	}
 	for _, crate := range s.Movers {
@@ -150,6 +221,21 @@ func (p *Planner) bunk1PoolCrateDetour(s quake.Snapshot, target quake.Vec3) (qua
 			trace := g.TracePlayerWithEntities(from, to, false, s.Movers, s.CollisionBodies)
 			return trace.Valid && !trace.StartSolid && trace.Fraction == 1 &&
 				!g.PlayerTouchesHazard(to) && !g.LaserMoveHazard(from, to)
+		}
+		if target[1] > y && target[0] < -630 {
+			// The crate can also block the northbound approach before
+			// the pool button. Clear its west edge before turning north.
+			side := quake.Vec3{west[0], y, z}
+			if x <= west[0]+4 {
+				side[1] = max(y+16, min(north, target[1]))
+			}
+			if clear(s.Self, side) {
+				return side, true
+			}
+			return quake.Vec3{}, false
+		}
+		if target[0] < -630 || target[0] > -580 {
+			return quake.Vec3{}, false
 		}
 		if y >= north-6 && clear(s.Self, east) && clear(east, target) {
 			return east, true

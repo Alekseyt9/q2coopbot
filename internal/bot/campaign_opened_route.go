@@ -46,6 +46,9 @@ func (p *Planner) campaignDoorMovers(s quake.Snapshot) []quake.Mover {
 // Replan a short walk through confirmed open doors rather than retain an AAS
 // detour. This is still constrained by full hull, support, movers and hazards.
 func (p *Planner) campaignOpenedRoute(s quake.Snapshot, goal quake.Vec3) ([]quake.Waypoint, bool) {
+	if route, ok := p.bunk1ServiceAisleDetour(s, goal); ok {
+		return route, true
+	}
 	if route, ok := p.bunk1BridgeEntryRoute(s); ok {
 		if p.World.Goal == "recover_health" && goal[2] >= 180 {
 			// A kit on the upper approach needs its own route.
@@ -83,6 +86,26 @@ func (p *Planner) campaignOpenedRoute(s quake.Snapshot, goal quake.Vec3) ([]quak
 		return nil, false
 	}
 	return p.checkedCampaignGroundRoute(s, goal)
+}
+
+func (p *Planner) bunk1ServiceAisleDetour(s quake.Snapshot, goal quake.Vec3) ([]quake.Waypoint, bool) {
+	if !p.Campaign || !bunk1ReturnEnabled() || s.Map != "bunk1" || !s.OnGround ||
+		p.World.Goal != "reach_level_exit" || p.Nav == nil || !p.World.Geometry.MovementComplete() ||
+		goal[2] > -95 || p.Nav.ExactAreaFor(s.Self) != 1771 {
+		return nil, false
+	}
+	for i, mover := range s.Movers {
+		if mover.Model != 70 || !mover.SolidKnown || mover.Solid != 31 {
+			continue
+		}
+		// The closed brush supports the player across the nominal AAS drop.
+		// Reuse the mover-aware route search to find the western descent.
+		from, to := quake.Vec3{-1713, 1472, 24.125}, quake.Vec3{-1711, 1472, -111.875}
+		if !p.World.Geometry.MoverHullClear(mover, from, to) {
+			return p.campaignNavigatorAvoiding(s.Movers[i:i+1], 0).Route(s.Self, goal)
+		}
+	}
+	return nil, false
 }
 
 func (p *Planner) checkedCampaignGroundRoute(s quake.Snapshot, goal quake.Vec3) ([]quake.Waypoint, bool) {

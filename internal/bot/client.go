@@ -24,7 +24,7 @@ import (
 
 type Client struct {
 	exitWall                                campaignWallRecovery
-	finalCinematic                          bool
+	finaleReady, finalCinematic             bool
 	campaignWon                             bool
 	quietTravel                             campaignQuietTravel
 	combatPressure                          campaignCombatPressure
@@ -234,6 +234,7 @@ func (c *Client) reconnect() error {
 	c.seenCommands = map[string]bool{}
 	c.lastHandshake = ""
 	c.handshakeAt = time.Now()
+	c.finaleReady, c.finalCinematic = false, false
 	c.planner.setMap("", c.root)
 	// Re-read the persisted rendezvous after clearing the planner. The same
 	// map generation may still be active; matching guards reject stale files.
@@ -255,6 +256,7 @@ func (c *Client) resumeMapSignon() error {
 	c.pendingSounds = nil
 	c.pendingExplosions = nil
 	c.seenCommands = map[string]bool{}
+	c.rememberCampaignFinale()
 	c.planner.setMap("", c.root)
 	c.memoryLoaded = false
 	// Keep connection identity as well as the UDP socket, qport and sequence.
@@ -327,7 +329,7 @@ func (c *Client) handle(packet []byte) {
 				return
 			}
 		} else {
-			c.finalCinematic = false
+			c.finaleReady, c.finalCinematic = false, false
 		}
 		c.planner.setMap("", c.root)
 		c.weaponSwitch = weaponSwitch{}
@@ -430,6 +432,7 @@ func (c *Client) handle(packet []byte) {
 			c.firstMoveFrame = -1
 			c.lastMoveFrame = -1
 			c.seenCommands = map[string]bool{}
+			c.rememberCampaignFinale()
 			c.planner.setMap("", c.root)
 		case request == "reconnect" || request == "server_reconnect":
 			if c.exitOnReconnect {
@@ -900,6 +903,20 @@ func (c *Client) run(ctx context.Context) error {
 						cmd.Buttons &^= 1
 						c.planner.World.Command.LimitReason = "bunk1_supershotgun_reserve"
 					}
+					if directCombat {
+						weaponRequest, holdFire = boss2PreserveSlugsRequest(c.planner.World.Snapshot, weaponRequest)
+						if holdFire {
+							cmd.Buttons &^= 1
+							c.planner.World.Command.LimitReason = "boss2_preserve_slugs_for_makron"
+						}
+					}
+				}
+				if d := c.planner.World.Campaign; d != nil && (d.State == "disable_jail1_turbine" || d.State == "open_jail1_ladder_hatch") &&
+					!campaignConfirmedThreat(c.planner.World.Snapshot) {
+					weaponRequest = ""
+					if s := c.planner.World.Snapshot; s.Weapon != "Blaster" && s.Frame%10 == 0 {
+						weaponRequest = "use Blaster"
+					}
 				}
 				// Equipment is a frozen reset condition until native release. A
 				// rules weapon preference must not prevent a Blaster fixture from
@@ -1152,6 +1169,10 @@ func (c *Client) run(ctx context.Context) error {
 					cmd = move
 				} else if move, ok := c.planner.ware1EntryRampRejoin(snapshot, cmd); ok {
 					cmd = move
+				} else if move, ok := c.planner.ware1FuseRampFoot(snapshot, cmd); ok {
+					cmd = move
+				} else if move, ok := c.planner.ware1TrackNorthLip(snapshot, cmd); ok {
+					cmd = move
 				} else if move, ok := c.planner.bunk1ForcefieldEgress(snapshot, cmd, fighting); ok {
 					cmd = move
 				} else if move, ok := c.planner.bunk1WallCrateBypass(snapshot, cmd); ok {
@@ -1171,6 +1192,8 @@ func (c *Client) run(ctx context.Context) error {
 						cmd = move
 					} else if move, ok := c.planner.bunk1WestMeleeRetreat(snapshot, cmd); ok {
 						cmd = move
+					} else if move, ok := c.planner.bunk1UnderGalleryAdvance(snapshot, cmd); ok {
+						cmd = move
 					} else if move, ok := c.planner.bunk1BridgeDropAndFire(snapshot, cmd); ok {
 						cmd = move
 					} else if move, ok := c.planner.bunk1BridgeUpperApproachAndFire(snapshot, cmd); ok {
@@ -1178,6 +1201,8 @@ func (c *Client) run(ctx context.Context) error {
 					} else if move, ok := c.planner.bunk1ForcefieldGapCombatMove(snapshot, cmd); ok {
 						cmd = move
 					} else if move, ok := c.planner.bunk1BridgeCombatMove(snapshot, cmd); ok {
+						cmd = move
+					} else if move, ok := c.planner.bunk1WestCrateBypass(snapshot, cmd, true); ok {
 						cmd = move
 					} else if move, ok := c.planner.bunk1ForcefieldCombatApproach(snapshot, cmd, fallingBack, deferObjective); ok {
 						cmd = move
@@ -1206,6 +1231,11 @@ func (c *Client) run(ctx context.Context) error {
 			}
 			if c.combatControl.campaignEvaluation {
 				if !safetyStop && !holdPosition && !c.idle {
+					if directCombat {
+						if move, ok := c.planner.base1DrainWalkDown(c.planner.World.Snapshot, cmd); ok {
+							cmd = move
+						}
+					}
 					cmd = c.planner.leaveJail2ReturnLift(c.planner.World.Snapshot, cmd)
 					cmd = c.planner.ware1ClearWestButtonCorner(c.planner.World.Snapshot, cmd)
 					cmd = c.planner.ware1TrackEdgeBrake(c.planner.World.Snapshot, cmd)
@@ -1220,6 +1250,9 @@ func (c *Client) run(ctx context.Context) error {
 							cmd = move
 						}
 						if move, ok := c.planner.ware1StorageLowerLift(c.planner.World.Snapshot, cmd, true); ok {
+							cmd = move
+						}
+						if move, ok := c.planner.ware1StorageCargoHoist(c.planner.World.Snapshot, cmd, true); ok {
 							cmd = move
 						}
 						if move, ok := c.planner.ware2GapMove(c.planner.World.Snapshot, cmd); ok {
@@ -1285,6 +1318,9 @@ func (c *Client) run(ctx context.Context) error {
 						if move, ok := c.planner.bunk1CrateWalkDown(c.planner.World.Snapshot, cmd); ok {
 							cmd = move
 						}
+						if move, ok := c.planner.bunk1WarehouseLiftMove(c.planner.World.Snapshot, cmd, true); ok {
+							cmd = move
+						}
 						cmd = c.planner.bunk1WarehouseLandingBrake(c.planner.World.Snapshot, cmd)
 						cmd = c.planner.bunk1LavaBankBrake(c.planner.World.Snapshot, cmd)
 						cmd = c.planner.bunk1PoolTakeoffBrake(c.planner.World.Snapshot, cmd)
@@ -1295,10 +1331,22 @@ func (c *Client) run(ctx context.Context) error {
 						if move, ok := c.planner.bunk1DescentCommand(c.planner.World.Snapshot, cmd, true); ok {
 							cmd = move
 						}
+						if move, ok := c.planner.bunk1LeaveDescentGallery(c.planner.World.Snapshot, cmd); ok {
+							cmd = move
+						}
 						if move, ok := c.planner.bunk1LavaBridgeCommand(c.planner.World.Snapshot, cmd, true); ok {
 							cmd = move
 						}
+						if move, ok := c.planner.bunk1LeaveEastBridgeDeck(c.planner.World.Snapshot, cmd); ok {
+							cmd = move
+						}
 						if move, ok := c.planner.bunk1RejoinPoolHall(c.planner.World.Snapshot, cmd, true); ok {
+							cmd = move
+						}
+						if move, ok := c.planner.bunk1PoolApproachLedgeJump(c.planner.World.Snapshot, cmd, true); ok {
+							cmd = move
+						}
+						if move, ok := c.planner.bunk1PoolApproachRampRejoin(c.planner.World.Snapshot, cmd, true); ok {
 							cmd = move
 						}
 						if move, ok := c.planner.bunk1PoolJumpCombatCommand(c.planner.World.Snapshot, cmd); ok {
@@ -1308,6 +1356,9 @@ func (c *Client) run(ctx context.Context) error {
 							cmd = move
 						}
 						if move, ok := c.planner.bunk1PoolButtonCombatCommand(cmd); ok {
+							cmd = move
+						}
+						if move, ok := c.planner.bunk1PoolRimEntry(c.planner.World.Snapshot, cmd, true); ok {
 							cmd = move
 						}
 						if move, ok := c.planner.bunk1PoolSwimCommand(c.planner.World.Snapshot, cmd, true); ok {
@@ -1333,8 +1384,41 @@ func (c *Client) run(ctx context.Context) error {
 						cmd = move
 						c.planner.World.Command.MoveSource = "campaign_lift_clear_rim"
 					}
+					if directCombat {
+						if move, ok := c.planner.boss2LeaveArenaLift(c.planner.World.Snapshot, cmd); ok {
+							cmd = move
+						}
+						if move, ok := c.planner.boss1HangarCombatMove(c.planner.World.Snapshot, cmd); ok {
+							cmd = move
+						}
+						if move, ok := c.planner.city1RejoinStreet(c.planner.World.Snapshot, cmd, true); ok {
+							cmd = move
+						}
+					}
 					if move, ok := c.planner.bunk1PoolBreathe(c.planner.World.Snapshot, cmd); ok {
 						cmd = move
+					}
+					if move, ok := c.planner.boss2CoverMove(c.planner.World.Snapshot, cmd); ok {
+						cmd = move
+					}
+					var riderTransition bool
+					cmd, riderTransition = c.planner.boss2RiderTransition(c.planner.World.Snapshot, cmd)
+					if move, ok := c.planner.boss2DodgeBFG(c.planner.World.Snapshot, cmd); ok {
+						cmd = move
+					} else if move, ok := c.planner.boss2DodgeAttackWindup(c.planner.World.Snapshot, cmd); ok {
+						cmd = move
+					} else if !riderTransition {
+						if move, ok := c.planner.boss2MakronSpacing(c.planner.World.Snapshot, cmd); ok {
+							cmd = move
+						} else if !strings.HasPrefix(c.planner.World.Command.MoveSource, "boss2_cover_") {
+							if move, ok := c.planner.boss2HealthCornerExit(c.planner.World.Snapshot, cmd); ok {
+								cmd = move
+							} else if move, ok := c.planner.boss2WestArenaCornerExit(c.planner.World.Snapshot, cmd); ok {
+								cmd = move
+							} else if move, ok := c.planner.boss2RejoinArena(c.planner.World.Snapshot, cmd, true); ok {
+								cmd = move
+							}
+						}
 					}
 					if directCombat && ware1CubeTrial(c.planner.World.Snapshot) {
 						if move, ok := c.planner.ware1TrackDropApproach(c.planner.World.Snapshot, cmd); ok {
@@ -1343,16 +1427,72 @@ func (c *Client) run(ctx context.Context) error {
 						if move, ok := c.planner.ware1TrackDropCombat(c.planner.World.Snapshot, cmd); ok {
 							cmd = move
 						}
+						if move, ok := c.planner.ware1TrackUnderpass(c.planner.World.Snapshot, cmd, true); ok {
+							cmd = move
+						}
+						if move, ok := c.planner.ware1TrackLadder(c.planner.World.Snapshot, cmd, true); ok {
+							cmd = move
+						}
+						if move, ok := c.planner.ware1LeaveTrackLadder(c.planner.World.Snapshot, cmd, true); ok {
+							cmd = move
+						}
 						if move, ok := c.planner.combatGrenadeEvade(cmd, nil, true); ok {
 							cmd = move
 						} else {
 							cmd = c.planner.ware1GrenadeBrake(cmd)
 						}
+						if move, ok := c.planner.ware1ClimbRouteLadder(c.planner.World.Snapshot, cmd); ok {
+							cmd = move
+						}
 					}
 				}
 				cmd = c.planner.guardBunk1ExplosiveShot(c.planner.World.Snapshot, cmd)
 				cmd = c.planner.guardBunk1DelayedBarrelShot(c.planner.World.Snapshot, cmd)
+				cmd = c.planner.guardBunk1WarehouseReturn(c.planner.World.Snapshot, cmd)
 				cmd = c.planner.guardJail3ReturnExit(c.planner.World.Snapshot, cmd)
+				cmd = c.planner.guardMine1ReturnExit(c.planner.World.Snapshot, cmd)
+				cmd = c.planner.guardPower2ReturnExit(c.planner.World.Snapshot, cmd)
+				cmd = c.planner.guardPower2CoolingCliff(c.planner.World.Snapshot, cmd)
+				if move, ok := c.planner.power2RejoinCoolingRoute(c.planner.World.Snapshot, cmd); ok {
+					cmd = move
+				}
+				cmd = c.planner.power1RedKeyContact(c.planner.World.Snapshot, cmd)
+				if move, ok := c.planner.power1RejoinRedKeyRoute(c.planner.World.Snapshot, cmd); ok {
+					cmd = move
+				}
+				if move, ok := c.planner.power1ExitGalleryMove(c.planner.World.Snapshot, cmd); ok {
+					cmd = move
+				}
+				if move, ok := c.planner.bunk1LeaveDisconnectedRamp(c.planner.World.Snapshot, cmd); ok {
+					cmd = move
+				}
+				if move, ok := c.planner.jail1CanalSwim(c.planner.World.Snapshot, cmd); ok {
+					cmd = move
+				}
+				if shot, ok := c.planner.jail1ObstacleShot(c.planner.World.Snapshot, cmd); ok {
+					cmd = shot
+				}
+				if move, ok := c.planner.jail1TurbineSwim(c.planner.World.Snapshot, cmd); ok {
+					cmd = move
+				}
+				if move, ok := c.planner.jail1StartRejoin(c.planner.World.Snapshot, cmd); ok {
+					cmd = move
+				}
+				if move, ok := c.planner.jail1LowerCorridorRejoin(c.planner.World.Snapshot, cmd); ok {
+					cmd = move
+				}
+				if move, ok := c.planner.jail1ExitMove(c.planner.World.Snapshot, cmd); ok {
+					cmd = move
+				}
+				if move, ok := c.planner.jail2EscapeHallRecess(c.planner.World.Snapshot, cmd); ok {
+					cmd = move
+				}
+				if move, ok := c.planner.jail2TouchBlueGateTrigger(c.planner.World.Snapshot, cmd); ok {
+					cmd = move
+				}
+				if move, ok := c.planner.jail2StepOverWestDoor(c.planner.World.Snapshot, cmd); ok {
+					cmd = move
+				}
 			}
 			snapshot := c.planner.World.Snapshot
 			const pmFreeze, buttonAny = 4, 128

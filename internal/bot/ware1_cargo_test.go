@@ -1,11 +1,239 @@
 package bot
 
 import (
+	"math"
 	"os"
 	"testing"
 
 	"q2coopbot/internal/quake"
 )
+
+func TestWare1TrackLipRejoinsUpperRoute(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	aas := root + "/maps/ware1.aas"
+	if _, err := os.Stat(aas); os.IsNotExist(err) {
+		t.Skip("requires ware1 BSP/AAS")
+	}
+	g, err := quake.LoadMap(root, "ware1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nav, err := quake.LoadAAS(aas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("Q2_WARE1_POWER_CUBE_ROUTE", "1")
+	p := Planner{Nav: nav, routeKnown: true, World: World{Geometry: &g, Goal: "reach_level_exit", Route: []quake.Waypoint{
+		{Position: quake.Vec3{-169.1, -1092, -232}, Kind: 2, ToArea: 2256},
+	}}}
+	s := quake.Snapshot{Map: "ware1", Self: quake.Vec3{-134.5, -1120.625, -39.875}, OnGround: true, Health: 44}
+	cmd := quake.UserCmd{Msec: 100, Buttons: 1}
+	move, ok := p.ware1TrackLipRejoin(s, cmd)
+	if !ok || move.Side <= 0 || move.Buttons != cmd.Buttons || move.Yaw != cmd.Yaw {
+		t.Fatalf("expected a supported step south that keeps aim and fire, got %+v", move)
+	}
+	if p.routeKnown {
+		t.Fatal("the next frame must plan from the new floor position")
+	}
+	route, ok := nav.Route(quake.Vec3{-134.5, -1137.625, -39.875}, quake.Vec3{-8, -528, -103.625})
+	if !ok || len(route) == 0 || route[0].Position[2] < -42 {
+		t.Fatal("the upper track must connect to the campaign objective")
+	}
+	s.OnGround = false
+	approach := cmd
+	approach.Forward = 400
+	if wait, ok := p.ware1TrackLipRejoin(s, approach); !ok || wait.Forward != 0 || wait.Side != 0 || wait.Buttons != cmd.Buttons {
+		t.Fatal("a stationary arrival must wait for ground contact without suppressing fire")
+	}
+	s.SelfVelocity[2] = -80
+	if _, ok := p.ware1TrackLipRejoin(s, cmd); ok {
+		t.Fatal("a falling player must retain its movement handling")
+	}
+	s.OnGround = true
+	s.SelfVelocity = quake.Vec3{}
+	p.World.Route[0].Position[2] = s.Self[2]
+	if _, ok := p.ware1TrackLipRejoin(s, cmd); ok {
+		t.Fatal("the normal upper route must retain movement control")
+	}
+}
+
+func TestWare1RoutesAroundBlockedEastTrackDrops(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	aas := root + "/maps/ware1.aas"
+	if _, err := os.Stat(aas); os.IsNotExist(err) {
+		t.Skip("requires ware1 BSP/AAS")
+	}
+	g, err := quake.LoadMap(root, "ware1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nav, err := quake.LoadAAS(aas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("Q2_WARE1_POWER_CUBE_ROUTE", "1")
+	p := Planner{Nav: nav, World: World{Geometry: &g, Campaign: &CampaignDecision{State: "collect_ware1_power_cube"}}}
+	s := quake.Snapshot{Map: "ware1", Self: quake.Vec3{587.75, -912.25, -39.875}}
+	goal := quake.Vec3{-480, -208, 88.375}
+	route, ok := p.ware1CubeRoute(s, goal)
+	if !ok || len(route) == 0 || route[0].Position[1] > -1100 {
+		t.Fatalf("expected a route south of the blocked drop, got %v", route)
+	}
+	original, ok := nav.Route(s.Self, goal)
+	if !ok || len(original) == 0 || original[0].ToArea != 2212 {
+		t.Fatal("filter must leave the shared navigation graph intact")
+	}
+	p.World.Goal, p.World.Navigation, p.goalPoint = "reach_level_exit", "unreachable", goal
+	s.Self, s.OnGround, s.Health = quake.Vec3{599.375, -1176.375, -55.875}, true, 44
+	if move, ok := p.ware1EastTrackStairRejoin(s, quake.UserCmd{Msec: 100}); !ok || move.Forward <= 0 {
+		t.Fatalf("expected the tread to reconnect to the aisle, got %+v", move)
+	}
+	s.Movers = []quake.Mover{{Model: 80, Solid: 31, SolidKnown: true}}
+	if move, ok := p.ware1EastTrackStairRejoin(s, quake.UserCmd{Msec: 100}); !ok || move.Side <= 0 {
+		t.Fatalf("expected to rejoin via the south edge of the brush, got %+v", move)
+	}
+	s.Self, p.goalPoint = quake.Vec3{615.875, -1125.75, -55.875}, quake.Vec3{-8, -528, -103.625}
+	if move, ok := p.ware1EastTrackStairRejoin(s, quake.UserCmd{Msec: 100}); !ok || move.Forward == 0 && move.Side == 0 {
+		t.Fatalf("expected a verified route from the farther combat landing, got %+v", move)
+	}
+	s.Movers = nil
+	if _, ok := p.ware1EastTrackStairRejoin(s, quake.UserCmd{Msec: 100}); ok {
+		t.Fatal("the longer route requires the observed brush")
+	}
+	s.Movers = []quake.Mover{{Model: 80, Solid: 31, SolidKnown: true}}
+	s.Self = quake.Vec3{642.125, -1204.375, -39.875}
+	p.route = []quake.Waypoint{
+		{Position: quake.Vec3{640, -1193, -40}, Kind: 7, ToArea: 2206},
+		{Position: quake.Vec3{640, -1193, -71.75}, Kind: 7, ToArea: 2206},
+	}
+	d := p.ware1EastTrackDoorDependency(s)
+	if d == nil || d.DoorModel != 80 || d.Activation.Trigger.Model != 44 {
+		t.Fatalf("expected the upper button for the blocking hatch, got %+v", d)
+	}
+	p.Campaign = true
+	p.CampaignRoute = []string{"ware1", "bunk1", "ware2"}
+	if goal, ok := p.campaignGoal(s); !ok || goal != d.Goal || p.World.Campaign.Dependency == nil {
+		t.Fatalf("cube collection must route to the hatch button, got %v", goal)
+	}
+	s.Self = quake.Vec3{689.375, -916.5, -39.875}
+	p.route = []quake.Waypoint{
+		{Position: quake.Vec3{689, -912, -40}, Kind: 7, ToArea: 2212},
+		{Position: quake.Vec3{687, -912, -200}, Kind: 7, ToArea: 2212},
+	}
+	if d := p.ware1EastTrackDoorDependency(s); d == nil || d.Activation.Trigger.Model != 44 {
+		t.Fatalf("expected the same hatch button for the east approach, got %+v", d)
+	}
+	s.Movers = nil
+	if d := p.ware1EastTrackDoorDependency(s); d != nil {
+		t.Fatal("an unobserved brush must not create a door task")
+	}
+}
+
+func TestWare1LeavesLoweredWestPlatformTowardConnectedFloor(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	aas := root + "/maps/ware1.aas"
+	if _, err := os.Stat(aas); os.IsNotExist(err) {
+		t.Skip("requires ware1 BSP/AAS")
+	}
+	g, err := quake.LoadMap(root, "ware1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nav, err := quake.LoadAAS(aas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("Q2_WARE1_POWER_CUBE_ROUTE", "1")
+	p := Planner{Nav: nav, goalPoint: quake.Vec3{-8, -528, -103.625},
+		World: World{Geometry: &g, Goal: "reach_level_exit", Route: []quake.Waypoint{
+			{Kind: 2, Position: quake.Vec3{-1137, -1832.9, -168}},
+		}}}
+	s := quake.Snapshot{Map: "ware1", Self: quake.Vec3{-1161.75, -1839.875, -97.875}, OnGround: true, Health: 100, Gravity: 800,
+		Movers: []quake.Mover{{Model: 12, Origin: quake.Vec3{0, 0, -250}, Solid: 31, SolidKnown: true}}}
+	if !p.planWare1WestPlatformExit(s) || p.jump == nil || !p.jump.drop || p.jump.landing[1] != -1705 || p.jump.landing[2] > -160 {
+		t.Fatalf("expected the north walk-off to the checked lower floor, got %+v", p.jump)
+	}
+	p.jump = nil
+	s.Movers[0].Origin[2] = 0
+	if p.planWare1WestPlatformExit(s) {
+		t.Fatal("an elevated platform must not use the lowered exit path")
+	}
+}
+
+func TestWare1LeavesBarrelForConnectedFloor(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	aas := root + "/maps/ware1.aas"
+	if _, err := os.Stat(aas); os.IsNotExist(err) {
+		t.Skip("requires ware1 BSP/AAS")
+	}
+	g, err := quake.LoadMap(root, "ware1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nav, err := quake.LoadAAS(aas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("Q2_WARE1_POWER_CUBE_ROUTE", "1")
+	p := Planner{Nav: nav, goalPoint: quake.Vec3{-480, -208, 88.375},
+		World: World{Geometry: &g, Goal: "reach_level_exit"}}
+	barrel := quake.Object{ID: 475, Origin: quake.Vec3{-1439, 95.5, -127.875}, Solid: 9250}
+	s := quake.Snapshot{Map: "ware1", Self: quake.Vec3{-1468.125, 78, -63.875}, OnGround: true,
+		Health: 13, Gravity: 800, Barrels: []quake.Object{barrel}, CollisionBodies: []quake.Object{barrel}}
+	if !p.planWare1BarrelDismount(s) || p.jump == nil || !p.jump.drop || p.jump.landing[2] > -103 || p.jump.expectedDamage != 0 {
+		t.Fatalf("expected a safe dismount to the lower floor, got %+v", p.jump)
+	}
+	p.jump = nil
+	s.Barrels[0].Origin[2] -= 8
+	if p.planWare1BarrelDismount(s) {
+		t.Fatal("a nearby barrel that does not support the player must not start a drop")
+	}
+}
+
+func TestWare1VentReturnLadderCompletesClimbUnderFire(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/ware1.aas"); os.IsNotExist(err) {
+		t.Skip("requires ware1 BSP/AAS")
+	}
+	g, err := quake.LoadMap(root, "ware1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := Planner{
+		ware1Cubes: ware1CubeProgress{thirdCubePicked: true},
+		World: World{Geometry: &g, Goal: "reach_level_exit", Route: []quake.Waypoint{
+			{Position: quake.Vec3{-324, -1328, 32}, Kind: 6},
+		}},
+	}
+	s := quake.Snapshot{Map: "ware1", Self: quake.Vec3{-324.375, -1344.125, -86.375}, Health: 83}
+	fire := quake.UserCmd{Msec: 100, Yaw: 1000, Buttons: 1}
+	move, ok := p.ware1ClimbRouteLadder(s, fire)
+	if !ok || move.Forward <= 0 || move.Pitch >= -2700 || move.Buttons&1 != 0 {
+		t.Fatalf("want to face the ladder and climb without firing, got %+v (%t)", move, ok)
+	}
+	s.Self[2] = -6.375
+	move, ok = p.ware1ClimbRouteLadder(s, fire)
+	if !ok || move.Forward <= 0 || move.Pitch != 0 || move.Buttons&1 != 0 {
+		t.Fatalf("want to step onto the verified landing, got %+v (%t)", move, ok)
+	}
+	s.Self[1], s.Self[2] = -1348, -86.375
+	if _, ok := p.ware1ClimbRouteLadder(s, fire); ok {
+		t.Fatal("attempted to climb away from the ladder")
+	}
+	p.goalPoint = ware1HoistButtonApproach
+	p.World.Route[0].Position = quake.Vec3{936, -736, -280}
+	s.Self = quake.Vec3{919.75, -730.625, -440.375}
+	move, ok = p.ware1ClimbRouteLadder(s, fire)
+	if !ok || move.Yaw != 0 || move.Pitch >= -2700 || move.Buttons&1 != 0 ||
+		p.World.Command.MoveSource != "ware1_storage_ladder" {
+		t.Fatalf("want to face east and climb the storage ladder, got %+v (%t)", move, ok)
+	}
+	s.Self[2] = -320.375
+	move, ok = p.ware1ClimbRouteLadder(s, fire)
+	if !ok || move.Forward <= 0 || move.Pitch != 0 {
+		t.Fatalf("want to step onto the storage landing, got %+v (%t)", move, ok)
+	}
+}
 
 func TestWare1ReturnsAlongTrainBankToTrackDrop(t *testing.T) {
 	const root = "../../workspace/runtime/q2go/baseq2"
@@ -67,10 +295,59 @@ func TestWare1ResumesExtendedLadderFromUnderpass(t *testing.T) {
 	if goal, ok := p.ware1CubeGoal(); !ok || goal != ware1TrackSwitch {
 		t.Fatalf("want to reach the train ladder, got %v %t", goal, ok)
 	}
-	move, ok := p.ware1TrackUnderpass(s, quake.UserCmd{Msec: 100})
+	move, ok := p.ware1TrackUnderpass(s, quake.UserCmd{Msec: 100}, false)
 	step := predictCombatGroundStep(s, move)
-	if !ok || move.Up >= 0 || step == nil || step.Displacement[0] <= 0 {
-		t.Fatalf("want a crouched eastward step under the tracks, got %+v and %+v", move, p.World.Command)
+	if !ok || move.Up != 0 || step == nil || step.Displacement[0] <= 0 {
+		t.Fatalf("want an eastward step before the low section, got %+v and %+v", move, p.World.Command)
+	}
+	clear := true
+	s.Self = quake.Vec3{-20.125, -2056.75, -327.875}
+	s.Ducked, s.PMFlags = true, 5
+	s.Enemies = []quake.Object{{Class: "monster_infantry", Origin: quake.Vec3{-104.25, -1889.875, -231.875}, ClearShot: &clear}}
+	fire := quake.UserCmd{Msec: 100, Yaw: 1000, Pitch: 300, Buttons: 1}
+	move, ok = p.ware1TrackUnderpass(s, fire, true)
+	step = predictCombatGroundStep(s, move)
+	if !ok || move.Up >= 0 || step == nil || step.Displacement[1] >= 0 ||
+		move.Yaw != fire.Yaw || move.Pitch != fire.Pitch || move.Buttons != fire.Buttons {
+		t.Fatalf("want to move away with aim and fire preserved, got %+v and %+v", move, p.World.Command)
+	}
+	s.Self = quake.Vec3{143.375, -2068.375, -327.875}
+	p.goalPoint = ware1TrackSwitch
+	move, ok = p.ware1TrackLadder(s, fire, true)
+	step = predictCombatGroundStep(s, move)
+	if !ok || step == nil || step.Displacement[0] <= 0 ||
+		move.Yaw != fire.Yaw || move.Pitch != fire.Pitch || move.Buttons != fire.Buttons {
+		t.Fatalf("want to align with the extended ladder while keeping fire, got %+v and %+v", move, p.World.Command)
+	}
+}
+
+func TestWare1StepsOffRaisedTrackLadder(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/ware1.aas"); os.IsNotExist(err) {
+		t.Skip("requires ware1 BSP")
+	}
+	t.Setenv("Q2_WARE1_POWER_CUBE_ROUTE", "1")
+	g, err := quake.LoadMap(root, "ware1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "ware1", Self: quake.Vec3{159.875, -1923.125, -61.875},
+		Health: 27, Gravity: 800, OnGround: true,
+		Movers: []quake.Mover{{ID: 44, Model: 11, Origin: quake.Vec3{0, 0, 346}, Solid: 31, SolidKnown: true}}}
+	p := Planner{World: World{Geometry: &g}, ware1Cubes: ware1CubeProgress{secondCubePicked: true}}
+	fire := quake.UserCmd{Msec: 100, Yaw: 1000, Pitch: 300, Buttons: 1}
+	move, ok := p.ware1LeaveTrackLadder(s, fire, true)
+	step := predictCombatGroundStep(s, move)
+	if !ok || step == nil || step.Displacement[1] <= 0 ||
+		move.Yaw != fire.Yaw || move.Pitch != fire.Pitch || move.Buttons != fire.Buttons {
+		t.Fatalf("want to step north off the raised ladder while keeping aim and fire, got %+v and %+v", move, p.World.Command)
+	}
+	s.Self = quake.Vec3{110.375, -1941.75, -103.875}
+	p.ware1Cubes.thirdCubePicked = true
+	move, ok = p.ware1CubeVent(s, quake.UserCmd{Msec: 100})
+	step = predictCombatGroundStep(s, move)
+	if !ok || step == nil || step.Displacement[1] <= 0 {
+		t.Fatalf("want to rejoin the vent route from the lower shelf, got %+v and %+v", move, p.World.Command)
 	}
 }
 
@@ -296,6 +573,188 @@ func TestWare1VentDropWithLowHealth(t *testing.T) {
 	}
 }
 
+func TestWare1RejoinsVentAndTrainJumpApproaches(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/pak0.pak"); os.IsNotExist(err) {
+		t.Skip("requires ware1 BSP")
+	}
+	t.Setenv("Q2_WARE1_POWER_CUBE_ROUTE", "1")
+	g, err := quake.LoadMap(root, "ware1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "ware1", Health: 7, Gravity: 800, OnGround: true,
+		Self: quake.Vec3{80.125, -1863.625, -103.875}}
+	p := Planner{World: World{Geometry: &g},
+		ware1Cubes: ware1CubeProgress{floorDoorActivated: true, thirdCubePicked: true}}
+	cmd := quake.UserCmd{Msec: 100}
+	move, ok := p.ware1CubeVent(s, cmd)
+	if step := predictCombatGroundStep(s, move); !ok || step == nil || step.Displacement[0] <= 0 {
+		t.Fatalf("want to step east onto the shelf before turning to the ramp, got %+v (%t)", move, ok)
+	}
+	s.Self = quake.Vec3{-39.875, -1872.25, -39.875}
+	move, ok = p.ware1CubeVent(s, cmd)
+	if step := predictCombatGroundStep(s, move); !ok || step == nil || step.Displacement[1] <= 0 {
+		t.Fatalf("want to rejoin the duct from its west edge, got %+v (%t)", move, ok)
+	}
+	s.Self = quake.Vec3{-798.125, -1909, -231.875}
+	p.goalPoint = ware1TrainEntrance
+	move, ok = p.ware1TrackJumpCommand(s, cmd)
+	if step := predictCombatGroundStep(s, move); !ok || step == nil || step.Displacement[1] >= 0 ||
+		p.World.Command.MoveSource != "ware1_track_jump_approach" || p.jump != nil {
+		t.Fatalf("want a supported southern step before the run-up, got %+v (%t)", move, ok)
+	}
+}
+
+func TestWare1StorageHatchUsesHigherShelfWithLowHealth(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/ware1.aas"); os.IsNotExist(err) {
+		t.Skip("requires ware1 BSP/AAS")
+	}
+	t.Setenv("Q2_WARE1_POWER_CUBE_ROUTE", "1")
+	g, err := quake.LoadMap(root, "ware1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := quake.LoadAAS(root + "/maps/ware1.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "ware1", Health: 10, Gravity: 800, OnGround: true,
+		Self:   quake.Vec3{688.875, -988.75, -39.875},
+		Movers: []quake.Mover{{Model: 44}, {Model: 80, Origin: quake.Vec3{0, -290, 0}}}}
+	p := Planner{Nav: n, World: World{Geometry: &g, Snapshot: s},
+		ware1Cubes: ware1CubeProgress{thirdCubePicked: true}}
+	if _, ok := p.ware1StorageHatchButton(s, quake.UserCmd{Msec: 100}); !ok ||
+		p.jump == nil || p.jump.expectedDamage != 0 || p.jump.landing[2] < -170 {
+		t.Fatalf("want the higher shelf without expected damage, got %+v", p.jump)
+	}
+	p.jump = nil
+	s.Movers[1].Origin = quake.Vec3{}
+	if _, ok := p.ware1StorageHatchButton(s, quake.UserCmd{Msec: 100}); ok {
+		t.Fatal("attempted the walk-off before the hatch opened")
+	}
+	s.Self = quake.Vec3{588.5, -912.125, -39.875}
+	if move, ok := p.ware1StorageHatchButton(s, quake.UserCmd{Msec: 100}); !ok || move.Forward <= 0 {
+		t.Fatalf("want movement from the AAS arrival point toward the hatch button, got %+v (%t)", move, ok)
+	}
+}
+
+func TestWare1RaisedCargoHoistKeepsAimWhileLeaving(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/pak0.pak"); os.IsNotExist(err) {
+		t.Skip("requires ware1 BSP")
+	}
+	t.Setenv("Q2_WARE1_POWER_CUBE_ROUTE", "1")
+	g, err := quake.LoadMap(root, "ware1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	visible := true
+	s := quake.Snapshot{Map: "ware1", Self: quake.Vec3{625, -419, -94.875},
+		Health: 100, Gravity: 800, OnGround: true,
+		Movers: []quake.Mover{{Model: 39, Origin: quake.Vec3{1, 1, 393}}},
+		Enemies: []quake.Object{{Class: "monster_soldier", Origin: quake.Vec3{537.625, -445.375, -103.875},
+			ClearShot: &visible}}}
+	p := Planner{World: World{Geometry: &g}, ware1Cubes: ware1CubeProgress{storageHoistsStarted: true}}
+	fire := quake.UserCmd{Msec: 100, Yaw: -27000, Pitch: 2000, Buttons: 1}
+	move, ok := p.ware1StorageCargoHoist(s, fire, true)
+	step := predictCombatGroundStep(s, move)
+	if !ok || step == nil || step.Displacement[1] >= 0 ||
+		move.Yaw != fire.Yaw || move.Pitch != fire.Pitch || move.Buttons != fire.Buttons {
+		t.Fatalf("want a supported step toward the landing while firing: %+v (%t)", move, ok)
+	}
+	s.OnGround = false
+	if _, ok := p.ware1StorageCargoHoist(s, fire, true); ok {
+		t.Fatal("attempted a combat step without ground contact")
+	}
+}
+
+func TestWare1HoistLandingResumesLastCubeAfterRespawn(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/ware1.aas"); os.IsNotExist(err) {
+		t.Skip("requires ware1 BSP/AAS")
+	}
+	g, err := quake.LoadMap(root, "ware1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := quake.LoadAAS(root + "/maps/ware1.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "ware1", Health: 83, OnGround: true,
+		Self: quake.Vec3{576.875, -446.25, -103.875}}
+	p := Planner{Nav: n, World: World{Geometry: &g, Snapshot: s},
+		ware1Cubes: ware1CubeProgress{fusePicked: true, floorDoorActivated: true,
+			thirdCubePicked: true, storageHoistsStarted: true}}
+	flag := quake.Vec3{-8, -528, -103.625}
+	if goal, ok := p.ware1CubeGoal(); !ok || goal != flag {
+		t.Fatalf("want the last cube from the cargo landing, got %v (%t)", goal, ok)
+	}
+	p.World.Snapshot.Self = ware1TrainEntrance
+	if goal, ok := p.ware1CubeGoal(); !ok || goal != ware1TrainEntrance {
+		t.Fatalf("want to retain train reentry for the lower approach, got %v (%t)", goal, ok)
+	}
+}
+
+func TestWare1ReturnsToPoweredHoistAfterFallingBelowLadder(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/ware1.aas"); os.IsNotExist(err) {
+		t.Skip("requires ware1 BSP/AAS")
+	}
+	g, err := quake.LoadMap(root, "ware1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nav, err := quake.LoadAAS(root + "/maps/ware1.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "ware1", Self: quake.Vec3{339.75, -699.375, -231.875}, OnGround: true, Health: 39}
+	p := Planner{Nav: nav, routeKnown: true, World: World{Geometry: &g, Snapshot: s},
+		ware1Cubes: ware1CubeProgress{fusePicked: true, thirdCubePicked: true, storageHoistsStarted: true, storageHoistExited: true}}
+	goal, ok := p.ware1CubeGoal()
+	if !ok || goal != ware1HoistStaging || p.routeKnown || p.ware1Cubes.storageHoistExited || !p.ware1Cubes.thirdCubePicked {
+		t.Fatalf("expected the powered hoist to become the recovery goal, got %v (%t) %+v", goal, ok, p.ware1Cubes)
+	}
+	p.World.Snapshot.Self = quake.Vec3{359, -694, -231.875}
+	if goal, ok := p.ware1CubeGoal(); !ok || goal != ware1HoistStaging {
+		t.Fatalf("expected to retain the hoist goal on the next ledge, got %v (%t)", goal, ok)
+	}
+}
+
+func TestWare1StorageHoistStairStepsDownToButton(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/pak0.pak"); os.IsNotExist(err) {
+		t.Skip("requires ware1 BSP")
+	}
+	t.Setenv("Q2_WARE1_POWER_CUBE_ROUTE", "1")
+	g, err := quake.LoadMap(root, "ware1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "ware1", Health: 90, Gravity: 800, OnGround: true,
+		Self: quake.Vec3{959.25, -730.125, -327.875}, Movers: []quake.Mover{
+			{Model: 38, Origin: quake.Vec3{1, 1, 393}}, {Model: 42},
+			{Model: 39, Origin: quake.Vec3{1, 1, 9}}, {Model: 40},
+		}}
+	p := Planner{goalPoint: ware1HoistButtonApproach, World: World{Geometry: &g},
+		ware1Cubes: ware1CubeProgress{thirdCubePicked: true}}
+	move, ok := p.ware1StorageHoistStair(s, quake.UserCmd{Msec: 100})
+	if !ok || move.Forward <= 0 || p.World.Command.MoveSource != "ware1_storage_hoist_stair" {
+		t.Fatalf("want movement toward the checked tread, got %+v (%t)", move, ok)
+	}
+	p.ware1Cubes.storageHoistsStarted = true
+	p.goalPoint = ware1HoistStaging
+	s.Self = quake.Vec3{969.875, -729.25, -343.875}
+	move, ok = p.ware1StorageHoistStair(s, quake.UserCmd{Msec: 100})
+	step := predictCombatGroundStep(s, move)
+	if !ok || step == nil || step.Displacement[0] >= 0 {
+		t.Fatalf("want to climb back toward the upper tread after the button, got %+v (%t)", move, ok)
+	}
+}
+
 func TestWare1StorageLiftLeavesTheRimWhileFiring(t *testing.T) {
 	const root = "../../workspace/runtime/q2go/baseq2"
 	if _, err := os.Stat(root + "/maps/ware1.aas"); err != nil {
@@ -329,6 +788,20 @@ func TestWare1StorageLiftLeavesTheRimWhileFiring(t *testing.T) {
 	step = predictCombatGroundStep(s, move)
 	if !ok || step == nil || step.Displacement[0] <= 0 || step.Displacement[1] <= 0 || move.Buttons != fire.Buttons {
 		t.Fatalf("expected continued movement east along the north aisle: %+v %t", move, ok)
+	}
+	s.Enemies = nil
+	s.Movers[0].Origin = quake.Vec3{}
+	s.Self = quake.Vec3{408.375, -678.125, -487.875}
+	move, ok = p.ware1StorageLowerLift(s, fire, false)
+	step = predictCombatGroundStep(s, move)
+	if !ok || step == nil || step.Displacement[0] <= 0 || math.Abs(step.Displacement[1]) > 1 {
+		t.Fatalf("expected the raised lift's east side to clear before turning, got %+v %t", move, ok)
+	}
+	s.Self[0] = 467
+	move, ok = p.ware1StorageLowerLift(s, fire, false)
+	step = predictCombatGroundStep(s, move)
+	if !ok || step == nil || step.Displacement[1] >= 0 || math.Abs(step.Displacement[0]) > 1 {
+		t.Fatalf("expected to turn into the aisle after clearing the shaft, got %+v %t", move, ok)
 	}
 }
 

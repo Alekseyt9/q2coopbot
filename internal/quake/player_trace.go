@@ -2,6 +2,16 @@ package quake
 
 import "math"
 
+// ProjectileCrossesPlayerHull tests a point projectile against a player at origin.
+func ProjectileCrossesPlayerHull(from, to, origin Vec3, ducked bool) bool {
+	mins := Vec3{origin[0] - 16, origin[1] - 16, origin[2] - 24}
+	maxs := Vec3{origin[0] + 16, origin[1] + 16, origin[2] + 32}
+	if ducked {
+		maxs[2] = origin[2] + 4
+	}
+	return sweptBoxAABB(from, to, mins, maxs, Vec3{}, Vec3{})
+}
+
 // PlayerTrace is a swept native pmove hull against static world brushes only.
 // It does not include doors, monsters or other dynamic collision entities.
 type PlayerTrace struct {

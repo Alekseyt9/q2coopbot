@@ -31,26 +31,189 @@ func (p *Planner) bunk1PoolButtonCombatCommand(cmd quake.UserCmd) (quake.UserCmd
 	return move, ok
 }
 
+func (p *Planner) rearmBunk1PoolLift(s quake.Snapshot, d *CampaignDependency) bool {
+	if d.LiftBoarded || !s.OnGround || math.Abs(s.Self[2]-bunk1PoolLiftDock[2]) > 4 ||
+		d.buttonMovedAt <= 0 || s.Frame-d.buttonMovedAt < 120 {
+		return false
+	}
+	liftUp, buttonReady := false, false
+	for _, mover := range s.Movers {
+		switch mover.Model {
+		case 79:
+			liftUp = math.Abs(mover.Origin[2]) <= 1
+		case 80:
+			buttonReady = quake.Distance(mover.Origin, d.Activation.Trigger.Origin) <= 1
+		}
+	}
+	if !liftUp || !buttonReady {
+		return false
+	}
+	// Healing or combat can outlast the door's boarding window. Reuse
+	// the observed button only when both movers have returned to rest.
+	d.ButtonMoved, d.LiftBoarding = false, false
+	d.buttonMovedAt, d.started = 0, s.Frame
+	p.button = nil
+	p.routeKnown = false
+	return true
+}
+
+func (p *Planner) bunk1PoolApproachLiftWait(s quake.Snapshot, cmd quake.UserCmd, model quake.BSPModel, lift quake.Mover) (quake.UserCmd, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	edge := model.Min[1] + lift.Origin[1]
+	if s.Map != "bunk1" || !p.bunk1LavaBridgeCrossed || lift.Model != 45 || !s.OnGround || s.Health <= 0 ||
+		p.World.Goal != "reach_level_exit" || !p.World.Geometry.MovementComplete() || math.Abs(z+103.875) > 8 ||
+		x < model.Min[0]+lift.Origin[0]-12 || x > model.Max[0]+lift.Origin[0]+12 || y < edge-36 || y > edge+12 {
+		return cmd, false
+	}
+
+	// Keep the full player hull outside the shaft until the untargeted
+	// platform returns. Waiting at the rim can obstruct its descent.
+	waitY := edge - 25
+	if y <= waitY+2 {
+		cmd.Forward, cmd.Side, cmd.Up = 0, 0, 0
+		p.World.Command.LimitReason = "bunk1_pool_approach_lift_wait"
+		return cmd, true
+	}
+	known := p.routeKnown
+	move, ok := p.bunk1SupportedRouteMove(s, cmd, quake.Vec3{x, waitY, z}, "bunk1_pool_approach_lift_clear")
+	p.routeKnown = known
+	return move, ok
+}
+
 // On this intermediate lift the pool objective is several floors below
 // the landing. Confirm the local exit and an onward route instead.
 func (p *Planner) bunk1PoolApproachLiftLandingRoute(s quake.Snapshot, ride *elevatorRide, lift quake.Mover) ([]quake.Waypoint, bool) {
-	if s.Map != "bunk1" || !p.bunk1LavaBridgeCrossed || p.bunk1PoolLiftLanded || ride.model != 45 ||
+	resumePoolApproach := !p.bunk1LavaBridgeCrossed && p.campaignActive(s) && p.campaignDestination == "ware1" && bunk1ReturnEnabled()
+	if s.Map != "bunk1" || (!p.bunk1LavaBridgeCrossed && !resumePoolApproach) || p.bunk1PoolLiftLanded || ride.model != 45 ||
 		!s.OnGround || s.Health <= 0 || p.Nav == nil || p.World.Geometry == nil ||
 		(ride.stage != "exit" && ride.stage != "landing_probe" && ride.stage != "landing_unconfirmed") ||
-		math.Abs(s.Self[2]-ride.exit[2]) > 8 || quake.Horizontal(s.Self, ride.exit) > 64 ||
+		math.Abs(s.Self[2]-ride.exit[2]) > 8 || quake.Horizontal(s.Self, ride.exit) > 96 ||
 		!p.World.Geometry.MoverHullClear(lift, s.Self, s.Self) || p.Nav.ExactAreaFor(s.Self) <= 0 {
 		return nil, false
 	}
 	if _, ok := p.World.Geometry.GroundDrop(s.Self, .5); !ok {
 		return nil, false
 	}
-	route, ok := p.campaignDependencyNavigator(s).Route(s.Self, p.goalPoint)
+	goal := p.goalPoint
+	if resumePoolApproach {
+		goal = bunk1PoolButtonStand
+	}
+	route, ok := p.campaignDependencyNavigator(s).Route(s.Self, goal)
 	for _, step := range route {
 		if step.Model == ride.model && step.ElevatorPhase == "board" {
 			return nil, false
 		}
 	}
+	if ok && resumePoolApproach {
+		// The upper landing has its own supported route to the pool.
+		// Re-establish the objective after a respawn via this native lift.
+		p.bunk1LavaBridgeCrossed = true
+		p.goalPoint = goal
+		p.routeKnown = false
+	}
 	return route, ok
+}
+
+// The upper landing's AAS jump endpoint hangs over the edge. Step back
+// onto the deck from its narrow lip and aim at the supported west shelf.
+func (p *Planner) bunk1PoolApproachLedgeJump(s quake.Snapshot, cmd quake.UserCmd, keepAim bool) (quake.UserCmd, bool) {
+	landing := quake.Vec3{-1672, 2324, 408.125}
+	if keepAim && s.Map == "bunk1" && p.jump != nil && quake.Distance(p.jump.landing, landing) <= 1 {
+		return p.bunk1PoolApproachJumpWithAim(s, cmd)
+	}
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "bunk1" || !p.bunk1LavaBridgeCrossed || p.bunk1PoolButtonPressed || p.World.Goal != "reach_level_exit" ||
+		p.jump != nil || p.elevator != nil || p.button != nil || !s.OnGround || s.Health <= 0 ||
+		p.Nav == nil || !p.World.Geometry.MovementComplete() || math.Abs(z-408.125) > 2 {
+		return cmd, false
+	}
+	onWestShelf := x >= -1700 && x <= -1631 && y >= 2285 && y <= 2340
+	onEastDeck := x >= -1565 && x <= -1525 && y >= 2338 && y <= 2412
+	if !onWestShelf && !onEastDeck {
+		return cmd, false
+	}
+	if keepAim {
+		for _, enemy := range s.Enemies {
+			if enemy.ClearShot != nil && *enemy.ClearShot && math.Abs(enemy.Origin[2]-z) < 48 &&
+				quake.Horizontal(s.Self, enemy.Origin) < 176 {
+				return cmd, false
+			}
+		}
+	}
+	if onWestShelf {
+		route := p.World.Route
+		if len(route) == 0 || route[0].ToArea != 889 || route[0].Kind != 2 {
+			return cmd, false
+		}
+		if keepAim {
+			return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, route[0].Position, "bunk1_pool_descent_approach", 100)
+		}
+		return p.bunk1SupportedRouteMoveAtSpeed(s, cmd, route[0].Position, "bunk1_pool_descent_approach", false, 100)
+	} else if x < -1548 {
+		target := quake.Vec3{-1538, y, z}
+		if _, ok := p.Nav.Route(target, bunk1PoolButtonStand); ok {
+			if keepAim {
+				return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, "bunk1_pool_approach_ledge", 130)
+			}
+			return p.bunk1SupportedRouteMoveAtSpeed(s, cmd, target, "bunk1_pool_approach_ledge", keepAim, 130)
+		}
+		return cmd, false
+	} else if !p.planJumpAlongRoute(16, []quake.Waypoint{{Position: landing}}, bunk1PoolButtonStand, 48, 40) {
+		return cmd, false
+	}
+	if !keepAim {
+		return p.jumpCommand(cmd)
+	}
+	return p.bunk1PoolApproachJumpWithAim(s, cmd)
+}
+
+// The foot of the ramp has a disconnected AAS area. Follow the
+// supported incline only when it rejoins the route to the pool.
+func (p *Planner) bunk1PoolApproachRampRejoin(s quake.Snapshot, cmd quake.UserCmd, keepAim bool) (quake.UserCmd, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "bunk1" || !p.campaignActive(s) || p.campaignDestination != "ware1" || !bunk1ReturnEnabled() ||
+		p.bunk1PoolButtonPressed || p.World.Goal != "reach_level_exit" ||
+		p.World.Navigation != "unreachable" || !s.OnGround || s.Health <= 0 || p.jump != nil ||
+		p.elevator != nil || p.Nav == nil || !p.World.Geometry.MovementComplete() ||
+		x < -1665 || x > -1548 || y < 2250 || y > 2350 || z < 72 || z > 90 {
+		return cmd, false
+	}
+	movers := p.campaignDoorMovers(s)
+	const speed = 220.0
+	at := s.Self
+	for range 6 {
+		next, ok := p.bunk1SupportedRouteStep(at, quake.Vec3{speed, 0, -80}, movers, s.CollisionBodies)
+		if !ok {
+			return cmd, false
+		}
+		at = next
+		at[2] += .01
+		if _, ok := p.Nav.Route(at, bunk1PoolButtonStand); ok {
+			const source = "bunk1_pool_approach_ramp_rejoin"
+			p.bunk1LavaBridgeCrossed = true
+			p.goalPoint = bunk1PoolButtonStand
+			p.routeKnown = false
+			if keepAim {
+				return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, at, source, speed)
+			}
+			return p.bunk1SupportedRouteMoveAtSpeed(s, cmd, at, source, false, speed)
+		}
+	}
+	return cmd, false
+}
+
+func (p *Planner) bunk1PoolApproachJumpWithAim(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	decision := p.World.Command
+	move, ok := p.jumpCommand(quake.UserCmd{Msec: cmd.Msec})
+	motion := p.World.Command
+	p.World.Command = decision
+	if !ok {
+		return cmd, false
+	}
+	p.World.Command.MoveSource = motion.MoveSource
+	p.World.Command.Skill = motion.Skill
+	p.World.Command.MoveLimitReason = motion.LimitReason
+	return copyRouteMovement(cmd, move, s), true
 }
 
 // Leave the lift landing along the upper corridor while keeping the
@@ -82,23 +245,6 @@ func (p *Planner) bunk1PoolLiftLandingCombatMove(s quake.Snapshot, cmd quake.Use
 			return move, true
 		}
 	}
-	if next.ToArea == 2141 && y >= 450 {
-		for _, enemy := range s.Enemies {
-			if enemy.Class != "monster_berserk" || enemy.ClearShot == nil || !*enemy.ClearShot ||
-				math.Abs(enemy.Origin[2]-z) > 24 || quake.Horizontal(s.Self, enemy.Origin) > 112 ||
-				quake.Horizontal(next.Position, enemy.Origin) >= quake.Horizontal(s.Self, enemy.Origin)-4 {
-				continue
-			}
-			if move, ok := p.supportedMeleeRetreat(s, cmd, enemy, 240, "bunk1_pool_lift_landing_retreat"); ok {
-				return move, true
-			}
-			// There is no supported retreat. Keep fighting without closing on the berserk.
-			p.World.Command.MoveSource = source
-			p.World.Command.MoveLimitReason = "landing_melee_in_route"
-			cmd.Forward, cmd.Side, cmd.Up = 0, 0, 0
-			return cmd, true
-		}
-	}
 	speed := 110.0
 	if next.ToArea >= 2170 && x < -110 {
 		speed = 180
@@ -108,6 +254,20 @@ func (p *Planner) bunk1PoolLiftLandingCombatMove(s quake.Snapshot, cmd quake.Use
 		// Once on the gallery, follow its center instead of backtracking
 		// to the entrance waypoint while the route refreshes.
 		target = quake.Vec3{max(-817, x-64), 384, z}
+	}
+	for _, enemy := range s.Enemies {
+		if enemy.Class != "monster_berserk" || enemy.ClearShot == nil || !*enemy.ClearShot ||
+			math.Abs(enemy.Origin[2]-z) > 24 || quake.Horizontal(s.Self, enemy.Origin) > 154 ||
+			quake.Horizontal(target, enemy.Origin) >= quake.Horizontal(s.Self, enemy.Origin)-4 {
+			continue
+		}
+		if move, ok := p.supportedMeleeRetreat(s, cmd, enemy, 240, "bunk1_pool_lift_landing_retreat"); ok {
+			return p.checkedCombatLedgeMove(s, move, true, "bunk1_upper_gallery_brake"), true
+		}
+		p.World.Command.MoveSource = source
+		p.World.Command.MoveLimitReason = "landing_melee_in_route"
+		cmd.Forward, cmd.Side, cmd.Up = 0, 0, 0
+		return cmd, true
 	}
 	if move, ok := p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, source, speed); ok {
 		if next.ToArea == 2222 || next.ToArea == 2556 || next.ToArea == 2566 {
@@ -162,7 +322,7 @@ func (p *Planner) bunk1UpperGalleryBrake(s quake.Snapshot, cmd quake.UserCmd) qu
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
 	if !p.bunk1PoolLiftLanded || s.Map != "bunk1" || !s.OnGround || s.Health <= 0 ||
 		p.jump != nil || p.elevator != nil || !p.World.Geometry.MovementComplete() ||
-		x < -528 || x > -290 || y < 270 || y > 410 || z < 294 || z > 306 {
+		x < -528 || x > 118 || y < 142 || y > 410 || z < 294 || z > 306 {
 		return cmd
 	}
 	cmd.Up = min(cmd.Up, 0)

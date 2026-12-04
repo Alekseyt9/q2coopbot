@@ -178,6 +178,7 @@ func TestJail1ExitTravelWhenEnemiesAreBehindWalls(t *testing.T) {
 
 func TestMineObjectivesResumeWhenTheEnemyIsOccluded(t *testing.T) {
 	for _, stage := range []struct{ level, state string }{
+		{"mine1", "approach_exit"},
 		{"mine2", "activate_mine2_machinery"},
 		{"mine2", "return_mine2_lift"},
 		{"mine3", "lower_mine3_access_bridge"},

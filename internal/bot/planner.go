@@ -54,6 +54,11 @@ type Planner struct {
 	campaignDestination       string
 	campaignTransition        string
 	campaignFinalBoss         campaignFinalBoss
+	boss2Cover                *boss2CoverRun
+	boss2CoverRetry           int
+	boss2RailDodge            boss2RailDodge
+	boss2RiderUntil           int
+	boss2RiderSeen            bool
 	Campaign                  bool
 	CampaignNextMap           string
 	CampaignLeader            bool
@@ -64,11 +69,19 @@ type Planner struct {
 	ware1Cubes                ware1CubeProgress
 	bunk1Warehouse            bunk1WarehouseProgress
 	ware2Power                ware2PowerProgress
+	jail1Turbine              jail1TurbineProgress
+	jail1Gate                 jail1GateProgress
 	mintroStairsClimbed       bool
 	mine2Switches             [2]bool
+	boss1Switches             [2]bool
+	boss1UpperSwitches        [4]bool
 	mine2LiftExited           bool
 	mine3BridgeLowered        bool
 	fact2MachineryStopped     bool
+	fact1LasersDisabled       bool
+	fact1PipeOpened           bool
+	fact1PipeDescended        bool
+	mine1OperationsStarted    bool
 	bunk1AvoidLift            bool
 	bunk1ExplosiveCleared     bool
 	bunk1ForcefieldCleared    bool
@@ -263,6 +276,9 @@ func (p *Planner) setMap(name, root string) {
 	p.laserEvidence = nil
 	p.base3KeyGunnerID = 0
 	p.campaignFinalBoss = campaignFinalBoss{}
+	p.boss2Cover, p.boss2CoverRetry = nil, 0
+	p.boss2RailDodge = boss2RailDodge{}
+	p.boss2RiderUntil, p.boss2RiderSeen = 0, false
 	p.Nav = nil
 	p.cover = nil
 	p.coverRetry = 0
@@ -275,11 +291,19 @@ func (p *Planner) setMap(name, root string) {
 	p.ware1Cubes = ware1CubeProgress{}
 	p.bunk1Warehouse = bunk1WarehouseProgress{}
 	p.ware2Power = ware2PowerProgress{}
+	p.jail1Turbine = jail1TurbineProgress{}
+	p.jail1Gate = jail1GateProgress{}
 	p.mintroStairsClimbed = false
 	p.mine2Switches = [2]bool{}
+	p.boss1Switches = [2]bool{}
+	p.boss1UpperSwitches = [4]bool{}
 	p.mine2LiftExited = false
 	p.mine3BridgeLowered = false
 	p.fact2MachineryStopped = false
+	p.fact1LasersDisabled = false
+	p.fact1PipeOpened = false
+	p.fact1PipeDescended = false
+	p.mine1OperationsStarted = false
 	p.bunk1AvoidLift = false
 	p.bunk1ExplosiveCleared = false
 	p.bunk1ForcefieldCleared = false
@@ -370,6 +394,9 @@ func (p *Planner) setMap(name, root string) {
 		log.Printf("map=%s AAS unavailable: %v", name, e)
 		return
 	}
+	if p.Campaign && name == "power1" {
+		removePower1BlockedKeyReach(n, p.World.Geometry)
+	}
 	p.Nav = n
 	p.World.AASLoaded = true
 	p.World.Areas = len(n.Areas)
@@ -444,6 +471,7 @@ func (p *Planner) update(s quake.Snapshot, root string) {
 		p.lastProgress = time.Time{}
 		if p.Campaign && ware1CubeTrial(s) && p.ware1Cubes.fusePicked && !p.ware1Cubes.flagPicked {
 			p.ware1Cubes.reentering = s.Self[0] < -1100 && s.Self[1] > -1120
+			p.ware1Cubes.cubeContactKnown = false
 			p.ware1Cubes.trainBankReached = false
 			p.ware1Cubes.trackLadderClimbed = false
 			p.ware1Cubes.storageHoistExited = false
@@ -452,6 +480,9 @@ func (p *Planner) update(s quake.Snapshot, root string) {
 		if s.Map == "bunk1" && p.campaignDestination == "ware1" && bunk1ReturnEnabled() && p.bunk1CrateRoomReached {
 			p.resetBunk1Ware1Traversal()
 			p.campaignDependency, p.campaignDependencyRetry = nil, 0
+		}
+		if s.Map == "bunk1" && p.campaignDestination == "ware2" {
+			p.bunk1Warehouse.liftExited = false
 		}
 	}
 	p.World.Snapshot = s
@@ -697,6 +728,8 @@ func (p *Planner) update(s quake.Snapshot, root string) {
 				probe.Nav = nav
 				p.route, p.routeOK = probe.regroupEntryRoute(s, goal)
 			}
+		} else if campaign && s.Map == "fact1" && p.campaignDestination == "fact2" && p.World.Goal == "reach_level_exit" {
+			p.route, p.routeOK = p.fact1HazardDetour(s, goal)
 		} else {
 			p.route, p.routeOK = p.campaignOpenedRoute(s, goal)
 			if !p.routeOK {
@@ -860,6 +893,15 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	if move, active := p.bunk1HealthLedgeRejoin(s, cmd); active {
 		return move
 	}
+	if move, active := p.bunk1SpawnLiftRejoin(s, cmd); active {
+		return move
+	}
+	if move, active := p.power1StairMove(s, cmd); active {
+		return move
+	}
+	if move, active := p.power2CoolingStairMove(s, cmd); active {
+		return move
+	}
 	if move, active := p.bunk1ReturnLiftCommand(s, cmd); active {
 		return move
 	}
@@ -872,6 +914,9 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 		}
 	}
 	if move, active := p.bunk1SideHallRejoin(s, cmd); active {
+		return move
+	}
+	if move, active := p.bunk1UpperKitJump(s, cmd); active {
 		return move
 	}
 	if move, active := p.bunk1BridgeLipRejoin(s, cmd); active {
@@ -904,7 +949,16 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	if move, active := p.bunk1LavaBridgeCommand(s, cmd, false); active {
 		return move
 	}
+	if move, active := p.bunk1LeaveDescentGallery(s, cmd); active {
+		return move
+	}
 	if move, active := p.bunk1RejoinPoolHall(s, cmd, false); active {
+		return move
+	}
+	if move, active := p.bunk1PoolApproachLedgeJump(s, cmd, false); active {
+		return move
+	}
+	if move, active := p.bunk1PoolApproachRampRejoin(s, cmd, false); active {
 		return move
 	}
 	if move, active := p.bunk1PoolLandingEgress(s, cmd, false); active {
@@ -914,6 +968,9 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 		return move
 	}
 	if move, active := p.bunk1PoolBreathe(s, cmd); active {
+		return move
+	}
+	if move, active := p.bunk1PoolRimEntry(s, cmd, false); active {
 		return move
 	}
 	if move, active := p.bunk1PoolSwimCommand(s, cmd, false); active {
@@ -937,7 +994,12 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	if move, active := p.ware2CargoStairWalk(s, cmd); active {
 		return move
 	}
+	if move, active := p.bunk1EastShelfApproach(s, cmd); active {
+		return move
+	}
 	p.planBunk1EastShelfWalkOff(s)
+	p.planBunk1CrateDeckRejoin(s)
+	p.planPower1ReactorShaft()
 	if flight, active := p.jumpCommand(cmd); active {
 		return flight
 	}
@@ -1133,7 +1195,10 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	if move, ok := p.base2ShuttleStep(s, cmd); ok {
 		return move
 	}
-	if move, ok := p.bunk1WestCrateBypass(s, cmd); ok {
+	if move, ok := p.bunk1WestCrateBypass(s, cmd, false); ok {
+		return move
+	}
+	if move, ok := p.bunk1WestLedgeStep(s, cmd); ok {
 		return move
 	}
 	if move, ok := p.stepBase2ExitFlap(s, cmd); ok {
@@ -1160,6 +1225,18 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	if move, ok := p.mintroStairWalk(s, cmd); ok {
 		return move
 	}
+	if move, ok := p.boss1HangarMove(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.boss2RejoinArena(s, cmd, false); ok {
+		return move
+	}
+	if move, ok := p.boss2RiderTransition(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.city1RejoinStreet(s, cmd, false); ok {
+		return move
+	}
 	if move, ok := p.mine2TouchMachinerySwitch(s, cmd); ok {
 		return move
 	}
@@ -1178,6 +1255,12 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	if move, ok := p.factoryExitButtonMove(s, cmd); ok {
 		return move
 	}
+	if move, ok := p.fact1EnterPipe(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.mine1OperationsMove(s, cmd); ok {
+		return move
+	}
 	if move, ok := p.rejoinBase2LowerExit(s, cmd); ok {
 		return move
 	}
@@ -1185,6 +1268,9 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 		return move
 	}
 	if move, ok := p.ware1LeaveShortcutLift(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.ware1FuseRampFoot(s, cmd); ok {
 		return move
 	}
 	if move, ok := p.ware1ClimbButtonCrateNose(s, cmd); ok {
@@ -1208,10 +1294,16 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	if move, ok := p.ware1TrackDrop(s, cmd); ok {
 		return move
 	}
-	if move, ok := p.ware1TrackUnderpass(s, cmd); ok {
+	if move, ok := p.ware1TrackNorthLip(s, cmd); ok {
 		return move
 	}
-	if move, ok := p.ware1TrackLadder(s, cmd); ok {
+	if move, ok := p.ware1TrackUnderpass(s, cmd, false); ok {
+		return move
+	}
+	if move, ok := p.ware1LeaveTrackLadder(s, cmd, false); ok {
+		return move
+	}
+	if move, ok := p.ware1TrackLadder(s, cmd, false); ok {
 		return move
 	}
 	if move, ok := p.ware1TouchThirdCube(s, cmd); ok {
@@ -1226,19 +1318,31 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	if move, ok := p.ware1StorageHatchButton(s, cmd); ok {
 		return move
 	}
+	if move, ok := p.ware1StorageHoistStair(s, cmd); ok {
+		return move
+	}
 	if move, ok := p.ware1StorageLowerLift(s, cmd, false); ok {
 		return move
 	}
 	if move, ok := p.ware1StorageHoistButton(s, cmd); ok {
 		return move
 	}
-	if move, ok := p.ware1StorageCargoHoist(s, cmd); ok {
+	if move, ok := p.ware1StorageCargoHoist(s, cmd, false); ok {
 		return move
 	}
 	if move, ok := p.ware1ReturnStairs(s, cmd); ok {
 		return move
 	}
+	if move, ok := p.ware1CubeServiceStairs(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.ware1ReturnDoorApproach(s, cmd); ok {
+		return move
+	}
 	if move, ok := p.ware2NorthStairsMove(s, cmd, false); ok {
+		return move
+	}
+	if move, ok := p.ware2LeaveUpperPowerLift(s, cmd); ok {
 		return move
 	}
 	if move, ok := p.ware2SouthRampMove(s, cmd, false); ok {
@@ -1259,13 +1363,28 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	if move, ok := p.ware1LeaveReturnAirlock(s, cmd); ok {
 		return move
 	}
-	if move, ok := p.bunk1WarehouseLiftMove(s, cmd); ok {
+	if move, ok := p.ware1EastTrackStairRejoin(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.bunk1WarehouseLiftMove(s, cmd, false); ok {
 		return move
 	}
 	if move, ok := p.bunk1TrainDismount(s, cmd); ok {
 		return move
 	}
-	if p.planBase2PoolWalkOff(s) || p.planBunk1SouthShelfJump(s) || p.planWalkOff() ||
+	if move, ok := p.bunk1CrateDismount(s, cmd); ok {
+		return move
+	}
+	if p.World.Goal == "reach_level_exit" && p.campaignDependency == nil {
+		if d := p.ware1EastTrackDoorDependency(s); d != nil {
+			p.campaignDependency = d
+			p.routeKnown = false
+			p.World.Command.LimitReason = "ware1_east_hatch_await_activation"
+			return cmd
+		}
+	}
+	if p.planBase2PoolWalkOff(s) || p.planBunk1UpperKitReturn(s) || p.planBunk1SouthShelfJump(s) || p.planWare1CubeCrateDrop(s) ||
+		p.planWare1WestPlatformExit(s) || p.planWare1BarrelDismount(s) || p.planWalkOff() ||
 		p.planBunk1GalleryWalkOff(s) || p.planNearbyWalkOff() {
 		flight, _ := p.jumpCommand(quake.UserCmd{Yaw: cmd.Yaw})
 		return flight
@@ -1282,6 +1401,9 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 		return cmd
 	}
 	if move, ok := p.ware1ButtonLedgeRejoin(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.ware1TrackLipRejoin(s, cmd); ok {
 		return move
 	}
 	if move, ok := p.ware1ReleaseCrateJump(s, cmd); ok {
@@ -1422,6 +1544,9 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 		hazard = ""
 	}
 	if s.OnGround && (hazard == "no_ground_support" || hazard == "static_hull_blocked" && (p.blockedDropApproach() || p.blockedRiseApproach())) {
+		if move, ok := p.mine1ConveyorDescent(s, cmd, target); ok {
+			return move
+		}
 		verified := p.planWalkOff()
 		if !verified && hazard == "no_ground_support" && !p.lastProgress.IsZero() && now.Sub(p.lastProgress) >= 700*time.Millisecond && math.Hypot(s.SelfVelocity[0], s.SelfVelocity[1]) < 80 {
 			// A controlled short descent is a recovery option after the
@@ -1438,6 +1563,9 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 			return flight
 		}
 		if hazard == "no_ground_support" {
+			if move, ok := p.jail3SupportedStairStep(s, cmd, target); ok {
+				return move
+			}
 			if move, ok := p.base2ExitStairStep(s, cmd); ok {
 				return move
 			}
@@ -1451,6 +1579,13 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	}
 	p.World.Command.MoveSource = "route"
 	if jump || target[2]-s.Self[2] > 32 {
+		if s.OnGround && s.PMStateKnown && s.PMFlags&2 != 0 {
+			// Native Pmove needs a released jump command before the
+			// next takeoff. Repeating Up on the floor cannot retrigger it.
+			cmd.Forward, cmd.Side, cmd.Up = 0, 0, 0
+			p.World.Command.LimitReason = "release_route_jump"
+			return cmd
+		}
 		cmd.Up = 200
 	}
 	if p.navigationNow(s.Frame).Before(p.detourUntil) {

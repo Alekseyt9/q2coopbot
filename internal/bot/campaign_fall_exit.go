@@ -91,8 +91,35 @@ func (p *Planner) rejoinBase2LowerExit(s quake.Snapshot, cmd quake.UserCmd) (qua
 	d := p.World.Campaign
 	if s.Map != "base2" || p.campaignExitOverride != 38 || d == nil || d.Exit == nil || d.Exit.Model != 38 ||
 		p.World.Goal != "reach_level_exit" || p.World.Navigation != "unreachable" || !s.OnGround || s.Health <= 0 ||
-		p.Nav == nil || p.World.Geometry == nil || p.Nav.ExactAreaFor(s.Self) != 1526 ||
-		s.Self[0] < -638 || s.Self[0] > -612 || s.Self[1] < 66 || s.Self[1] > 89 {
+		p.Nav == nil || p.World.Geometry == nil {
+		return cmd, false
+	}
+	switch p.Nav.ExactAreaFor(s.Self) {
+	case 1770:
+		x, y, z := s.Self[0], s.Self[1], s.Self[2]
+		if x < -482 || x > -432 || y < 112 || y > 126 || z < -145 || z > -129 {
+			return cmd, false
+		}
+		// The south edge of this bevel drops less than one stair tread
+		// onto the connected floor. Check the actual hull step and route.
+		landing, clear := p.bunk1SupportedRouteStep(s.Self, quake.Vec3{0, -130, -80}, s.Movers, s.CollisionBodies)
+		if !clear || s.Self[2]-landing[2] > 18 {
+			return cmd, false
+		}
+		landing[2] += .125
+		if _, ok := p.campaignDependencyNavigator(s).Route(landing, p.goalPoint); !ok {
+			return cmd, false
+		}
+		move := worldMove(cmd, s, 0, -1, 130, true)
+		move.Up = 0
+		p.routeKnown = false
+		p.World.Command.MoveSource = "base2_lower_exit_rejoin"
+		return move, true
+	case 1526:
+		if s.Self[0] < -638 || s.Self[0] > -612 || s.Self[1] < 66 || s.Self[1] > 89 {
+			return cmd, false
+		}
+	default:
 		return cmd, false
 	}
 	landing := quake.Vec3{s.Self[0], 99.5, -151.875}

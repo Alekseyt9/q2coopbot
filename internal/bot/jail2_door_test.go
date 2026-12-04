@@ -118,6 +118,10 @@ func TestJail2CampaignGetsBlueKeyBeforeApproachingExit(t *testing.T) {
 		t.Fatalf("want south contact with the key trigger, got %v %t %+v", goal, ok, p.World.Campaign)
 	}
 	s.Inventory = nil
+	s.Movers[0].Origin[0], s.Movers[1].Origin[0] = 9, -9
+	if goal, ok = p.campaignGoal(s); !ok || p.World.Campaign.State != "wait_jail2_blue_doors" || goal != s.Self {
+		t.Fatalf("the consumed key must not restart collection while the doors open, got %v and %+v", goal, p.World.Campaign)
+	}
 	s.Movers[0].Origin[0], s.Movers[1].Origin[0] = 98, -98
 	if _, ok = p.campaignGoal(s); !ok || p.World.Campaign.State != "approach_exit" {
 		t.Fatalf("opening the two doors should resume the exit route, got %+v", p.World.Campaign)
@@ -154,5 +158,29 @@ func TestJail2BlueKeyRampRecoversBothApproaches(t *testing.T) {
 		if !ok || move.Forward == 0 || move.Up != 0 {
 			t.Fatalf("%s: want a supported ground step along the ramp, got %+v %t", trial.state, move, ok)
 		}
+	}
+}
+
+func TestJail2StepsOverLoweredWestDoor(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/pak0.pak"); os.IsNotExist(err) {
+		t.Skip("requires jail2 BSP")
+	}
+	g, err := quake.LoadMap(root, "jail2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "jail2", Self: quake.Vec3{-433, 379, 8.125}, Health: 100, OnGround: true,
+		Movers: []quake.Mover{{ID: 405, Model: 69, Solid: 31, SolidKnown: true, Origin: quake.Vec3{0, 0, -122}}}}
+	p := Planner{campaignDestination: "jail3", World: World{Geometry: &g, Goal: "reach_level_exit",
+		Route: []quake.Waypoint{{Position: quake.Vec3{-446, 384, 8.125}, Kind: 2}}}}
+	fire := quake.UserCmd{Msec: 100, Buttons: 1}
+	move, ok := p.jail2StepOverWestDoor(s, fire)
+	if !ok || move.Forward >= 0 || move.Up >= 0 || move.Buttons != fire.Buttons {
+		t.Fatalf("expected a crouched westward step preserving fire, got %+v and %t", move, ok)
+	}
+	s.Movers[0].Origin = quake.Vec3{}
+	if _, ok := p.jail2StepOverWestDoor(s, fire); ok {
+		t.Fatal("attempted the step while the door was closed")
 	}
 }

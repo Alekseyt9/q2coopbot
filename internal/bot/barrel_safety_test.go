@@ -61,3 +61,32 @@ func TestBarrelShotAndChainSafety(t *testing.T) {
 		})
 	}
 }
+
+func TestBunk1RetreatsFromBarrelWhileKeepingAim(t *testing.T) {
+	root := os.Getenv("Q2_SEARCH_SCAN_ROOT")
+	if root == "" {
+		t.Skip("requires bunk1 BSP")
+	}
+	g, err := quake.LoadMap(root, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	barrel := quake.Object{ID: 480, Origin: quake.Vec3{426.75, -970.875, -127.875}, Solid: 9250}
+	enemy := quake.Object{ID: 464, Origin: quake.Vec3{424.25, -1011.625, -103.875}, Solid: 8290}
+	s := quake.Snapshot{
+		Health: 78, OnGround: true, Ducked: true, Self: quake.Vec3{393.75, -966.125, -103.875},
+		SelfVelocity: quake.Vec3{-.25, 56.875, 0}, DeltaAngles: [3]int16{0, -32768, 0},
+		Barrels: []quake.Object{barrel}, Enemies: []quake.Object{enemy}, CollisionBodies: []quake.Object{enemy, barrel},
+	}
+	p := Planner{World: World{Geometry: &g, Snapshot: s}}
+	cmd := quake.UserCmd{Pitch: -4010, Yaw: 23008, Forward: 284, Side: -62, Up: -400, Msec: 100}
+	move, ok := p.retreatFromCombatBarrel(s, cmd)
+	if !ok || move.Pitch != cmd.Pitch || move.Yaw != cmd.Yaw || move.Buttons != cmd.Buttons || move.Up != 0 {
+		t.Fatalf("expected a grounded escape that preserves aim and fire: %+v, %v", move, ok)
+	}
+	step := predictCombatGroundStep(s, move)
+	slide, ok := g.StepSlidePlayerWithEntities(s.Self, step.Velocity, .1, false, nil, s.CollisionBodies)
+	if !ok || quake.Distance(slide.Position, barrel.Origin) <= quake.Distance(s.Self, barrel.Origin)+4 {
+		t.Fatalf("escape does not increase distance from the barrel: %+v", slide)
+	}
+}

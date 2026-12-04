@@ -92,6 +92,9 @@ func bunk1JumpArrival(area int) float64 {
 // Commit to the jump only after reaching that point and checking the arc.
 func (p *Planner) bunk1BypassJumpCommand(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
 	route := p.bunk1DeckJumpRoute(s, p.World.Route)
+	if move, ok := p.bunk1WalkToPoolTakeoff(s, cmd, route); ok {
+		return move, true
+	}
 	if move, ok := p.bunk1ApproachWallThirdGap(s, cmd, route); ok {
 		return move, true
 	}
@@ -179,6 +182,34 @@ func (p *Planner) bunk1BypassJumpCommand(s quake.Snapshot, cmd quake.UserCmd) (q
 	p.World.Command.MoveSource = "route"
 	p.World.Command.LimitReason = "bunk1_jump_approach"
 	return move, true
+}
+
+func (p *Planner) bunk1WalkToPoolTakeoff(s quake.Snapshot, cmd quake.UserCmd, route []quake.Waypoint) (quake.UserCmd, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if !bunk1ReturnEnabled() || s.Map != "bunk1" || !p.campaignActive(s) || p.campaignDestination != "ware1" ||
+		p.World.Goal != "reach_level_exit" || !s.OnGround || s.Health <= 0 || !p.World.Geometry.MovementComplete() ||
+		x < -605 || x > -548 || y < 36 || y >= 202 || math.Abs(z-32.125) > 3 || len(route) == 0 {
+		return cmd, false
+	}
+	start := route[0]
+	if start.Kind != 5 || start.ToArea != 3908 || math.Abs(start.Position[1]-200) > 2 || math.Abs(start.Position[0]+599) > 2 {
+		return cmd, false
+	}
+	if p.bunk1BridgeOpen(s) {
+		// Rejoin the open deck to let the regular bridge traversal take over.
+		deck := quake.Vec3{-525, y, z}
+		move, _ := p.bunk1SupportedRouteMoveAtSpeed(s, cmd, deck, "bunk1_pool_deck_approach", false, 120)
+		if move.Forward != 0 || move.Side != 0 {
+			return move, true
+		}
+	}
+	// The first waypoint is a takeoff point, with a supported approach
+	// on the narrow strip. Jumping straight toward it can drift off the lip.
+	target := quake.Vec3{-580, 158, z}
+	if y >= 150 {
+		target = start.Position
+	}
+	return p.bunk1SupportedRouteMoveAtSpeed(s, cmd, target, "bunk1_pool_takeoff_approach", false, 150)
 }
 
 // Distant enemies can keep combat active while every learned ground move is

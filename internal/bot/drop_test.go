@@ -162,6 +162,81 @@ func TestBunk1WalkOff(t *testing.T) {
 	}
 }
 
+func TestBase3InletShelfWalksDownToConnectedTread(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/base3.aas"); os.IsNotExist(err) {
+		t.Skip("requires base3 BSP/AAS")
+	}
+	g, err := quake.LoadMap(root, "base3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nav, err := quake.LoadAAS(root + "/maps/base3.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "base3", Self: quake.Vec3{188.625, 625, -759.875}, OnGround: true, Health: 28, Gravity: 800}
+	p := Planner{Campaign: true, Nav: nav, goalPoint: quake.Vec3{456, 720, -599.75},
+		World: World{Geometry: &g, Goal: "recover_health", Snapshot: s,
+			Route: []quake.Waypoint{{Kind: 2, Position: quake.Vec3{255, 625.1, -808}, ToArea: 2841}}}}
+	if !p.planShortWalkDown() || p.jump == nil || !p.jump.drop || nav.ExactAreaFor(p.jump.landing) != 2841 {
+		t.Fatalf("expected a verified landing on the connected tread, got %+v", p.jump)
+	}
+}
+
+func TestBunk1CriticalHealthCanDropToLowerKit(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/bunk1.aas"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 BSP/AAS")
+	}
+	g, err := quake.LoadMap(root, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nav, err := quake.LoadAAS(root + "/maps/bunk1.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("Q2_BUNK1_LIFT_RETURN", "1")
+	s := quake.Snapshot{Map: "bunk1", Self: quake.Vec3{-244.875, 19.125, 32.125}, OnGround: true, Health: 7, Gravity: 800}
+	p := Planner{Campaign: true, Nav: nav, campaignDestination: "ware1", goalPoint: quake.Vec3{-240, 104, -39.75},
+		World: World{Geometry: &g, Goal: "recover_health", Snapshot: s}}
+	route := []quake.Waypoint{{Kind: 7, ToArea: 3974, Position: quake.Vec3{-219.5, 23, 32}},
+		{Kind: 7, ToArea: 3974, Position: quake.Vec3{-219.5, 50, -40}}}
+	if !p.planWalkOffRoute(route) || p.jump == nil || !p.jump.drop || p.jump.expectedDamage != 0 {
+		t.Fatalf("expected a verified drop to the nearby health kit without fall damage, got %+v", p.jump)
+	}
+}
+
+func TestBunk1ServiceAisleDetoursAroundClosedFloor(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/bunk1.aas"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 BSP/AAS")
+	}
+	g, err := quake.LoadMap(root, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nav, err := quake.LoadAAS(root + "/maps/bunk1.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("Q2_BUNK1_LIFT_RETURN", "1")
+	s := quake.Snapshot{Map: "bunk1", Self: quake.Vec3{-1714.625, 1467.5, 24.125}, OnGround: true,
+		Movers: []quake.Mover{{Model: 70, SolidKnown: true, Solid: 31}}}
+	goal := quake.Vec3{-1560, 1824, -103.875}
+	p := Planner{Campaign: true, Nav: nav,
+		World: World{Geometry: &g, Goal: "reach_level_exit", Snapshot: s}}
+	route, ok := p.campaignOpenedRoute(s, goal)
+	if !ok || len(route) < 4 || route[0].Position[0] > -1890 || route[2].Kind != 7 || route[2].ToArea == 1821 {
+		t.Fatalf("expected the western descent around the observed closed door, got %+v", route)
+	}
+	s.Movers[0].Origin[2] = -160
+	if _, ok := p.bunk1ServiceAisleDetour(s, goal); ok {
+		t.Fatal("a brush clear of the descent must not force the detour")
+	}
+}
+
 func TestWalkOffBrakesAndNeverJumps(t *testing.T) {
 	p := &Planner{jump: &jumpFlight{from: quake.Vec3{0, 0, 128}, landing: quake.Vec3{40, 0, 0}, frame: 10, phase: 2, speed: 80, drop: true}, World: World{Snapshot: quake.Snapshot{Self: quake.Vec3{0, 0, 128}, Frame: 10, Health: 100, OnGround: true}}}
 	for frame := 10; frame <= 13; frame++ {

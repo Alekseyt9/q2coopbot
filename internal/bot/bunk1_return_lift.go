@@ -62,6 +62,47 @@ func bunk1ReturnEnabled() bool {
 	return os.Getenv("Q2_BUNK1_LIFT_RETURN") == "1"
 }
 
+// The return corridor's AAS route can lead into the side of the explosive
+// crate while the player's hull still overlaps its southern edge.
+func (p *Planner) bunk1CrateDismount(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	g := p.World.Geometry
+	if !bunk1ReturnEnabled() || s.Map != "bunk1" || p.campaignDestination != "ware1" ||
+		s.Teammate != nil || !s.OnGround || s.Ducked || s.Health <= 0 ||
+		p.World.Goal != "reach_level_exit" || p.Nav == nil || !g.HasCollision() ||
+		p.jump != nil || p.elevator != nil || p.button != nil || nearbyGroundBrushModel(s, g) != 96 {
+		return cmd, false
+	}
+	target := quake.Vec3{-960, 730, s.Self[2]}
+	distance := quake.Horizontal(s.Self, target)
+	if distance < 6 || distance > 48 || g.LaserMoveHazard(s.Self, target) {
+		return cmd, false
+	}
+	movers := p.campaignDoorMovers(s)
+	path := g.TracePlayerWithEntities(s.Self, target, false, movers, s.CollisionBodies)
+	floor := target
+	floor[2] -= 18
+	support := g.TracePlayerWithEntities(target, floor, false, movers, s.CollisionBodies)
+	if !path.Valid || path.StartSolid || path.Fraction < 1 || !support.Valid || support.StartSolid ||
+		support.Fraction >= 1 || support.Normal[2] < .7 || g.PlayerTouchesHazard(support.End) {
+		return cmd, false
+	}
+	landing := support.End
+	landing[2] += .125
+	if p.Nav.ExactAreaFor(s.Self) == p.Nav.ExactAreaFor(landing) {
+		return cmd, false
+	}
+	if _, reachable := p.Nav.Route(landing, p.goalPoint); !reachable {
+		return cmd, false
+	}
+	decision := p.World.Command
+	move, _ := p.bunk1SupportedRouteMove(s, cmd, target, "bunk1_crate_dismount")
+	if move.Forward == 0 && move.Side == 0 {
+		p.World.Command = decision
+		return cmd, false
+	}
+	return move, true
+}
+
 // Back off the health route's ledge when the next walk-off has no
 // verified landing. The same strip is reachable on the way in.
 func (p *Planner) bunk1HealthLedgeRejoin(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
@@ -188,6 +229,27 @@ func (p *Planner) bunk1SpawnLiftExit(s quake.Snapshot, cmd quake.UserCmd, ride *
 	// This approach can enter the elevator reach from its upper stop.
 	// Step to the adjacent floor while the observed platform is raised.
 	return p.bunk1SupportedRouteMove(s, cmd, bunk1SpawnLiftLanding, "bunk1_spawn_lift_exit")
+}
+
+func (p *Planner) bunk1SpawnLiftRejoin(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	if p.World.Goal != "reach_level_exit" || p.World.Navigation != "unreachable" ||
+		p.Nav == nil || !p.World.Geometry.MovementComplete() || s.Teammate != nil ||
+		p.jump != nil || p.elevator != nil || s.Health <= 0 {
+		return cmd, false
+	}
+	for _, lift := range s.Movers {
+		if !p.bunk1SpawnLiftExitActive(s, lift) || !lift.SolidKnown || lift.Solid != 31 {
+			continue
+		}
+		// Near the western edge, the raised platform has a distinct AAS
+		// area. Rejoin the reachable center before stepping onto the deck.
+		target := quake.Vec3{124, -832, 24.125}
+		if route, ok := p.campaignDependencyNavigator(s).Route(target, p.goalPoint); !ok || len(route) == 0 {
+			return cmd, false
+		}
+		return p.bunk1SupportedRouteMove(s, cmd, target, "bunk1_spawn_lift_rejoin")
+	}
+	return cmd, false
 }
 
 // A rejected combat strafe can leave U1 standing on the raised platform.
@@ -385,6 +447,40 @@ func (p *Planner) bunk1MainLiftGalleryApproach(s quake.Snapshot) bool {
 	return false
 }
 
+func bunk1UnderGalleryPosition(s quake.Snapshot) bool {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	return x >= -1680 && x <= -1450 && y >= 690 && y <= 840 && math.Abs(z+39.875) <= 3
+}
+
+func (p *Planner) bunk1UnderGalleryAdvance(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	z := s.Self[2]
+	if !bunk1ReturnEnabled() || s.Map != "bunk1" || !p.campaignActive(s) || p.campaignDestination != "ware1" ||
+		p.World.Goal != "reach_level_exit" || p.World.Navigation != "ready" || p.jump != nil || p.elevator != nil ||
+		!s.OnGround || s.Health <= 0 || !p.World.Geometry.MovementComplete() ||
+		!bunk1UnderGalleryPosition(s) || len(p.World.Route) == 0 {
+		return cmd, false
+	}
+	// An enemy on the same floor can block the passage. Fire at distant
+	// gallery soldiers while following the supported waypoints below them.
+	for _, enemy := range s.Enemies {
+		distance := quake.Distance(s.Self, enemy.Origin)
+		if distance < 140 || enemy.ClearShot != nil && *enemy.ClearShot &&
+			(enemy.Origin[2]-z < 200 || distance < 300) {
+			return cmd, false
+		}
+	}
+	for _, w := range p.World.Route {
+		distance := quake.Horizontal(s.Self, w.Position)
+		if w.Kind != 2 || math.Abs(w.Position[2]-z) > 4 || distance > 125 {
+			break
+		}
+		if distance >= 12 {
+			return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, w.Position, "bunk1_under_gallery_advance", 180)
+		}
+	}
+	return cmd, false
+}
+
 func (p *Planner) bunk1MainLiftRejoin(s quake.Snapshot, cmd quake.UserCmd, keepAim bool) (quake.UserCmd, bool) {
 	if !bunk1ReturnEnabled() || s.Map != "bunk1" || !p.campaignActive(s) || p.campaignDestination != "ware1" ||
 		p.World.Goal != "reach_level_exit" || p.elevator != nil || p.jump != nil || p.World.Geometry == nil ||
@@ -447,18 +543,30 @@ func (p *Planner) bunk1MainLiftLowerApproach(s quake.Snapshot, cmd quake.UserCmd
 }
 
 // The dead-end lip beside the main lift has no outgoing AAS reach.
-// Step south to the neighboring area on the same supported floor.
+// Step out of the disconnected strip to the neighboring supported floor.
 func (p *Planner) bunk1SideHallRejoin(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
 	if !bunk1ReturnEnabled() || s.Map != "bunk1" || s.Teammate != nil || p.campaignDestination != "ware1" ||
 		p.World.Goal != "reach_level_exit" || p.World.Navigation != "unreachable" || p.Nav == nil ||
 		!p.World.Geometry.MovementComplete() || !s.OnGround || s.Health <= 0 ||
-		p.elevator != nil || p.jump != nil || p.Nav.ExactAreaFor(s.Self) != 3936 || campaignConfirmedThreat(s) {
+		p.elevator != nil || p.jump != nil || campaignConfirmedThreat(s) {
 		return cmd, false
 	}
 	to := s.Self
-	to[1] -= 16
+	var nextArea int
+	switch p.Nav.ExactAreaFor(s.Self) {
+	case 3936:
+		to[1] -= 16
+		nextArea = 3938
+	case 3689:
+		// The east alcove shares the spawn corridor's floor. A short
+		// northward step restores the route after combat backs into it.
+		to[1] += 16
+		nextArea = 3687
+	default:
+		return cmd, false
+	}
 	target, clear := p.cornerGroundStep(s, s.Self, to)
-	if !clear || p.Nav.ExactAreaFor(target) != 3938 {
+	if !clear || p.Nav.ExactAreaFor(target) != nextArea {
 		return cmd, false
 	}
 	if _, reachable := p.campaignDependencyNavigator(s).Route(target, p.goalPoint); !reachable {
@@ -469,15 +577,56 @@ func (p *Planner) bunk1SideHallRejoin(s quake.Snapshot, cmd quake.UserCmd) (quak
 
 // The shelves east of the bridge have no outgoing AAS route to the exit.
 // Their west edges overlook the floor leading to the return lift button.
+func (p *Planner) bunk1EastShelfApproach(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	if !p.bunk1UpperEastShelf(s) || s.Self[0] <= -250 {
+		return cmd, false
+	}
+	target := quake.Vec3{-255, max(88, min(144, s.Self[1])), s.Self[2]}
+	return p.bunk1SupportedRouteMove(s, cmd, target, "bunk1_east_shelf_approach")
+}
+
+func (p *Planner) bunk1UpperEastShelf(s quake.Snapshot) bool {
+	if !p.bunk1EastShelfRecovery(s) || math.Abs(s.Self[2]+39.875) > 2 {
+		return false
+	}
+	area := p.Nav.ExactAreaFor(s.Self)
+	return area == 3974 || area == 3976
+}
+
+func (p *Planner) bunk1EastShelfRecovery(s quake.Snapshot) bool {
+	return bunk1ReturnEnabled() && s.Map == "bunk1" && s.Teammate == nil && p.campaignDestination == "ware1" &&
+		p.World.Goal == "reach_level_exit" && p.World.Navigation == "unreachable" && p.Nav != nil &&
+		p.World.Geometry.MovementComplete() && s.OnGround && s.Health > 0 && p.jump == nil &&
+		p.campaignDependency == nil && !campaignConfirmedThreat(s)
+}
+
 func (p *Planner) planBunk1EastShelfWalkOff(s quake.Snapshot) {
-	if !bunk1ReturnEnabled() || s.Map != "bunk1" || s.Teammate != nil || p.campaignDestination != "ware1" ||
-		p.World.Goal != "reach_level_exit" || p.World.Navigation != "unreachable" || p.Nav == nil ||
-		!p.World.Geometry.MovementComplete() || !s.OnGround || s.Health <= 0 || p.jump != nil ||
-		p.campaignDependency != nil || campaignConfirmedThreat(s) {
+	if !p.bunk1EastShelfRecovery(s) {
 		return
 	}
 	landing := quake.Vec3{-300, s.Self[1], -168}
 	switch p.Nav.ExactAreaFor(s.Self) {
+	case 3974, 3976:
+		if !p.bunk1UpperEastShelf(s) || s.Self[0] > -250 {
+			return
+		}
+		// Descend onto the intermediate shelf before using its own exit.
+		shelfY := max(88, min(144, s.Self[1]))
+		step := quake.Vec3{-316, shelfY, -104}
+		probe := *p
+		probe.goalPoint = quake.Vec3{-320, shelfY, -103.875}
+		if probe.planWalkOffRoute([]quake.Waypoint{
+			{Position: s.Self, Kind: 7, ToArea: 3997},
+			{Position: step, Kind: 7, ToArea: 3997},
+		}) {
+			p.jump = probe.jump
+		}
+		return
+	case 3971:
+		if s.Self[1] < 152 || s.Self[1] > 184 {
+			return
+		}
+		landing[0] = -312
 	case 3983:
 	case 3997:
 		if s.Self[1] < 88 || s.Self[1] > 168 {
@@ -667,8 +816,13 @@ func (p *Planner) bunk1UpperGalleryDetour(s quake.Snapshot, goal quake.Vec3) ([]
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
 	if s.Map != "bunk1" || !p.campaignActive(s) || !bunk1ReturnEnabled() ||
 		p.campaignDestination != "ware1" || p.World.Goal != "reach_level_exit" ||
-		p.campaignDependency != nil || p.Nav == nil || p.World.Geometry == nil ||
-		x < -800 || x > -184 || y < -166 || y > 55 || z < 224 || z > 246 {
+		p.campaignDependency != nil || p.Nav == nil || p.World.Geometry == nil {
+		return nil, false
+	}
+	upperGallery := x >= -800 && x <= -184 && y >= -166 && y <= 55 && z >= 224 && z <= 246
+	lowerApproach := x >= -1024 && x <= -432 && y >= -340 && y <= 275 &&
+		(math.Abs(z-152.125) < 3 || z >= 20 && z <= 35) && p.bunk1BridgeOpen(s)
+	if !upperGallery && !lowerApproach {
 		return nil, false
 	}
 	// Both leaves are controlled by a trigger on the far side. Exclude
@@ -678,6 +832,11 @@ func (p *Planner) bunk1UpperGalleryDetour(s quake.Snapshot, goal quake.Vec3) ([]
 		if (mover.Model == 103 || mover.Model == 136) && mover.Origin != (quake.Vec3{}) {
 			return nil, false
 		}
+	}
+	if lowerApproach {
+		// Once the lower approach is open, keep the same detour after the
+		// staged descent. Boarding lift 100 here returns to the closed gallery.
+		blockers = append(blockers, quake.Mover{Model: 100})
 	}
 	return bunk1RouteWithoutUnaffordableDrops(p.campaignNavigatorAvoiding(blockers, 0), s, goal)
 }
@@ -694,6 +853,33 @@ func (p *Planner) planBunk1SouthShelfJump(s quake.Snapshot) bool {
 	// Jump to the intermediate shelf and check the full landing support.
 	shelf := quake.Vec3{-752, -265, 152}
 	return p.planJumpAlongRouteWithDrop(16, 96, []quake.Waypoint{{Position: shelf}}, p.goalPoint, 24, 40)
+}
+
+func (p *Planner) planBunk1UpperKitReturn(s quake.Snapshot) bool {
+	route := p.World.Route
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "bunk1" || !bunk1ReturnEnabled() || s.Teammate != nil || p.campaignDestination != "ware1" ||
+		p.World.Geometry == nil || p.jump != nil || len(route) < 2 || route[0].Kind != 7 || route[1].ToArea != 3946 ||
+		x < -670 || x > -615 || y < -290 || y > -238 || math.Abs(z-216.125) > 2 {
+		return false
+	}
+	height := route[0].Position[2] - route[1].Position[2]
+	if affordableDrop(s.Health, estimatedDropDamage(height, 0, s.Gravity)) {
+		return false
+	}
+	// The shortest route off the health shelf ends in a long drop.
+	// Jump back to the upper gallery with a verified landing instead.
+	gallery := quake.Vec3{-655, -96, 232}
+	if !p.planJumpAlongRouteWithDrop(32, 96, []quake.Waypoint{{Position: gallery}}, p.goalPoint, 14, 28) {
+		return false
+	}
+	// The run-up is shorter than the ordinary takeoff tolerance. Require
+	// the bot to return to the edge after backing up before it jumps.
+	p.jump.takeoffRadius = 4
+	p.jump.preciseTakeoff = true
+	p.jump.retreatSpeed = 80
+	p.jump.steerVelocity = true
+	return true
 }
 
 func bunk1RouteWithoutUnaffordableDrops(n *quake.Navigator, s quake.Snapshot, goal quake.Vec3) ([]quake.Waypoint, bool) {
@@ -733,6 +919,33 @@ func (p *Planner) bunk1UpperBridgeHealth(s quake.Snapshot) (quake.Vec3, bool) {
 		}
 	}
 	return quake.Vec3{}, false
+}
+
+// Align with the AAS jump's takeoff strip before trying to reach the kit
+// across the gap. Its landing is out of range from the east lip.
+func (p *Planner) bunk1UpperKitJump(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	kit := quake.Vec3{-632, -288, 216.125}
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if !bunk1ReturnEnabled() || s.Map != "bunk1" || p.campaignDestination != "ware1" ||
+		s.Teammate != nil || p.World.Goal != "recover_health" || p.goalPoint != kit ||
+		!s.OnGround || s.Health <= 0 || p.jump != nil || p.elevator != nil || p.button != nil ||
+		p.Nav == nil || !p.World.Geometry.HasCollision() ||
+		x < -670 || x > -460 || y < -156 || y > -104 || math.Abs(z-240.125) > 2 {
+		return cmd, false
+	}
+	takeoff := quake.Vec3{-632, -138, 240.125}
+	if quake.Horizontal(s.Self, takeoff) > 8 {
+		return p.bunk1SupportedRouteMoveAtSpeed(s, cmd, takeoff, "bunk1_upper_kit_align", false, 120)
+	}
+	probe := *p
+	probe.World.Goal = "reach_level_exit"
+	if !probe.planJumpAlongRoute(16, []quake.Waypoint{{Position: kit}}, kit, 14, 28) {
+		return cmd, false
+	}
+	p.jump = probe.jump
+	p.jump.retreatSpeed = 80
+	p.jump.preciseTakeoff = true
+	return p.jumpCommand(cmd)
 }
 
 // The narrow lip above the bridge has an AAS area with no outgoing path.
@@ -1205,6 +1418,32 @@ func (p *Planner) bunk1BridgeOpen(s quake.Snapshot) bool {
 	}
 	mover, remembered := p.campaignOpenedDoors[99]
 	return remembered && mover.Origin[1] <= -247
+}
+
+func (p *Planner) bunk1LeaveDisconnectedRamp(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	g := p.World.Geometry
+	if !bunk1ReturnEnabled() || s.Map != "bunk1" || p.campaignDestination != "ware1" ||
+		p.World.Navigation != "unreachable" || !s.OnGround || s.Health <= 0 ||
+		p.jump != nil || p.elevator != nil || p.Nav == nil || !g.MovementComplete() ||
+		x < -895 || x > -798 || y < 996 || y >= 1063 || z < -34 || z > 0 {
+		return cmd, false
+	}
+	// The lowered ramp can support the player inside an AAS area with
+	// no outgoing route. Its north edge meets a connected floor.
+	landing := quake.Vec3{x, 1065, z + 24}
+	below := landing
+	below[2] -= 40
+	floor := g.TracePlayerWithEntities(landing, below, false, s.Movers, nil)
+	if !floor.Valid || floor.StartSolid || floor.Fraction == 1 || floor.Normal[2] < .7 {
+		return cmd, false
+	}
+	landing = floor.End
+	landing[2] += .125
+	if _, ok := p.campaignDependencyNavigator(s).Route(landing, p.goalPoint); !ok {
+		return cmd, false
+	}
+	return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, landing, "bunk1_ramp_rejoin", 135)
 }
 
 func (p *Planner) bunk1SupportedRouteMove(s quake.Snapshot, cmd quake.UserCmd, target quake.Vec3, reason string) (quake.UserCmd, bool) {

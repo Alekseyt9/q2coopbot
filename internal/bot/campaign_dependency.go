@@ -148,6 +148,9 @@ func (p *Planner) campaignDependencyGoal(s quake.Snapshot) (quake.Vec3, bool, bo
 	if d == nil {
 		d = p.ware1ReturnDoorDependency(s)
 		if d == nil {
+			d = p.ware1EastTrackDoorDependency(s)
+		}
+		if d == nil {
 			d = p.bunk1ReturnDependency(s)
 		}
 		if d == nil {
@@ -277,6 +280,9 @@ func (p *Planner) campaignDependencyGoal(s quake.Snapshot) (quake.Vec3, bool, bo
 				return s.Self, true, true
 			}
 			if poolLift {
+				if p.rearmBunk1PoolLift(s, d) {
+					return d.Goal, true, true
+				}
 				return bunk1PoolLiftDock, true, true
 			}
 			if returnLift {

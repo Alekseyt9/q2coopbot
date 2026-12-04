@@ -8,6 +8,37 @@ import (
 	"time"
 )
 
+func TestPower2ChoosesReachableCoolingFacilityEntrance(t *testing.T) {
+	root := filepath.Join("..", "..", "workspace", "runtime", "q2go", "baseq2")
+	aas := filepath.Join(root, "maps", "power2.aas")
+	if _, err := os.Stat(aas); os.IsNotExist(err) {
+		t.Skip("requires power2 BSP/AAS")
+	}
+	g, err := quake.LoadMap(root, "power2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nav, err := quake.LoadAAS(aas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := Planner{Campaign: true, CampaignRoute: []string{"power2", "cool1"},
+		Nav: nav, World: World{Geometry: &g}}
+	s := quake.Snapshot{Map: "power2", Self: quake.Vec3{64, -100, 88.125}, OnGround: true, Health: 100}
+	goal, ok := p.campaignGoal(s)
+	if !ok || p.World.Campaign.Exit == nil || p.World.Campaign.Exit.Destination != "cool1$cool1b" {
+		t.Fatalf("want the reachable cooling facility entrance, got %+v", p.World.Campaign)
+	}
+	if _, reachable := nav.Route(s.Self, goal); !reachable {
+		t.Fatalf("no route to selected entrance at %v", goal)
+	}
+	s.Self = quake.Vec3{-125.875, 681.125, -23.375}
+	s.OnGround = false
+	if _, ok := p.campaignGoal(s); !ok || p.World.Campaign.Exit == nil || p.World.Campaign.Exit.Destination != "cool1$cool1b" {
+		t.Fatalf("want the selected cooling facility entrance while airborne, got %+v", p.World.Campaign)
+	}
+}
+
 func TestCampaignExitSelectionAndActualMapCompletion(t *testing.T) {
 	m := &quake.MapInfo{Models: []quake.BSPModel{{}, {Min: quake.Vec3{100, 0, -24}, Max: quake.Vec3{160, 64, 64}}}, Entities: []quake.MapEntity{{Class: "trigger_multiple", Model: 1, Target: "exit"}, {Class: "target_changelevel", TargetName: "exit", Map: "base2$base1"}}}
 	p := &Planner{Campaign: true, World: World{Geometry: m}}
@@ -60,6 +91,23 @@ func TestCampaignExitThroughCinematic(t *testing.T) {
 	s.Map = "jail1"
 	if _, ok := p.campaignGoal(s); ok || p.campaignRouteIndex != 1 || p.campaignCinematicExpected("eou2_.cin") {
 		t.Fatal("route did not clear the cinematic after observing jail1", p.World.Campaign)
+	}
+}
+
+func TestCampaignReplaysPreviousLegAfterUnexpectedReturn(t *testing.T) {
+	g := &quake.MapInfo{
+		Models:   []quake.BSPModel{{}, {Min: quake.Vec3{100, 0, -24}, Max: quake.Vec3{160, 64, 64}}},
+		Entities: []quake.MapEntity{{Class: "trigger_changelevel", Model: 1, Map: "bunk1$ware1"}},
+	}
+	p := &Planner{Campaign: true, CampaignRoute: []string{"ware1", "bunk1", "ware2"},
+		campaignRouteIndex: 1, World: World{Geometry: g}}
+	s := quake.Snapshot{Map: "ware1", Self: quake.Vec3{80, 32, 0}, Health: 100}
+	if _, ok := p.campaignGoal(s); !ok || p.campaignRouteIndex != 0 || p.campaignDestination != "bunk1" {
+		t.Fatalf("expected the return to replay ware1: %+v", p.World.Campaign)
+	}
+	s.Map = "ware2"
+	if _, ok := p.campaignGoal(s); ok || p.World.Campaign.State != "unexpected_map_change" || p.campaignRouteIndex != 0 {
+		t.Fatalf("a skipped level advanced the campaign: %+v", p.World.Campaign)
 	}
 }
 
