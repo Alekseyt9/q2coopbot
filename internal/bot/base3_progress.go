@@ -221,6 +221,23 @@ func (p *Planner) rejoinBase3ExitLedge(s quake.Snapshot, cmd quake.UserCmd) (qua
 		return cmd, false
 	}
 	landing := quake.Vec3{s.Self[0], 626, s.Self[2]}
+	return p.base3CrouchedRouteRejoin(s, cmd, landing, "base3_exit_ledge_rejoin")
+}
+
+func (p *Planner) rejoinBase3UnderStairs(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if !base3KeyRouteActive(p.World) || p.World.Goal != "reach_level_exit" || !s.OnGround ||
+		s.Health <= 0 || p.Nav == nil || !p.World.Geometry.MovementComplete() ||
+		x < -16 || x > 23 || y < 495 || y > 514 || math.Abs(z+663.875) > 1 {
+		return cmd, false
+	}
+	// The crouched hull can move east along the tread to the standing AAS.
+	landing := quake.Vec3{32, y, z}
+	return p.base3CrouchedRouteRejoin(s, cmd, landing, "base3_under_stairs_rejoin")
+}
+
+func (p *Planner) base3CrouchedRouteRejoin(s quake.Snapshot, cmd quake.UserCmd, landing quake.Vec3, source string) (quake.UserCmd, bool) {
+	g := p.World.Geometry
 	if p.Nav.ExactAreaFor(landing) <= 0 || g.PlayerTouchesHazard(landing) {
 		return cmd, false
 	}
@@ -232,7 +249,7 @@ func (p *Planner) rejoinBase3ExitLedge(s quake.Snapshot, cmd quake.UserCmd) (qua
 	if !path.Valid || path.StartSolid || path.Fraction < 1 {
 		return cmd, false
 	}
-	move := worldMove(cmd, s, 0, 1, 80, cmd.Buttons&1 != 0)
+	move := worldMove(cmd, s, landing[0]-s.Self[0], landing[1]-s.Self[1], 80, cmd.Buttons&1 != 0)
 	move.Up = -200
 	probe := move
 	probe.Msec = max(100, move.Msec)
@@ -240,7 +257,7 @@ func (p *Planner) rejoinBase3ExitLedge(s quake.Snapshot, cmd quake.UserCmd) (qua
 		return cmd, false
 	}
 	p.routeKnown = false
-	p.World.Command.MoveSource = "base3_exit_ledge_rejoin"
+	p.World.Command.MoveSource = source
 	return move, true
 }
 

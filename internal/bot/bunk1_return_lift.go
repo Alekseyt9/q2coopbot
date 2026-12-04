@@ -413,6 +413,39 @@ func (p *Planner) bunk1MainLiftRejoin(s quake.Snapshot, cmd quake.UserCmd, keepA
 	return cmd, false
 }
 
+func (p *Planner) bunk1MainLiftLowerApproach(s quake.Snapshot, cmd quake.UserCmd, keepAim bool) (quake.UserCmd, bool) {
+	if !bunk1ReturnEnabled() || s.Map != "bunk1" || s.Teammate != nil || p.campaignDestination != "ware1" ||
+		p.World.Goal != "reach_level_exit" || !s.OnGround || s.Health <= 0 || p.jump != nil ||
+		!p.World.Geometry.MovementComplete() || p.elevator != nil && (p.elevator.model != 100 || p.elevator.stage != "approach") {
+		return cmd, false
+	}
+	model, ok := p.World.Geometry.Model(100)
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	westEdge, eastEdge := model.Min[0]+26, model.Max[0]+16
+	stripY := model.Max[1] - 16
+	if !ok || x < model.Min[0]+12 || x >= eastEdge || y < -78 || y > stripY+4 || math.Abs(z-24.125) > 2 ||
+		x > westEdge && math.Abs(y-stripY) > 4 {
+		return cmd, false
+	}
+	for _, lift := range s.Movers {
+		if lift.Model != 100 || !lift.SolidKnown || lift.Solid == 0 || lift.Origin != model.Origin {
+			continue
+		}
+		// The raised lift fills the straight AAS approach. Walk along
+		// its north side to reach the approach on the east.
+		target := quake.Vec3{x, stripY, z}
+		if math.Abs(y-stripY) <= 1 {
+			target[0] = eastEdge + 4
+		}
+		const source = "bunk1_raised_lift_approach"
+		if keepAim {
+			return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, source, 85)
+		}
+		return p.bunk1SupportedRouteMoveAtSpeed(s, cmd, target, source, false, 85)
+	}
+	return cmd, false
+}
+
 // The dead-end lip beside the main lift has no outgoing AAS reach.
 // Step south to the neighboring area on the same supported floor.
 func (p *Planner) bunk1SideHallRejoin(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {

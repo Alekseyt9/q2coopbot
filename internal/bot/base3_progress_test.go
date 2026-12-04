@@ -8,6 +8,33 @@ import (
 	"q2coopbot/internal/quake"
 )
 
+func TestBase3KeyRouteCrawlsOutFromUnderStairs(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/base3.aas"); os.IsNotExist(err) {
+		t.Skip("requires base3 BSP/AAS")
+	}
+	g, err := quake.LoadMap(root, "base3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := quake.LoadAAS(root + "/maps/base3.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "base3", Self: quake.Vec3{-7.625, 496.125, -663.875},
+		Health: 27, Gravity: 800, OnGround: true, Ducked: true, PMStateKnown: true, PMFlags: 7}
+	p := Planner{Nav: n, goalPoint: quake.Vec3{-416, -312, -327.625},
+		World: World{Geometry: &g, Goal: "reach_level_exit", Snapshot: s,
+			Campaign: &CampaignDecision{State: "collect_base3_blue_key"}}}
+	fire := quake.UserCmd{Msec: 100, Yaw: 1000, Pitch: 300, Buttons: 1}
+	move, ok := p.rejoinBase3UnderStairs(s, fire)
+	step := predictCombatGroundStep(s, move)
+	if !ok || move.Up >= 0 || step == nil || step.Displacement[0] <= 0 ||
+		move.Yaw != fire.Yaw || move.Pitch != fire.Pitch || move.Buttons != fire.Buttons {
+		t.Fatalf("want crouched eastward movement while keeping aim and fire, got %+v and %+v", move, p.World.Command)
+	}
+}
+
 func TestBase3EastKeyShelfRejoinsCampaignRoute(t *testing.T) {
 	const root = "../../workspace/runtime/q2go/baseq2"
 	if _, err := os.Stat(root + "/maps/base3.aas"); os.IsNotExist(err) {

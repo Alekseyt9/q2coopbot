@@ -7,6 +7,30 @@ import (
 	"q2coopbot/internal/quake"
 )
 
+func TestWarehouseEntryRampRejoinsFromSlope(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/pak0.pak"); os.IsNotExist(err) {
+		t.Skip("requires ware1 BSP")
+	}
+	t.Setenv("Q2_WARE1_POWER_CUBE_ROUTE", "1")
+	g, err := quake.LoadMap(root, "ware1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "ware1", Self: quake.Vec3{-2423.625, -11.75, -214.625},
+		Health: 93, OnGround: true, PMStateKnown: true, PMFlags: 4, Gravity: 800}
+	p := Planner{CampaignRoute: []string{"ware1", "bunk1", "ware2"},
+		World: World{Geometry: &g, Goal: "reach_level_exit",
+			Route: []quake.Waypoint{{Kind: 2, ToArea: 1901, Position: quake.Vec3{-2328, -49.1, -208}}}}}
+	fire := quake.UserCmd{Msec: 100, Yaw: 1000, Pitch: 300, Buttons: 1}
+	move, ok := p.ware1EntryRampRejoin(s, fire)
+	step := predictCombatGroundStep(s, move)
+	if !ok || step == nil || step.Displacement[0] <= 0 ||
+		move.Yaw != fire.Yaw || move.Pitch != fire.Pitch || move.Buttons != fire.Buttons {
+		t.Fatalf("want movement along the ramp with aim and fire preserved, got %+v and %+v", move, p.World.Command)
+	}
+}
+
 func TestWarehouseShortcutButtonReachableFromUpperDeck(t *testing.T) {
 	root := os.Getenv("Q2_SEARCH_SCAN_ROOT")
 	if root == "" {
@@ -108,6 +132,35 @@ func TestWarehouseReturnWaitsForPowerCube(t *testing.T) {
 	p.CampaignRoute = p.CampaignRoute[:3]
 	if p.ware1CubeRequired(s) {
 		t.Fatal("a route terminating at the bunker must still permit immediate return")
+	}
+}
+
+func TestWarehouseHealthRouteCannotTriggerPrematureReturn(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/pak0.pak"); os.IsNotExist(err) {
+		t.Skip("requires ware1 BSP")
+	}
+	t.Setenv("Q2_WARE1_POWER_CUBE_ROUTE", "1")
+	g, err := quake.LoadMap(root, "ware1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "ware1", Self: quake.Vec3{-2882, -590.25, 24.125},
+		SelfVelocity: quake.Vec3{-270, -127.5, 0}, OnGround: true,
+		Health: 42, Gravity: 800, PMStateKnown: true, PMFlags: 4}
+	p := Planner{CampaignRoute: []string{"ware1", "bunk1", "ware2"},
+		healthActive: true, healthTarget: quake.Vec3{-2504, -296, 24.125},
+		World: World{Geometry: &g, Goal: "recover_health"}}
+	cmd := quake.UserCmd{Msec: 100, Yaw: -32768, Pitch: 300, Forward: 342, Buttons: 1}
+	move := p.ware1AvoidPrematureReturn(s, cmd)
+	step := predictCombatGroundStep(s, move)
+	if step == nil || step.Displacement[0] <= 0 || p.healthActive ||
+		move.Buttons != cmd.Buttons || move.Yaw != cmd.Yaw || move.Pitch != cmd.Pitch {
+		t.Fatalf("want to abandon the hazardous detour and aim while moving east, got %+v and %+v", move, p.World.Command)
+	}
+	p.ware1Cubes.flagPicked = true
+	if got := p.ware1AvoidPrematureReturn(s, cmd); got != cmd {
+		t.Fatalf("the acquired campaign cube must permit return, got %+v", got)
 	}
 }
 

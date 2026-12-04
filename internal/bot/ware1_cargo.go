@@ -8,22 +8,26 @@ import (
 
 var ware1CargoDock = quake.Vec3{-31, -95, 5}
 
-// Walk off the lowered hatch onto the fixed floor. The AAS has no
-// outgoing reach from the hatch's eastern corner at its lower stop.
+// Walk off the lowered hatch onto the fixed floor. The AAS approach
+// to the cargo button can run into the hatch's rim at its lower stop.
 func (p *Planner) ware1LeaveLoweredHatch(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
 	d, g := p.campaignDependency, p.World.Geometry
-	x, y, z := s.Self[0], s.Self[1], s.Self[2]
 	if !ware1CubeTrial(s) || d == nil || d.DoorModel != 67 || p.Nav == nil || !g.MovementComplete() ||
 		p.jump != nil || p.elevator != nil || !s.OnGround || s.Health <= 0 ||
-		x < -1100 || x > -960 || y < -1780 || y > -1645 || math.Abs(z+161.875) > 2 {
+		math.Abs(s.Self[2]+161.875) > 2 {
 		return cmd, false
 	}
 	landing := quake.Vec3{-1089, -1651, -167.875}
 	for _, mover := range s.Movers {
-		if mover.Model != 12 || mover.Origin[2] > -245 {
+		if mover.Model != 12 || !mover.SolidKnown || mover.Solid == 0 || mover.Origin[2] > -245 {
 			continue
 		}
-		if _, supported := g.MoverFooting(mover, s.Self, 1); !supported {
+		// Pmove can stand on the rim with the hull extending over the
+		// hatch even when the player's center is outside its footprint.
+		below := s.Self
+		below[2]--
+		foot := g.TracePlayerWithMovers(s.Self, below, s.Ducked, []quake.Mover{mover})
+		if !foot.Valid || foot.StartSolid || foot.Fraction >= 1 || foot.Normal[2] < .7 {
 			return cmd, false
 		}
 		if _, reachable := p.campaignDependencyNavigator(s).Route(landing, d.Goal); !reachable {

@@ -16,6 +16,9 @@ func (p *Planner) bunk1ForcefieldGapCombatMove(s quake.Snapshot, cmd quake.UserC
 	decision := p.World.Command
 	var move quake.UserCmd
 	var active bool
+	if move, ok := p.bunk1ApproachWallThirdGap(s, cmd, p.World.Route); ok {
+		return move, true
+	}
 	p.bunk1ResumeWallThirdGap(s, p.World.Route)
 	if p.jump != nil {
 		if p.jump.forcefieldStage == 0 {
@@ -82,12 +85,14 @@ func (p *Planner) bunk1ForcefieldGapCombatMove(s quake.Snapshot, cmd quake.UserC
 // Register the wall button when the upcoming exit route crosses the observed
 // solid wall. The detour can begin before the bot is close enough to hit it.
 func (p *Planner) bunk1WallButtonOnRoute(s quake.Snapshot) *CampaignDependency {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	northPocket := x >= -1456 && x <= -1416 && y >= 1110 && y <= 1138 && math.Abs(z-24.125) <= 2
+	wallCorridor := x >= -1270 && x <= -900 && y >= 408 && y <= 820 && z >= -48 && z <= 30
 	if !bunk1ReturnEnabled() ||
 		s.Map != "bunk1" || s.Teammate != nil || p.campaignDestination != "ware1" ||
 		p.bunk1ExplosiveCleared || p.Nav == nil || p.World.Geometry == nil || !s.OnGround || s.Health <= 0 ||
 		p.World.Campaign == nil || p.World.Campaign.Exit == nil || s.Frame < p.campaignDependencyRetry ||
-		s.Self[0] < -1270 || s.Self[0] > -900 || s.Self[1] < 408 || s.Self[1] > 820 ||
-		s.Self[2] < -48 || s.Self[2] > 30 {
+		!wallCorridor && !northPocket {
 		return nil
 	}
 	// The goal route can lead up to the closed field without intersecting the
@@ -98,7 +103,9 @@ func (p *Planner) bunk1WallButtonOnRoute(s quake.Snapshot) *CampaignDependency {
 			fieldClosed = fieldClosed || mover.Model == 139 && mover.SolidKnown && mover.Solid != 0
 		}
 	}
-	lookAhead := os.Getenv("Q2_BUNK1_WALL_ROUTE_LOOKAHEAD") == "1"
+	// The north pocket is a dead end while the field is closed. Only the
+	// observed lock should divert travel from that pocket to the button.
+	lookAhead := wallCorridor && os.Getenv("Q2_BUNK1_WALL_ROUTE_LOOKAHEAD") == "1"
 	if !fieldClosed && !lookAhead {
 		return nil
 	}
@@ -143,7 +150,7 @@ func (p *Planner) bunk1WallButtonFromDeck(s quake.Snapshot) *CampaignDependency 
 	if os.Getenv("Q2_BUNK1_FORCEFIELD_JUMP") != "1" || !bunk1ReturnEnabled() ||
 		s.Map != "bunk1" || p.campaignDestination != "ware1" || p.bunk1ExplosiveCleared ||
 		p.Nav == nil || p.World.Geometry == nil || !s.OnGround || s.Frame < p.campaignDependencyRetry ||
-		math.Abs(s.Self[2]-24.125) > 5 || s.Self[0] < -1350 || s.Self[0] > -1190 ||
+		math.Abs(s.Self[2]-24.125) > 5 || s.Self[0] < -1360 || s.Self[0] > -1190 ||
 		s.Self[1] < 590 || s.Self[1] > 920 {
 		return nil
 	}
@@ -430,6 +437,32 @@ func (p *Planner) bunk1NorthRouteRejoin(s quake.Snapshot, cmd quake.UserCmd) (qu
 		p.routeKnown = false
 	}
 	return move, ok
+}
+
+// On the outer edge of the ramp, the westbound AAS waypoint sends the
+// player diagonally down the slope. Rejoin the center of the upper ramp first.
+func (p *Planner) bunk1NorthRampRejoin(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	route := p.World.Route
+	if !bunk1ReturnEnabled() || s.Map != "bunk1" || s.Teammate != nil || p.campaignDestination != "ware1" ||
+		p.World.Goal != "reach_level_exit" || !s.OnGround || s.Health <= 0 ||
+		p.Nav == nil || !p.World.Geometry.MovementComplete() || p.jump != nil || p.elevator != nil || p.campaignDependency != nil ||
+		x < -815 || x > -725 || y < 980 || y > 1045 || z < -16 || z > 8 ||
+		len(route) == 0 || route[0].Kind != 2 || route[0].ToArea != 2306 || route[0].Position[1] >= 1020 {
+		return cmd, false
+	}
+	landing := quake.Vec3{-808, 1054, -7}
+	if _, ok := p.campaignDependencyNavigator(s).Route(landing, p.goalPoint); !ok {
+		return cmd, false
+	}
+	decision := p.World.Command
+	move, ok := p.bunk1SupportedCombatMoveAtSpeed(s, cmd, landing, "bunk1_north_ramp_rejoin", 140)
+	if !ok || !p.ware1GroundMoveClear(s, move, p.campaignDoorMovers(s)) {
+		p.World.Command = decision
+		return cmd, false
+	}
+	p.routeKnown = false
+	return move, true
 }
 
 // Walk the supported north side of the live explosive crate. The authored
@@ -1336,7 +1369,7 @@ func (p *Planner) bunk1DescentCommand(s quake.Snapshot, cmd quake.UserCmd, keepA
 func (p *Planner) bunk1RouteButtonDependency(s quake.Snapshot) *CampaignDependency {
 	g := p.World.Geometry
 	if !bunk1ReturnEnabled() || s.Map != "bunk1" || p.campaignDestination != "ware1" ||
-		!p.bunk1CrateRoomReached || p.bunk1PoolLiftLanded || !s.OnGround || g == nil ||
+		(!p.bunk1CrateRoomReached && !p.bunk1LavaBridgeCrossed) || p.bunk1PoolLiftLanded || !s.OnGround || g == nil ||
 		s.Frame < p.campaignDependencyRetry {
 		return nil
 	}

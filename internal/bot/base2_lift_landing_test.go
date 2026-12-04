@@ -43,6 +43,31 @@ func TestBase2ReturnLiftBrakePreservesAttack(t *testing.T) {
 	}
 }
 
+func TestBase2LiftCompletesOnIntermediateLanding(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/base2.aas"); err != nil {
+		t.Skip("requires base2 BSP/AAS")
+	}
+	g, err := quake.LoadMap(root, "base2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := quake.LoadAAS(root + "/maps/base2.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "base2", Self: quake.Vec3{39, 1407.875, 24.125}, Health: 5, OnGround: true,
+		Movers: []quake.Mover{{Model: 50, Solid: 31, SolidKnown: true, Origin: quake.Vec3{0, 0, -190}}}}
+	board := quake.Waypoint{ElevatorPhase: "board", Model: 50, ToArea: 785}
+	p := &Planner{Nav: n, campaignDestination: "base3", goalPoint: quake.Vec3{-884, 96, -407.875},
+		elevator: &elevatorRide{model: 50, toArea: 785, stage: "landing_unconfirmed"},
+		route:    []quake.Waypoint{board, {ElevatorPhase: "exit", Model: 50}}, World: World{Geometry: &g, Snapshot: s}}
+	p.elevatorCommand(quake.UserCmd{Msec: 100}, board)
+	if p.elevator != nil || p.World.Elevator != "completed" || len(p.World.Route) == 0 || p.World.Route[0].Model == 50 {
+		t.Fatalf("expected the onward route from fixed ground, elevator=%+v route=%v", p.elevator, p.World.Route)
+	}
+}
+
 func TestBase2LiftRimRecoveryPreservesAttack(t *testing.T) {
 	root := "../../workspace/runtime/q2go/baseq2"
 	if _, err := os.Stat(root + "/maps/base2.aas"); os.IsNotExist(err) {

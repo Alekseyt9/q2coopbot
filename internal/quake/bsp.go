@@ -314,8 +314,8 @@ func pointInsideExpandedAABB(point, min, max, hullMin, hullMax Vec3) bool {
 	return true
 }
 
-// DoorShotBlocked keeps unknown as well as observed closed brush doors from
-// being treated as clear lines of fire.
+// DoorShotBlocked traces observed doors against their brushes and falls back
+// to model bounds when the solid state or brush geometry is missing.
 func (m *MapInfo) DoorShotBlocked(movers []Mover, from, to Vec3) bool {
 	if m == nil {
 		return false
@@ -341,9 +341,19 @@ func (m *MapInfo) DoorShotBlocked(movers []Mover, from, to Vec3) bool {
 				max[axis] += mover.Origin[axis]
 			}
 		}
-		if sweptBoxAABB(from, to, min, max, Vec3{}, Vec3{}) {
-			return true
+		if !sweptBoxAABB(from, to, min, max, Vec3{}, Vec3{}) && (!visible || mover.Angles == (Vec3{})) {
+			continue
 		}
+		if visible && mover.SolidKnown {
+			if mover.Solid == 0 {
+				continue
+			}
+			hit := m.traceMoverProjectile(from, to, mover)
+			if hit.Valid && !hit.StartSolid && hit.Fraction >= 1 {
+				continue
+			}
+		}
+		return true
 	}
 	return false
 }

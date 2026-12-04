@@ -86,26 +86,30 @@ func (m *MapInfo) traceObservedMoverProjectile(from, to Vec3, movers []Mover, re
 		if !mover.SolidKnown || mover.Solid != 31 {
 			continue
 		}
-		model, ok := m.moverCollision(mover)
-		if !ok {
-			continue
-		}
-		a, b := from, to
-		for axis, offset := range mover.Origin {
-			a[axis] -= offset
-			b[axis] -= offset
-		}
-		hit := model.traceProjectile(a, b)
+		hit := m.traceMoverProjectile(from, to, mover)
 		if !hit.Valid || hit.Fraction >= result.Fraction {
 			continue
 		}
-		for axis := range hit.End {
-			hit.End[axis] += mover.Origin[axis]
-		}
-		hit.Sky = false
 		result, entity = hit, mover.ID
 	}
 	return result, entity
+}
+
+func (m *MapInfo) traceMoverProjectile(from, to Vec3, mover Mover) PointTrace {
+	model, ok := m.moverCollision(mover)
+	if !ok {
+		return PointTrace{}
+	}
+	for axis, offset := range mover.Origin {
+		from[axis] -= offset
+		to[axis] -= offset
+	}
+	hit := model.traceProjectile(from, to)
+	for axis := range hit.End {
+		hit.End[axis] += mover.Origin[axis]
+	}
+	hit.Sky = false
+	return hit
 }
 
 func (c *CollisionMap) traceProjectile(from, to Vec3) PointTrace {

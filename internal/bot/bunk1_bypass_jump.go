@@ -8,8 +8,9 @@ import (
 )
 
 var (
-	bunk1PoolJumpStart   = quake.Vec3{-1102, 1521, 88.125}
-	bunk1PoolJumpLanding = quake.Vec3{-1169, 1325, 88.125}
+	bunk1PoolJumpStart    = quake.Vec3{-1102, 1521, 88.125}
+	bunk1PoolJumpLanding  = quake.Vec3{-1169, 1325, 88.125}
+	bunk1WallThirdTakeoff = quake.Vec3{-1310, 670, 24.125}
 )
 
 // A landing can carry the bot past the walking waypoint on the first deck.
@@ -34,12 +35,7 @@ func (p *Planner) bunk1DeckJumpRoute(s quake.Snapshot, route []quake.Waypoint) [
 // Damage on the takeoff brush can replan the route to the floor below.
 // Check the known deck crossing again before giving up the higher route.
 func (p *Planner) bunk1ResumeWallThirdGap(s quake.Snapshot, route []quake.Waypoint) bool {
-	if os.Getenv("Q2_BUNK1_WALL_THIRD_GAP_REJOIN") != "1" || !bunk1ReturnEnabled() ||
-		s.Map != "bunk1" || s.Teammate != nil || !s.OnGround || s.Health <= 0 ||
-		p.World.Goal != "reach_level_exit" || p.World.Geometry == nil || p.jump != nil ||
-		p.campaignDependency == nil || p.campaignDependency.DoorModel != 93 || p.campaignDependency.ButtonMoved ||
-		len(route) == 0 || route[0].Kind != 2 || route[0].Position[2] > s.Self[2]-32 ||
-		quake.Distance(s.Self, quake.Vec3{-1310, 670, 24.125}) > 2 {
+	if !p.bunk1WallThirdGapEligible(s, route) || quake.Distance(s.Self, bunk1WallThirdTakeoff) > 2 {
 		return false
 	}
 	if !p.planBunk1DeckJump(s, 3029) {
@@ -47,6 +43,29 @@ func (p *Planner) bunk1ResumeWallThirdGap(s quake.Snapshot, route []quake.Waypoi
 	}
 	p.jump.forcefieldStage = 3
 	return true
+}
+
+func (p *Planner) bunk1WallThirdGapEligible(s quake.Snapshot, route []quake.Waypoint) bool {
+	if (os.Getenv("Q2_BUNK1_WALL_THIRD_GAP_REJOIN") != "1" && os.Getenv("Q2_BUNK1_FORCEFIELD_JUMP") != "1") || !bunk1ReturnEnabled() ||
+		s.Map != "bunk1" || s.Teammate != nil || !s.OnGround || s.Health <= 0 ||
+		p.World.Goal != "reach_level_exit" || p.World.Geometry == nil || p.jump != nil || p.elevator != nil ||
+		p.campaignDependency == nil || p.campaignDependency.DoorModel != 93 || p.campaignDependency.ButtonMoved ||
+		len(route) == 0 || route[0].Kind != 2 || route[0].Position[2] > s.Self[2]-32 {
+		return false
+	}
+	return true
+}
+
+func (p *Planner) bunk1ApproachWallThirdGap(s quake.Snapshot, cmd quake.UserCmd, route []quake.Waypoint) (quake.UserCmd, bool) {
+	if !p.bunk1WallThirdGapEligible(s, route) || p.Nav == nil || p.Nav.ExactAreaFor(s.Self) != 3066 ||
+		math.Abs(s.Self[2]-bunk1WallThirdTakeoff[2]) > 2 {
+		return cmd, false
+	}
+	distance := quake.Horizontal(s.Self, bunk1WallThirdTakeoff)
+	if distance <= 2 || distance > 56 {
+		return cmd, false
+	}
+	return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, bunk1WallThirdTakeoff, "bunk1_wall_third_gap_rejoin", 110)
 }
 
 func (p *Planner) bunk1BypassJump(route []quake.Waypoint) bool {
@@ -73,6 +92,9 @@ func bunk1JumpArrival(area int) float64 {
 // Commit to the jump only after reaching that point and checking the arc.
 func (p *Planner) bunk1BypassJumpCommand(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
 	route := p.bunk1DeckJumpRoute(s, p.World.Route)
+	if move, ok := p.bunk1ApproachWallThirdGap(s, cmd, route); ok {
+		return move, true
+	}
 	if len(route) == 0 && s.Map == "bunk1" && p.bunk1LavaBridgeCrossed && p.Nav != nil &&
 		p.goalPoint == bunk1PoolButtonStand && quake.Distance(s.Self, bunk1PoolJumpStart) < 32 {
 		// Near the lip, reacquire the jump even when this launch point

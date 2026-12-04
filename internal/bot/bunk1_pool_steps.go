@@ -11,7 +11,7 @@ import (
 func (p *Planner) bunk1PoolBreathe(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
 	g := p.World.Geometry
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
-	if s.Map != "bunk1" || !p.bunk1PoolGateReady() || s.Health <= 0 ||
+	if s.Map != "bunk1" || !p.bunk1LavaBridgeCrossed || s.Health <= 0 ||
 		x < -1120 || x > -380 || y < 1140 || y > 1720 || z > -44 || !g.MovementComplete() {
 		p.bunk1PoolSubmergedAt = 0
 		return cmd, false

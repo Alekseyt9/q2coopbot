@@ -8,6 +8,64 @@ import (
 	"q2coopbot/internal/quake"
 )
 
+func TestBunk1NorthRampRejoinsFromOuterSlope(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/bunk1.aas"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 BSP/AAS")
+	}
+	t.Setenv("Q2_BUNK1_LIFT_RETURN", "1")
+	g, err := quake.LoadMap(root, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := quake.LoadAAS(root + "/maps/bunk1.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "bunk1", Self: quake.Vec3{-755.625, 996.75, .625},
+		Health: 30, Gravity: 800, OnGround: true, PMStateKnown: true, PMFlags: 4}
+	p := Planner{Nav: n, campaignDestination: "ware1", goalPoint: quake.Vec3{-3128, 1464, 152.125},
+		routeKnown: true, World: World{Geometry: &g, Goal: "reach_level_exit",
+			Route: []quake.Waypoint{{Kind: 2, ToArea: 2306, Position: quake.Vec3{-1039, 991, -40}}}}}
+	fire := quake.UserCmd{Msec: 100, Yaw: 1000, Pitch: 300, Buttons: 1}
+	move, ok := p.bunk1NorthRampRejoin(s, fire)
+	step := predictCombatGroundStep(s, move)
+	if !ok || step == nil || step.Displacement[0] >= 0 || step.Displacement[1] <= 0 ||
+		p.routeKnown || move.Yaw != fire.Yaw || move.Pitch != fire.Pitch || move.Buttons != fire.Buttons {
+		t.Fatalf("want a supported diagonal toward the upper ramp with aim and fire preserved, got %+v and %+v", move, p.World.Command)
+	}
+}
+
+func TestBunk1WallThirdGapRejoinsTakeoff(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/bunk1.aas"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 BSP/AAS")
+	}
+	t.Setenv("Q2_BUNK1_LIFT_RETURN", "1")
+	t.Setenv("Q2_BUNK1_FORCEFIELD_JUMP", "1")
+	g, err := quake.LoadMap(root, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := quake.LoadAAS(root + "/maps/bunk1.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "bunk1", Self: quake.Vec3{-1351.25, 689, 24.125},
+		Health: 36, Gravity: 800, OnGround: true, PMStateKnown: true, PMFlags: 4,
+		Movers: []quake.Mover{{ID: 401, Model: 95, Solid: 31, SolidKnown: true}}}
+	p := Planner{Nav: n, campaignDestination: "ware1", campaignDependency: &CampaignDependency{DoorModel: 93},
+		World: World{Geometry: &g, Goal: "reach_level_exit", Snapshot: s,
+			Route: []quake.Waypoint{{Kind: 2, ToArea: 3055, Position: quake.Vec3{-1365, 695.1, -40}}}}}
+	fire := quake.UserCmd{Msec: 100, Yaw: 1000, Pitch: 300, Buttons: 1}
+	move, ok := p.bunk1ForcefieldGapCombatMove(s, fire)
+	step := predictCombatGroundStep(s, move)
+	if !ok || step == nil || step.Displacement[0] <= 0 || step.Displacement[1] >= 0 ||
+		move.Yaw != fire.Yaw || move.Pitch != fire.Pitch || move.Buttons != fire.Buttons {
+		t.Fatalf("want movement toward the takeoff with aim and fire preserved, got %+v and %+v", move, p.World.Command)
+	}
+}
+
 func TestBunk1SideHallRejoinsAndBridgeDropIsChecked(t *testing.T) {
 	const assets = "../../workspace/runtime/q2go/baseq2"
 	if _, err := os.Stat(assets + "/maps/bunk1.aas"); os.IsNotExist(err) {
@@ -557,6 +615,36 @@ func TestBunk1PoolJumpApproachesWhileAimingAtDistantEnemy(t *testing.T) {
 	}
 }
 
+func TestBunk1PoolReleaseUsesObservedButtonAfterTheBridge(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/bunk1.aas"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 BSP/AAS")
+	}
+	t.Setenv("Q2_BUNK1_LIFT_RETURN", "1")
+	g, err := quake.LoadMap(root, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := quake.LoadAAS(root + "/maps/bunk1.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "bunk1", Self: bunk1PoolButtonStand, Frame: 1054, OnGround: true, Health: 72,
+		Movers: []quake.Mover{{Model: 106, Solid: 31, SolidKnown: true}}}
+	p := &Planner{Nav: n, campaignDestination: "ware1", bunk1LavaBridgeCrossed: true,
+		World: World{Geometry: &g, Goal: "reach_level_exit", Snapshot: s}}
+	d := p.bunk1RouteButtonDependency(s)
+	if d == nil || d.DoorModel != 107 || d.Activation.Trigger.Model != 106 {
+		t.Fatalf("expected the authored pool release after crossing the bridge: %+v", d)
+	}
+	p.campaignDependency = d
+	fire := quake.UserCmd{Msec: 100, Yaw: 450, Pitch: 240, Buttons: 1}
+	move, ok := p.campaignDependencyButtonCommand(fire)
+	if !ok || move.Forward == 0 && move.Side == 0 || move.Yaw != fire.Yaw || move.Pitch != fire.Pitch || move.Buttons != fire.Buttons {
+		t.Fatalf("expected a touch command that preserves the shot: %+v %t", move, ok)
+	}
+}
+
 func TestBunk1PoolSwimsTowardHigherReach(t *testing.T) {
 	const assets = "../../workspace/runtime/q2go/baseq2"
 	if _, err := os.Stat(assets + "/pak0.pak"); os.IsNotExist(err) {
@@ -635,12 +723,67 @@ func TestBunk1PoolLiftLandingKeepsAimAndAllowsRetry(t *testing.T) {
 	if move, ok := p.bunk1PoolLiftLandingCombatMove(s, cmd); !ok || move.Forward >= 0 {
 		t.Fatalf("want to take the west turn before reaching the drop, got %+v and %t", move, ok)
 	}
+	s.Self = quake.Vec3{-44.5, 374, 296.125}
+	s.CollisionBodies = []quake.Object{{ID: 296, Origin: quake.Vec3{-76.75, 392.25, 296}, Solid: 8290}}
+	move, ok = p.bunk1PoolLiftLandingCombatMove(s, cmd)
+	step := predictCombatGroundStep(s, move)
+	if !ok || step == nil || step.Displacement[1] >= 0 ||
+		p.World.Command.MoveSource != "bunk1_pool_gallery_bypass" || move.Buttons != cmd.Buttons || move.Yaw != cmd.Yaw {
+		t.Fatalf("want to sidestep the soldier with aim and fire preserved, got %+v and %+v", move, p.World.Command)
+	}
+	s.CollisionBodies = nil
 	if _, ok := p.bunk1CrateRoomGoal(s); ok || !p.bunk1PoolLiftLanded {
 		t.Fatal("returned to lift while on the upper floor")
 	}
 	s.Self = quake.Vec3{99, 692, 88.125}
 	if target, ok := p.bunk1CrateRoomGoal(s); !ok || target != bunk1PoolLiftStand || p.bunk1PoolLiftLanded {
 		t.Fatalf("want to retry the lift from the lower floor, got %v and %t", target, ok)
+	}
+}
+
+func TestBunk1PoolLiftWaitsOnDockDuringCombat(t *testing.T) {
+	const assets = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(assets + "/maps/bunk1.aas"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 BSP/AAS")
+	}
+	t.Setenv("Q2_BUNK1_LIFT_RETURN", "1")
+	g, err := quake.LoadMap(assets, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "bunk1", Self: quake.Vec3{22.125, 572.25, 88.125}, Health: 100, OnGround: true,
+		Movers: []quake.Mover{{Model: 79, Solid: 31, SolidKnown: true, Origin: quake.Vec3{0, 0, -30}}}}
+	d := &CampaignDependency{DoorModel: 79, ButtonMoved: true}
+	p := &Planner{campaignDependency: d, World: World{Geometry: &g, Goal: "reach_level_exit"}}
+	fire := quake.UserCmd{Forward: 300, Yaw: 1000, Pitch: 300, Buttons: 1, Msec: 100}
+	move, ok := p.bunk1PoolLiftCommand(s, fire, true)
+	step := predictCombatGroundStep(s, move)
+	if !ok || step == nil || step.Displacement[1] <= 0 || d.LiftBoarding ||
+		move.Yaw != fire.Yaw || move.Pitch != fire.Pitch || move.Buttons != fire.Buttons {
+		t.Fatalf("expected movement toward the dock with aim and fire preserved: %+v %t", move, ok)
+	}
+	s.Self = bunk1PoolLiftDock
+	move, ok = p.bunk1PoolLiftCommand(s, fire, true)
+	if !ok || move.Forward != 0 || move.Side != 0 || d.LiftBoarding || move.Buttons != fire.Buttons {
+		t.Fatalf("entered the shaft before the platform arrived: %+v %t", move, ok)
+	}
+	s.Movers[0].Origin[2] = -208
+	move, ok = p.bunk1PoolLiftCommand(s, fire, true)
+	step = predictCombatGroundStep(s, move)
+	if !ok || step == nil || step.Displacement[1] >= 0 || !d.LiftBoarding {
+		t.Fatalf("did not board the lowered platform: %+v %t", move, ok)
+	}
+	s.Self = bunk1PoolLiftStand
+	s.Movers = []quake.Mover{{Model: 80, Solid: 31, SolidKnown: true}}
+	p.World.Snapshot = s
+	button, mode, found := g.ButtonForDoor(79)
+	if !found || mode != "touch" {
+		t.Fatal("missing authored pool lift button")
+	}
+	p.campaignDependency = &CampaignDependency{DoorModel: 79, Goal: bunk1PoolLiftStand, Activation: quake.Activation{Trigger: button}}
+	if move, ok := p.bunk1PoolButtonCombatCommand(fire); !ok ||
+		p.World.Command.MoveSource != "bunk1_pool_lift_button" || move.Buttons != fire.Buttons {
+		t.Fatalf("could not call the lift while fighting: %+v %t", move, ok)
 	}
 }
 
@@ -668,6 +811,40 @@ func TestBunk1IntermediateLiftResumesRouteAbovePoolGoal(t *testing.T) {
 	p.elevatorCommand(quake.UserCmd{Msec: 100}, board)
 	if p.elevator != nil || len(p.World.Route) == 0 || p.World.Route[0].ToArea != 877 {
 		t.Fatalf("want to leave the intermediate lift and follow the upper route, got %+v and %+v", p.elevator, p.World.Route)
+	}
+}
+
+func TestBunk1PoolLiftSidestepsBlockedLanding(t *testing.T) {
+	const assets = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(assets + "/pak0.pak"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 BSP")
+	}
+	t.Setenv("Q2_BUNK1_LIFT_RETURN", "1")
+	g, err := quake.LoadMap(assets, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "bunk1", Self: quake.Vec3{63.75, 519.875, 296.125}, Health: 98, OnGround: true,
+		Movers: []quake.Mover{{Model: 79, Solid: 31, SolidKnown: true}},
+		CollisionBodies: []quake.Object{
+			{ID: 260, Origin: quake.Vec3{56, 487.75, 296}, Solid: 8290},
+			{ID: 264, Origin: quake.Vec3{-5.125, 552.375, 296}, Solid: 8290},
+		}}
+	p := Planner{campaignDependency: &CampaignDependency{DoorModel: 79, ButtonMoved: true, LiftBoarded: true},
+		World: World{Geometry: &g, Goal: "reach_level_exit"}}
+	fire := quake.UserCmd{Yaw: 1000, Pitch: 300, Buttons: 1, Msec: 100}
+	move, ok := p.bunk1PoolLiftCommand(s, fire, true)
+	step := predictCombatGroundStep(s, move)
+	if !ok || step == nil || step.Displacement[0] <= 0 ||
+		p.World.Command.MoveSource != "bunk1_pool_lift_exit_bypass" ||
+		move.Yaw != fire.Yaw || move.Pitch != fire.Pitch || move.Buttons != fire.Buttons {
+		t.Fatalf("want a right sidestep around the blocked landing with fire preserved, got %+v and %+v", move, p.World.Command)
+	}
+	s.Self = quake.Vec3{104, 519.875, 296.125}
+	move, ok = p.bunk1PoolLiftCommand(s, fire, true)
+	step = predictCombatGroundStep(s, move)
+	if !ok || step == nil || step.Displacement[1] >= 0 {
+		t.Fatalf("want a forward step off the right side of the platform, got %+v", move)
 	}
 }
 
@@ -927,7 +1104,7 @@ func TestBunk1PoolBreathePreservesCombatAimAndFire(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := &Planner{bunk1LavaBridgeCrossed: true, bunk1PoolButtonPressed: true, World: World{Geometry: &g}}
+	p := &Planner{bunk1LavaBridgeCrossed: true, World: World{Geometry: &g}}
 	s := quake.Snapshot{Map: "bunk1", Frame: 80, Health: 80, Self: quake.Vec3{-578.25, 1344, -89}}
 	cmd := quake.UserCmd{Forward: 190, Side: 150, Up: -300, Pitch: 3000, Yaw: -2000, Buttons: 1}
 	if _, ok := p.bunk1PoolBreathe(s, cmd); ok {
@@ -1064,6 +1241,39 @@ func TestBunk1UnreachableHealthPreservesReturnLiftStage(t *testing.T) {
 	at, ok := p.bunk1PitExitGoal(s, health, bunk1ReturnDock)
 	if !ok || at != bunk1ReturnDock || p.World.Goal != "reach_level_exit" {
 		t.Fatalf("want to board the called lift, got %v and %t", at, ok)
+	}
+}
+
+func TestBunk1ApproachesMainLiftAroundRaisedPlatform(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/bunk1.aas"); err != nil {
+		t.Skip("requires bunk1 BSP/AAS")
+	}
+	t.Setenv("Q2_BUNK1_LIFT_RETURN", "1")
+	g, err := quake.LoadMap(root, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	board := quake.Waypoint{Position: quake.Vec3{-878.864, -64, 25}, Model: 100, Rise: 202, ToArea: 3931, ElevatorPhase: "board"}
+	p := &Planner{campaignDestination: "ware1", route: []quake.Waypoint{board, {ElevatorPhase: "exit", Model: 100}},
+		World: World{Geometry: &g, Goal: "reach_level_exit"}}
+	s := quake.Snapshot{Map: "bunk1", Self: quake.Vec3{-992.125, -64, 24.125}, Health: 60, OnGround: true,
+		Movers: []quake.Mover{{Model: 100, Solid: 31, SolidKnown: true}}}
+	for _, tc := range []struct {
+		from quake.Vec3
+		axis int
+	}{
+		{from: s.Self, axis: 1},
+		{from: quake.Vec3{-992.125, -24, 24.125}, axis: 0},
+		{from: quake.Vec3{-942, -24, 24.125}, axis: 0},
+	} {
+		s.Self = tc.from
+		p.World.Snapshot = s
+		move := p.elevatorCommand(quake.UserCmd{Msec: 100}, board)
+		step := predictCombatGroundStep(s, move)
+		if p.World.Elevator != "approach_around_raised_lift" || step == nil || step.Displacement[tc.axis] <= 0 {
+			t.Fatalf("no supported movement from %v around the platform: command %+v, step %+v", tc.from, move, step)
+		}
 	}
 }
 
@@ -1231,19 +1441,22 @@ func TestBunk1ClosedFieldSelectsReachableWallRelease(t *testing.T) {
 	}
 	p := Planner{Campaign: true, campaignDestination: "ware1", Nav: nav,
 		World: World{Geometry: &g, Campaign: &CampaignDecision{State: "approach_exit", Exit: exit}}}
-	s := quake.Snapshot{Map: "bunk1", Self: quake.Vec3{-1071.875, 801.875, -39.875}, Frame: 5602, Health: 85, OnGround: true,
-		Movers: []quake.Mover{{ID: 394, Model: 93, SolidKnown: true, Solid: 31}, {Model: 139, SolidKnown: true, Solid: 31}}}
-	d := p.bunk1WallButtonOnRoute(s)
-	if d == nil || d.DoorModel != 93 || d.Activation.Trigger.Model != 94 || d.ProbeFrom != s.Self {
-		t.Fatalf("expected the authored explosive wall release from the observed corridor, got %+v", d)
-	}
-	p.campaignDependency = d
-	if route, ok := p.campaignDependencyRoute(s, d.Goal); !ok || len(route) == 0 {
-		t.Fatalf("wall release has no reachable approach at %v", d.Goal)
-	}
-	s.Movers[1].Solid = 0
-	if d := p.bunk1WallButtonOnRoute(s); d != nil {
-		t.Fatalf("an open field unexpectedly selected a wall detour, got %+v", d)
+	for _, from := range []quake.Vec3{{-1071.875, 801.875, -39.875}, {-1436.875, 1135.875, 24.125}} {
+		s := quake.Snapshot{Map: "bunk1", Self: from, Frame: 5602, Health: 85, OnGround: true,
+			Movers: []quake.Mover{{ID: 394, Model: 93, SolidKnown: true, Solid: 31}, {Model: 139, SolidKnown: true, Solid: 31}}}
+		d := p.bunk1WallButtonOnRoute(s)
+		if d == nil || d.DoorModel != 93 || d.Activation.Trigger.Model != 94 || d.ProbeFrom != s.Self {
+			t.Fatalf("expected the authored explosive wall release from %v, got %+v", from, d)
+		}
+		p.campaignDependency = d
+		if route, ok := p.campaignDependencyRoute(s, d.Goal); !ok || len(route) == 0 {
+			t.Fatalf("wall release has no reachable approach from %v to %v", from, d.Goal)
+		}
+		p.campaignDependency = nil
+		s.Movers[1].Solid = 0
+		if d := p.bunk1WallButtonOnRoute(s); d != nil {
+			t.Fatalf("an open field unexpectedly selected a wall detour, got %+v", d)
+		}
 	}
 }
 

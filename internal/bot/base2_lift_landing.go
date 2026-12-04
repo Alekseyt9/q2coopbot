@@ -6,6 +6,34 @@ import (
 	"q2coopbot/internal/quake"
 )
 
+func (p *Planner) base2LiftLandingRoute(s quake.Snapshot, ride *elevatorRide, model quake.BSPModel, lift quake.Mover) ([]quake.Waypoint, bool) {
+	if s.Map != "base2" || p.campaignDestination != "base3" || s.Teammate != nil || ride.model != 50 ||
+		!s.OnGround || s.Health <= 0 || p.Nav == nil || !p.World.Geometry.MovementComplete() {
+		return nil, false
+	}
+	switch ride.stage {
+	case "exit", "landing_probe", "landing_unconfirmed":
+	default:
+		return nil, false
+	}
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if x < model.Max[0]+lift.Origin[0]+16 || x > model.Max[0]+lift.Origin[0]+100 ||
+		y < model.Min[1]+lift.Origin[1]+16 || y > model.Max[1]+lift.Origin[1]-16 || math.Abs(z-24.125) > 2 ||
+		!elevatorHullClear(s.Self, model, lift.Origin) {
+		return nil, false
+	}
+	if _, supported := p.World.Geometry.GroundDrop(s.Self, .5); !supported {
+		return nil, false
+	}
+	// This fixed landing is intermediate. The final changelevel trigger
+	// can be far below it, so its height cannot confirm the lift exit.
+	route, ok := p.campaignDependencyNavigator(s).Route(s.Self, p.goalPoint)
+	if !ok || len(route) == 0 || route[0].Model == ride.model {
+		return nil, false
+	}
+	return route, true
+}
+
 // Fighting near the entry can carry the bot back onto the platform to base1.
 // Check the stopping tail before it reaches the lift and preserve the shot.
 func (p *Planner) avoidBase2ReturnLift(s quake.Snapshot, cmd quake.UserCmd) quake.UserCmd {

@@ -1150,11 +1150,15 @@ func (c *Client) run(ctx context.Context) error {
 					cmd = move
 				} else if move, ok := c.planner.ware1CargoGate(snapshot, cmd); ok {
 					cmd = move
+				} else if move, ok := c.planner.ware1EntryRampRejoin(snapshot, cmd); ok {
+					cmd = move
 				} else if move, ok := c.planner.bunk1ForcefieldEgress(snapshot, cmd, fighting); ok {
 					cmd = move
 				} else if move, ok := c.planner.bunk1WallCrateBypass(snapshot, cmd); ok {
 					cmd = move
 				} else if move, ok := c.planner.bunk1NorthRouteRejoin(snapshot, cmd); ok {
+					cmd = move
+				} else if move, ok := c.planner.bunk1NorthRampRejoin(snapshot, cmd); ok {
 					cmd = move
 				} else if move, ok := c.planner.bunk1SpawnShelfStep(snapshot, cmd); ok {
 					cmd = move
@@ -1209,6 +1213,15 @@ func (c *Client) run(ctx context.Context) error {
 						cmd = move
 					}
 					if directCombat {
+						if move, ok := c.planner.ware1FloorDoorCombatMove(c.planner.World.Snapshot, cmd); ok {
+							cmd = move
+						}
+						if move, ok := c.planner.ware1VentGrill(c.planner.World.Snapshot, cmd, true); ok {
+							cmd = move
+						}
+						if move, ok := c.planner.ware1StorageLowerLift(c.planner.World.Snapshot, cmd, true); ok {
+							cmd = move
+						}
 						if move, ok := c.planner.ware2GapMove(c.planner.World.Snapshot, cmd); ok {
 							cmd = move
 						}
@@ -1256,10 +1269,16 @@ func (c *Client) run(ctx context.Context) error {
 						cmd = c.planner.base3KeyRouteCombatStep(c.planner.World.Snapshot, cmd)
 						cmd = c.planner.base3KeyParasiteRetreat(c.planner.World.Snapshot, cmd)
 						cmd = c.planner.base3KeyLedgeBrake(c.planner.World.Snapshot, cmd)
+						if move, ok := c.planner.rejoinBase3UnderStairs(c.planner.World.Snapshot, cmd); ok {
+							cmd = move
+						}
 						if move, ok := c.planner.base3KeyLedgeRejoin(c.planner.World.Snapshot, cmd); ok {
 							cmd = move
 						}
 						cmd = c.planner.bunk1CrateLaneBrake(c.planner.World.Snapshot, cmd)
+						if move, ok := c.planner.bunk1MainLiftLowerApproach(c.planner.World.Snapshot, cmd, true); ok {
+							cmd = move
+						}
 						if move, ok := c.planner.bunk1RejoinCrateLane(c.planner.World.Snapshot, cmd); ok {
 							cmd = move
 						}
@@ -1288,10 +1307,16 @@ func (c *Client) run(ctx context.Context) error {
 						if move, ok := c.planner.bunk1PoolLandingEgress(c.planner.World.Snapshot, cmd, true); ok {
 							cmd = move
 						}
+						if move, ok := c.planner.bunk1PoolButtonCombatCommand(cmd); ok {
+							cmd = move
+						}
 						if move, ok := c.planner.bunk1PoolSwimCommand(c.planner.World.Snapshot, cmd, true); ok {
 							cmd = move
 						}
 						if move, ok := c.planner.bunk1PoolShelfRejoin(c.planner.World.Snapshot, cmd, true); ok {
+							cmd = move
+						}
+						if move, ok := c.planner.bunk1PoolLiftCommand(c.planner.World.Snapshot, cmd, true); ok {
 							cmd = move
 						}
 						if move, ok := c.planner.bunk1PoolLiftLandingCombatMove(c.planner.World.Snapshot, cmd); ok {
@@ -1312,6 +1337,12 @@ func (c *Client) run(ctx context.Context) error {
 						cmd = move
 					}
 					if directCombat && ware1CubeTrial(c.planner.World.Snapshot) {
+						if move, ok := c.planner.ware1TrackDropApproach(c.planner.World.Snapshot, cmd); ok {
+							cmd = move
+						}
+						if move, ok := c.planner.ware1TrackDropCombat(c.planner.World.Snapshot, cmd); ok {
+							cmd = move
+						}
 						if move, ok := c.planner.combatGrenadeEvade(cmd, nil, true); ok {
 							cmd = move
 						} else {
@@ -1346,6 +1377,9 @@ func (c *Client) run(ctx context.Context) error {
 			if c.testLight != nil {
 				cmd.Light = byte(*c.testLight)
 				lightSource = "test_override"
+			}
+			if !safetyStop && !holdPosition && !c.idle {
+				cmd = c.planner.ware1AvoidPrematureReturn(c.planner.World.Snapshot, cmd)
 			}
 			if err := c.send(quake.MovePacket(cmd, c.previous, clientSequence), false); err != nil {
 				return err

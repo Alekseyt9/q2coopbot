@@ -1,6 +1,9 @@
 package quake
 
-import "testing"
+import (
+	"os"
+	"testing"
+)
 
 func TestGroundedAreaDoesNotSupportAirAboveItsFloor(t *testing.T) {
 	n := &Navigator{Areas: []Area{{}, {Min: Vec3{0, 0, 24}, Max: Vec3{100, 100, 400}, Flags: 1}}}
@@ -151,6 +154,30 @@ func TestDoorMoveHazardUsesObservedTranslatingDoor(t *testing.T) {
 	m.Entities[0].Class = "func_door_rotating"
 	if got := m.DoorMoveHazard(closed, start, 0, 140); got != "" {
 		t.Fatalf("rotating door was treated as translating: %q", got)
+	}
+}
+
+func TestObservedBunk1BridgeDoesNotBlockFireAboveTreads(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/bunk1.aas"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 BSP assets")
+	}
+	m, err := LoadMap(root, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	from, target := Vec3{-1854.625, 2304, 72.25}, Vec3{-1822.5, 2314.875, 76.125}
+	bridge := Mover{ID: 165, Model: 30, SolidKnown: true, Solid: 31}
+	if !m.DoorShotBlocked(nil, from, target) {
+		t.Fatal("an unobserved bridge must retain its conservative bounds")
+	}
+	if !m.ClearShot(from, target) || m.DoorShotBlocked([]Mover{bridge}, from, target) {
+		t.Fatal("an observed bridge tread blocked a shot passing above it")
+	}
+	below := from
+	below[2] = 0
+	if !m.DoorShotBlocked([]Mover{bridge}, from, below) {
+		t.Fatal("a shot through the actual bridge tread was allowed")
 	}
 }
 

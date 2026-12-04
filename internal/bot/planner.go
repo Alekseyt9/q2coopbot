@@ -442,6 +442,13 @@ func (p *Planner) update(s quake.Snapshot, root string) {
 		p.elevator = nil
 		p.button = nil
 		p.lastProgress = time.Time{}
+		if p.Campaign && ware1CubeTrial(s) && p.ware1Cubes.fusePicked && !p.ware1Cubes.flagPicked {
+			p.ware1Cubes.reentering = s.Self[0] < -1100 && s.Self[1] > -1120
+			p.ware1Cubes.trainBankReached = false
+			p.ware1Cubes.trackLadderClimbed = false
+			p.ware1Cubes.storageHoistExited = false
+			p.campaignDependency, p.campaignDependencyRetry = nil, 0
+		}
 		if s.Map == "bunk1" && p.campaignDestination == "ware1" && bunk1ReturnEnabled() && p.bunk1CrateRoomReached {
 			p.resetBunk1Ware1Traversal()
 			p.campaignDependency, p.campaignDependencyRetry = nil, 0
@@ -859,6 +866,11 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	if move, active := p.bunk1MainLiftRejoin(s, cmd, false); active {
 		return move
 	}
+	if p.elevator == nil {
+		if move, active := p.bunk1MainLiftLowerApproach(s, cmd, false); active {
+			return move
+		}
+	}
 	if move, active := p.bunk1SideHallRejoin(s, cmd); active {
 		return move
 	}
@@ -916,7 +928,7 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	if move, active := p.bunk1PoolStepCommand(s, cmd); active {
 		return move
 	}
-	if move, active := p.bunk1PoolLiftCommand(s, cmd); active {
+	if move, active := p.bunk1PoolLiftCommand(s, cmd, false); active {
 		return move
 	}
 	if move, active := p.ware1TrackJumpCommand(s, cmd); active {
@@ -1094,6 +1106,9 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	if move, ok := p.base3KeyShallowWater(s, cmd); ok {
 		return move
 	}
+	if move, ok := p.rejoinBase3UnderStairs(s, cmd); ok {
+		return move
+	}
 	if move, ok := p.rejoinBase3KeyDeck(s, cmd); ok {
 		return move
 	}
@@ -1205,13 +1220,13 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	if move, ok := p.ware1CubeVent(s, cmd); ok {
 		return move
 	}
-	if move, ok := p.ware1VentGrill(s, cmd); ok {
+	if move, ok := p.ware1VentGrill(s, cmd, false); ok {
 		return move
 	}
 	if move, ok := p.ware1StorageHatchButton(s, cmd); ok {
 		return move
 	}
-	if move, ok := p.ware1StorageLowerLift(s, cmd); ok {
+	if move, ok := p.ware1StorageLowerLift(s, cmd, false); ok {
 		return move
 	}
 	if move, ok := p.ware1StorageHoistButton(s, cmd); ok {

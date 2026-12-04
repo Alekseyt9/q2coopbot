@@ -129,13 +129,24 @@ func (p *Planner) ware1LeaveRaisedCube(s quake.Snapshot, cmd quake.UserCmd) (qua
 }
 
 func (p *Planner) ware1TrackDrop(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	if move, ok := p.ware1TrackDropApproach(s, cmd); ok {
+		return move, true
+	}
+	if !p.planWare1TrackDrop(s) {
+		return cmd, false
+	}
+	move, active := p.jumpCommand(cmd)
+	p.World.Command.MoveSource = "ware1_track_drop"
+	return move, active
+}
+
+func (p *Planner) planWare1TrackDrop(s quake.Snapshot) bool {
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
 	g := p.World.Geometry
-	if !ware1CubeTrial(s) || !p.ware1Cubes.secondCubePicked || p.jump != nil ||
+	if !ware1CubeTrial(s) || !p.ware1Cubes.secondCubePicked || p.goalPoint != ware1TrackSwitch || p.jump != nil ||
 		p.Nav == nil || g == nil || !s.OnGround || s.Health <= 0 ||
-		math.Abs(x+176) > 20 || y < -2160 || y > -2147 || math.Abs(z+199.875) > 2 ||
-		campaignConfirmedThreat(s) {
-		return cmd, false
+		math.Abs(x+176) > 20 || y < -2160 || y > -2147 || math.Abs(z+199.875) > 2 {
+		return false
 	}
 	// After the power cube disables the tracks, use the open column south
 	// of the rail. The AAS walk-off endpoint is at the lip of the slope.
@@ -148,19 +159,63 @@ func (p *Planner) ware1TrackDrop(s quake.Snapshot, cmd quake.UserCmd) (quake.Use
 	if !top.Valid || top.StartSolid || top.Fraction < 1 ||
 		!fall.Valid || fall.StartSolid || fall.Fraction < 1 ||
 		!affordableDrop(s.Health, damage) || g.PlayerTouchesHazard(landing) {
-		return cmd, false
+		return false
+	}
+	eye := landing
+	eye[2] += 22
+	for _, enemy := range s.Enemies {
+		if enemy.ClearShot != nil && *enemy.ClearShot && quake.Distance(s.Self, enemy.Origin) < campaignCombatRadius(s) &&
+			g.ClearShot(eye, enemy.AimPoint()) && !g.ObservedMoverShotBlocked(s.Movers, eye, enemy.AimPoint()) {
+			return false
+		}
 	}
 	if _, grounded := g.GroundDrop(landing, 1); !grounded {
-		return cmd, false
+		return false
 	}
 	if _, ok := p.Nav.Route(landing, ware1TrackSwitch); !ok {
-		return cmd, false
+		return false
 	}
 	p.jump = &jumpFlight{from: s.Self, landing: landing, frame: s.Frame, phase: 2,
-		speed: 100, drop: true, expectedDamage: damage}
-	move, active := p.jumpCommand(cmd)
-	p.World.Command.MoveSource = "ware1_track_drop"
-	return move, active
+		speed: 100, drop: true, ware1TrackDrop: true, expectedDamage: damage}
+	return true
+}
+
+func (p *Planner) ware1TrackDropCombat(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	if p.jump == nil && !p.planWare1TrackDrop(s) {
+		return cmd, false
+	}
+	if !p.jump.ware1TrackDrop {
+		return cmd, false
+	}
+	decision := p.World.Command
+	move, ok := p.jumpCommand(quake.UserCmd{Msec: cmd.Msec})
+	decision.Skill = p.World.Command.Skill
+	decision.MoveSource = "ware1_track_drop"
+	decision.MoveLimitReason = p.World.Command.LimitReason
+	p.World.Command = decision
+	return copyRouteMovement(cmd, move, s), ok
+}
+
+// Returning to the train room can leave the bot on a part of the bank with
+// no AAS walk-off. Follow supported ground along the bank to the drop.
+func (p *Planner) ware1TrackDropApproach(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if !ware1CubeTrial(s) || !p.ware1Cubes.secondCubePicked || p.goalPoint != ware1TrackSwitch ||
+		p.jump != nil || !p.World.Geometry.MovementComplete() || !s.OnGround || s.Health <= 0 ||
+		x < -440 || x >= -196 || y < -2160 || y > -2147 || math.Abs(z+199.875) > 2 {
+		return cmd, false
+	}
+	target := quake.Vec3{-176, min(y, -2153), z}
+	if !bunk1MoveMaintainsEnemyDistance(s, target) {
+		return cmd, false
+	}
+	move := worldMove(cmd, s, target[0]-x, target[1]-y, 120, true)
+	move.Up = 0
+	if !p.ware1GroundMoveClear(s, move, s.Movers) {
+		return cmd, false
+	}
+	p.World.Command.MoveSource = "ware1_track_drop_approach"
+	return move, true
 }
 
 func (p *Planner) ware1StepUpClear(s quake.Snapshot, move quake.UserCmd) bool {
@@ -184,11 +239,12 @@ func (p *Planner) ware1TrackUnderpass(s quake.Snapshot, cmd quake.UserCmd) (quak
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
 	if !ware1CubeTrial(s) || !p.ware1Cubes.secondCubePicked || p.World.Geometry == nil ||
 		!s.OnGround || s.Health <= 0 || campaignConfirmedThreat(s) ||
-		x < -38 || x > 174 || y < -2100 || y > -2032 || z < -330 || z > -321 {
+		x < -214 || x > 174 || y < -2100 || y > -2032 || z < -330 || z > -321 {
 		return cmd, false
 	}
 	for _, mover := range s.Movers {
-		if mover.Model == 46 && mover.Origin != (quake.Vec3{}) {
+		if x >= 128 && (mover.Model == 46 && mover.Origin != (quake.Vec3{}) ||
+			mover.Model == 11 && mover.Origin[2] >= 344) {
 			return cmd, false
 		}
 	}
@@ -318,20 +374,27 @@ func (p *Planner) ware1CubeVent(s quake.Snapshot, cmd quake.UserCmd) (quake.User
 	return move, true
 }
 
-func (p *Planner) ware1VentGrill(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+func (p *Planner) ware1VentGrill(s quake.Snapshot, cmd quake.UserCmd, keepAim bool) (quake.UserCmd, bool) {
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
 	g := p.World.Geometry
 	if !ware1CubeTrial(s) || !p.ware1Cubes.thirdCubePicked || p.ware1Cubes.flagPicked ||
-		g == nil || !s.OnGround || s.Health <= 0 || campaignConfirmedThreat(s) ||
-		math.Abs(x+96) > 12 || y < -1526 || y > -1452 || math.Abs(z+39.875) > 2 {
+		g == nil || !s.OnGround || s.Health <= 0 || !keepAim && campaignConfirmedThreat(s) ||
+		math.Abs(x+96) > 17 || y < -1526 || y > -1452 || math.Abs(z+39.875) > 2 {
 		return cmd, false
 	}
-	move := worldMove(cmd, s, -96-x, -1450-y, 75, false)
+	dx, dy := -96-x, -1450-y
+	aligning := math.Abs(dx) > 12
+	if aligning {
+		// Combat strafing can pin the hull against a side of the duct.
+		// Center it on the supported floor before approaching the drop.
+		dy = 0
+	}
+	move := worldMove(cmd, s, dx, dy, 75, keepAim)
 	move.Up = -400
 	probe := move
 	probe.Msec = 100
 	if !p.ware1GroundMoveClear(s, probe, s.Movers) {
-		if y < -1470 {
+		if aligning || y < -1470 {
 			return cmd, false
 		}
 		// The crouch tunnel ends at a drop to the storage floor.
@@ -434,11 +497,27 @@ var (
 	ware1HoistStaging        = quake.Vec3{625, -444, -487.875}
 )
 
-func (p *Planner) ware1StorageLowerLift(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+func (p *Planner) ware1StorageLowerLift(s quake.Snapshot, cmd quake.UserCmd, keepAim bool) (quake.UserCmd, bool) {
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	g := p.World.Geometry
 	if !ware1CubeTrial(s) || !p.ware1Cubes.thirdCubePicked || p.ware1Cubes.storageHoistsStarted ||
-		p.World.Geometry == nil || s.Health <= 0 || campaignConfirmedThreat(s) ||
-		x < 304 || x > 459 || y < -786 || y > -655 || z < -492 || z > -220 {
+		g == nil || s.Health <= 0 || !keepAim && campaignConfirmedThreat(s) {
+		return cmd, false
+	}
+	const exitY = -720
+	if keepAim && s.OnGround && p.goalPoint == ware1HoistButtonApproach && math.Abs(z+487.875) <= 2 &&
+		x >= 455 && x <= 524 && y >= -744 && y <= -700 {
+		// Keep moving along the open north aisle after leaving the deck.
+		// A combat strafe south here runs into the blocked side of the shaft.
+		target := quake.Vec3{550, exitY, z}
+		if math.Abs(y-exitY) > 10 {
+			target[0] = x
+		}
+		if bunk1MoveMaintainsEnemyDistance(s, target) {
+			return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, "ware1_storage_lift_egress", 180)
+		}
+	}
+	if x < 304 || x > 459 || y < -807 || y > -655 || z < -492 || z > -220 {
 		return cmd, false
 	}
 	var lift quake.Mover
@@ -451,11 +530,25 @@ func (p *Planner) ware1StorageLowerLift(s quake.Snapshot, cmd quake.UserCmd) (qu
 	if lift.Model == 0 {
 		return cmd, false
 	}
+	below := s.Self
+	below[2]--
+	foot := g.TracePlayerWithMovers(s.Self, below, s.Ducked, []quake.Mover{lift})
+	riding := s.OnGround && foot.Valid && !foot.StartSolid && foot.Fraction < 1 && foot.Normal[2] >= .7
+	if !riding && (keepAim || y < -786) {
+		return cmd, false
+	}
 	move := cmd
 	move.Forward, move.Side, move.Up = 0, 0, 0
 	switch {
 	case z <= -473 && lift.Origin[2] <= -242:
-		move = worldMove(cmd, s, 464-x, -736-y, 145, false)
+		targetX := 464.0
+		if riding && math.Abs(y-exitY) > 8 {
+			targetX = 400
+		}
+		move = worldMove(move, s, targetX-x, exitY-y, 145, keepAim)
+	case riding && math.Abs(y+736) > 20:
+		// Center the hull before the low shelf can catch its outer edge.
+		move = worldMove(move, s, 400-x, -736-y, 110, keepAim)
 	case z >= -233 && x < 368:
 		// Align on the west bank. The native floor trigger starts the
 		// descent as soon as the player steps onto the upper platform.
@@ -464,7 +557,7 @@ func (p *Planner) ware1StorageLowerLift(s quake.Snapshot, cmd quake.UserCmd) (qu
 		if math.Abs(y+736) > 5 || lift.Origin[2] < -1 && !boarding {
 			target[0] = 343
 		}
-		move = worldMove(cmd, s, target[0]-x, target[1]-y, min(140, quake.Horizontal(s.Self, target)*10), false)
+		move = worldMove(move, s, target[0]-x, target[1]-y, min(140, quake.Horizontal(s.Self, target)*10), keepAim)
 	case x < 362 || z > -230:
 		return cmd, false
 	}

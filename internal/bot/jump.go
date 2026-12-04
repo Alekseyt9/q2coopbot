@@ -22,6 +22,7 @@ type jumpFlight struct {
 	phase           int  // 0: retreat; 1: accelerate; 2: flight; 3: brake; 4: grounded alignment
 	drop            bool // verified walk-off reach; never apply a jump impulse
 	ware1CargoDrop  bool
+	ware1TrackDrop  bool
 	ware1TrackLeap  int
 	forcefieldStage int  // bunk1 button-route landing order, from one to three
 	steerVelocity   bool // measured short ramp needs correction of approach inertia
