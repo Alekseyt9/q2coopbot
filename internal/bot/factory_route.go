@@ -2,11 +2,54 @@ package bot
 
 import (
 	"math"
+	"os"
 
 	"q2coopbot/internal/quake"
 )
 
 var fact2MachinerySwitch = quake.Vec3{-288, -28, -151.875}
+var fact2EntryLaserSwitch = quake.Vec3{358, -240, 24.125}
+var fact2EntryLiftDock = quake.Vec3{578, -686, -167.875}
+
+func (p *Planner) fact1ReturnWalkway(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	if s.Map != "fact1" || p.campaignDestination != "power1" || p.World.Geometry == nil || s.Health <= 0 {
+		return cmd, false
+	}
+	if move, ok := p.fact1ReturnPlatformMove(s, cmd); ok {
+		return move, true
+	}
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if p.World.Goal != "reach_level_exit" || p.jump != nil || p.elevator != nil || !s.OnGround || s.Ducked {
+		return cmd, false
+	}
+	switch {
+	case x >= 820 && x <= 1150 && y >= -1480 && y <= -925 && math.Abs(z-24.125) <= 5:
+		return p.campaignFollowWalkingReaches(s, cmd, "fact1_return_walkway", 205, 200)
+	case x >= 760 && x <= 1105 && y >= -595 && y <= -80 && z >= -12 && z <= 28:
+		return p.campaignFollowWalkingReaches(s, cmd, "fact1_power_exit_upper_walkway", 180, 160)
+	case x >= 765 && x <= 1325 && y >= -220 && y <= 48 && z >= -236 && z <= 25:
+		return p.campaignFollowWalkingReaches(s, cmd, "fact1_power_exit_stairs", 145, 145)
+	}
+	return cmd, false
+}
+
+type fact2Control struct {
+	model     int
+	stand     quake.Vec3
+	direction quake.Vec3
+}
+
+var fact2Controls = [...]fact2Control{
+	{68, quake.Vec3{1102, -704, 24.125}, quake.Vec3{-1, 0, 0}},
+	{69, quake.Vec3{1102, -1024, 24.125}, quake.Vec3{-1, 0, 0}},
+	{57, quake.Vec3{1396, -1184, -39.875}, quake.Vec3{-1, 0, 0}},
+	{38, quake.Vec3{1216, -2130, -167.875}, quake.Vec3{0, 1, 0}},
+	{74, quake.Vec3{40, -2518, -167.875}, quake.Vec3{0, 1, 0}},
+	{56, quake.Vec3{-1196, -2288, 24.125}, quake.Vec3{-1, 0, 0}},
+	{55, quake.Vec3{-704, -1548, -167.875}, quake.Vec3{0, -1, 0}},
+	{58, quake.Vec3{-104, -1452, 88.125}, quake.Vec3{0, -1, 0}},
+	{49, quake.Vec3{-1100, 64, 88.125}, quake.Vec3{-1, 0, 0}},
+}
 var fact1PowerExitStand = quake.Vec3{2080, -288, -223.875}
 var fact1LaserSwitch = quake.Vec3{224, 598, 24.125}
 var fact1PipeSwitch = quake.Vec3{160, 342, 24.125}
@@ -15,14 +58,93 @@ var fact1LavaBridgeSwitch = quake.Vec3{854, 680, -671.875}
 var fact1LavaBridgeBoard = quake.Vec3{864, 704, -671.875}
 var fact1LavaDrain = quake.Vec3{1088, 1232, -663.875}
 var fact1LadderSwitch = quake.Vec3{1184, 637, -783.875}
+var fact1GalleryPlatformSwitch = quake.Vec3{1592, -418, -103.875}
+var fact1GalleryPlatformDock = quake.Vec3{1368, 544, -103.875}
+var fact1ExitBridgeDock = quake.Vec3{288, -604, 24.125}
 
 const fact1LavaBridgeFarBankY = 1056.0
+
+func fact1UseUpperLaserApproach(s quake.Snapshot) bool {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	return os.Getenv("Q2_FACT1_UPPER_LASER_APPROACH") == "1" &&
+		x >= -640 && x <= 292 && y >= -464 && y <= 700 && z >= 8 && z <= 96
+}
+
+func (p *Planner) fact1CrossUpperLaserDeck(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	d := p.World.Campaign
+	if s.Map != "fact1" || d == nil ||
+		p.World.Geometry == nil || p.World.Goal != "reach_level_exit" || !s.OnGround || s.Ducked || s.Health <= 0 ||
+		p.jump != nil || p.elevator != nil || math.Abs(x) > 24 || y < 388 || math.Abs(z-24.125) > 2 {
+		return cmd, false
+	}
+	target := quake.Vec3{0, 612, 24.125}
+	if d.State == "approach_fact1_exit_bridge" && p.fact1UseUpperExitApproach() {
+		if y > 708 {
+			return cmd, false
+		}
+		target[1] = 378
+	} else if y > 605 || d.State != "disable_fact1_lasers" || !fact1UseUpperLaserApproach(s) {
+		return cmd, false
+	}
+	for _, mover := range s.Movers {
+		if mover.Model == 76 && mover.SolidKnown && mover.Solid == 31 && mover.Origin == (quake.Vec3{0, 384, 0}) {
+			// The AAS lists a jump across the parked train.
+			return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, "fact1_upper_laser_deck", 125)
+		}
+	}
+	return cmd, false
+}
+
+func (p *Planner) fact1UseUpperExitApproach() bool {
+	return os.Getenv("Q2_FACT1_GALLERY_PLATFORM_ROUTE") == "1" &&
+		p.fact1LasersDisabled && p.fact1LavaDrained
+}
+
+func (p *Planner) fact1ExitBridgeApproachPending(s quake.Snapshot) bool {
+	if !p.fact1UseUpperExitApproach() {
+		return false
+	}
+	if quake.Distance(s.Self, fact1ExitBridgeDock) < 20 {
+		p.fact1ExitBridgeApproached = true
+	}
+	return !p.fact1ExitBridgeApproached
+}
+
+func (p *Planner) fact1ReturningAcrossLaserDeck(s quake.Snapshot) bool {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	return s.Map == "fact1" && p.campaignDestination == "fact2" && p.fact1UseUpperExitApproach() &&
+		x >= -70 && x <= 260 && y >= 375 && y <= 780 && z >= -30 && z <= 32
+}
 
 func (p *Planner) fact1HazardDetour(s quake.Snapshot, goal quake.Vec3) ([]quake.Waypoint, bool) {
 	// The AAS shortcut descends through a 200-damage trigger. Use the
 	// upper factory route, which also avoids the second vat's hurt brush.
-	nav := p.campaignNavigatorAvoiding([]quake.Mover{{Model: 9}, {Model: 52}}, 0)
-	if !p.fact1LasersDisabled {
+	blockers := []quake.Mover{{Model: 9}, {Model: 52}}
+	upperExit := p.fact1UseUpperExitApproach()
+	if upperExit {
+		// The lowered liquid still damages the player later in this vat.
+		blockers = append(blockers, quake.Mover{Model: 6}, quake.Mover{Model: 20}, quake.Mover{Model: 21})
+	} else if os.Getenv("Q2_FACT1_DRAINED_EXIT_DETOUR") == "1" && p.fact1LavaDrained && p.fact1LadderOpened &&
+		!fact1GalleryPlatformStage(p.World.Campaign) {
+		// The drain valve toggles trigger 9 along with the liquid.
+		// Two campaign-only walls still block the north gallery and
+		// the drop directly under its south walkway.
+		blockers = []quake.Mover{{Model: 6}, {Model: 20}, {Model: 52}}
+	}
+	nav := p.campaignNavigatorAvoiding(blockers, 0)
+	if upperExit {
+		for area, edges := range nav.Edges {
+			kept := edges[:0]
+			for _, edge := range edges {
+				// Wall 21 divides these AAS areas between reaches.
+				if edge.To != 2639 && edge.To != 2555 {
+					kept = append(kept, edge)
+				}
+			}
+			nav.Edges[area] = kept
+		}
+	} else if !p.fact1LasersDisabled {
 		for area, edges := range nav.Edges {
 			kept := edges[:0]
 			for _, edge := range edges {
@@ -151,10 +273,209 @@ func (p *Planner) fact1LadderSwitchPending(s quake.Snapshot) bool {
 	return !p.fact1LadderOpened
 }
 
+func (p *Planner) fact1GalleryPlatformSwitchPending(s quake.Snapshot) bool {
+	if os.Getenv("Q2_FACT1_GALLERY_PLATFORM_ROUTE") != "1" {
+		return false
+	}
+	for _, mover := range s.Movers {
+		if mover.Model == 32 && mover.SolidKnown && mover.Origin != (quake.Vec3{}) {
+			p.fact1GalleryPlatformsCalled = true
+			break
+		}
+	}
+	return !p.fact1GalleryPlatformsCalled
+}
+
+func fact1GalleryPlatformStage(d *CampaignDecision) bool {
+	return d != nil && (d.State == "call_fact1_gallery_platforms" || d.State == "ride_fact1_gallery_platform")
+}
+
+func (p *Planner) fact1LowerGalleryRejoin(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "fact1" || !fact1GalleryPlatformStage(p.World.Campaign) ||
+		p.World.Goal != "reach_level_exit" || p.World.Navigation != "unreachable" ||
+		p.Nav == nil || p.World.Geometry == nil || !s.OnGround || s.Health <= 0 ||
+		p.jump != nil || p.elevator != nil || x < 1256 || x > 1273 || y < 1150 || y > 1230 ||
+		math.Abs(z+783.75) > 5 {
+		return cmd, false
+	}
+	// The pit's east lip is assigned to an AAS area with no exit.
+	// A supported step west reaches the floor area leading to the lift.
+	target := quake.Vec3{1248, y, z}
+	floor := p.World.Geometry.TracePlayerWithEntities(
+		quake.Vec3{target[0], y, z + 2}, quake.Vec3{target[0], y, z - 10}, false, s.Movers, s.CollisionBodies)
+	if !floor.Valid || floor.StartSolid || floor.Fraction >= 1 || floor.Normal[2] < .7 {
+		return cmd, false
+	}
+	target[2] = floor.End[2] + .125
+	probe := s
+	probe.Self = target
+	if _, ok := p.fact1HazardDetour(probe, p.goalPoint); !ok {
+		return cmd, false
+	}
+	move, ok := p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, "fact1_lower_gallery_rejoin", 100)
+	if ok {
+		p.routeKnown = false
+	}
+	return move, ok
+}
+
+func (p *Planner) fact1GalleryPlatformRidePending(s quake.Snapshot) bool {
+	if !p.fact1GalleryPlatformsCalled || p.fact1GalleryPlatformRidden {
+		return false
+	}
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.OnGround && x >= 1425 && x <= 1468 && math.Abs(y-544) <= 8 && math.Abs(z-24.125) <= 2 {
+		_, p.fact1GalleryPlatformRidden = p.World.Geometry.GroundDrop(s.Self, 2)
+	}
+	return !p.fact1GalleryPlatformRidden
+}
+
+func (p *Planner) fact1GalleryPlatformRide(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	g, d := p.World.Geometry, p.World.Campaign
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "fact1" || d == nil || d.State != "ride_fact1_gallery_platform" || g == nil ||
+		p.World.Goal != "reach_level_exit" || s.Health <= 0 || p.jump != nil || p.elevator != nil {
+		return cmd, false
+	}
+	if s.OnGround && math.Abs(x-1600) <= 18 && y >= -70 && y < 50 && math.Abs(z+103.875) < 2 {
+		// At the top of the freight lift the AAS can still select the
+		// lower floor. Walk onto the supported north gallery to rejoin.
+		return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, quake.Vec3{1600, 68, -103.875}, "fact1_freight_lift_exit", 125)
+	}
+	if x < 1350 || x > 1425 || math.Abs(y-544) > 24 || z < -110 || z > 36 {
+		return cmd, false
+	}
+	for _, mover := range s.Movers {
+		if mover.Model != 33 || !mover.SolidKnown || mover.Solid != 31 {
+			continue
+		}
+		below := s.Self
+		below[2] -= 3
+		floor := g.TracePlayerWithMovers(s.Self, below, false, []quake.Mover{mover})
+		static := g.TracePlayer(s.Self, below, false)
+		onDeck := floor.Valid && !floor.StartSolid && floor.Fraction < static.Fraction && floor.Normal[2] >= .7
+		switch {
+		case x >= 1371 && onDeck && mover.Origin[2] >= -2:
+			return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, quake.Vec3{1440, 544, 24.125}, "fact1_gallery_platform_exit", 120)
+		case x >= 1371 && onDeck && mover.Origin[2] > -118:
+			// A corner of the hull can catch the ascending train. Move
+			// to its center before trying to step off at the upper stop.
+			if x < 1394 || math.Abs(y-544) > 4 {
+				if move, ok := p.bunk1SupportedCombatMoveAtSpeed(s, cmd, quake.Vec3{1400, 544, z}, "fact1_gallery_platform_center", 105); ok {
+					return move, true
+				}
+			}
+			cmd.Forward, cmd.Side, cmd.Up = 0, 0, 0
+			p.World.Command.MoveSource = "fact1_gallery_platform_ride"
+			return cmd, true
+		case s.OnGround && z >= -106 && z <= -92 && mover.Origin[2] <= -118:
+			target := quake.Vec3{1400, 544, -103.875}
+			if x < 1376 && math.Abs(y-target[1]) > 5 {
+				target[0] = 1368
+			}
+			return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, "fact1_gallery_platform_board", 125)
+		}
+	}
+	return cmd, false
+}
+
+func (p *Planner) fact1GalleryShelfDrop(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	if s.Map != "fact1" || !p.fact1GalleryPlatformRidden || p.World.Goal != "reach_level_exit" {
+		return cmd, false
+	}
+	if p.jump == nil {
+		x, y, z := s.Self[0], s.Self[1], s.Self[2]
+		g, route := p.World.Geometry, p.World.Route
+		if !s.OnGround || s.Ducked || s.Health <= 0 || p.elevator != nil || g == nil ||
+			x < 1442 || x > 1480 || math.Abs(y-544) > 16 || math.Abs(z-24.125) > 2 ||
+			len(route) == 0 || route[0].Kind != 7 || route[0].ToArea != 679 {
+			return cmd, false
+		}
+		above := quake.Vec3{1504, 544, z}
+		below := above
+		below[2] = -130
+		path := g.TracePlayerWithEntities(s.Self, above, false, s.Movers, s.CollisionBodies)
+		floor := g.TracePlayerWithEntities(above, below, false, s.Movers, s.CollisionBodies)
+		damage := estimatedDropDamage(z-floor.End[2], s.SelfVelocity[2], s.Gravity)
+		if !path.Valid || path.StartSolid || path.Fraction < 1 || !floor.Valid || floor.StartSolid ||
+			floor.Fraction >= 1 || floor.Normal[2] < .7 || math.Abs(floor.End[2]+92) > 3 ||
+			!affordableDrop(s.Health, damage) || g.PlayerTouchesHazard(floor.End) ||
+			g.LaserMoveHazard(s.Self, above) || g.LaserMoveHazard(above, floor.End) {
+			return cmd, false
+		}
+		landing := floor.End
+		landing[2] += .125
+		p.jump = &jumpFlight{from: s.Self, landing: landing, frame: s.Frame, phase: 2,
+			speed: 115, drop: true, expectedDamage: damage, fact1GalleryDrop: true}
+	}
+	if !p.jump.fact1GalleryDrop {
+		return cmd, false
+	}
+	aim := p.World.Command.AimSource
+	move, active := p.jumpCommand(quake.UserCmd{Msec: cmd.Msec, Yaw: cmd.Yaw, Pitch: cmd.Pitch})
+	p.World.Command.AimSource = aim
+	return copyRouteMovement(cmd, move, s), active
+}
+
+func (p *Planner) fact1GalleryWestBridge(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "fact1" || !p.fact1GalleryPlatformRidden || p.World.Geometry == nil ||
+		p.World.Goal != "reach_level_exit" || !s.OnGround || s.Ducked || s.Health <= 0 ||
+		p.jump != nil || p.elevator != nil || x <= 1288 || x > 1370 || y < 916 || y > 970 ||
+		z < -30 || z > -21 {
+		return cmd, false
+	}
+	for _, step := range p.World.Route[:min(4, len(p.World.Route))] {
+		if step.Kind == 7 && step.ToArea == 62 {
+			// The lowered brush closes the apparent navigation gap.
+			// Verify support while crossing it at walking speed.
+			target := quake.Vec3{1284, 944, z}
+			return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, "fact1_gallery_west_bridge", 115)
+		}
+	}
+	return cmd, false
+}
+
+func (p *Planner) fact1GalleryCatwalk(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	d, route := p.World.Campaign, p.World.Route
+	if s.Map != "fact1" || !p.fact1GalleryPlatformRidden || p.World.Geometry == nil ||
+		d == nil || d.State != "disable_fact1_lasers" || p.World.Goal != "reach_level_exit" ||
+		!s.OnGround || s.Ducked || s.Health <= 0 || p.jump != nil || p.elevator != nil ||
+		x <= 403 || x > 1270 || math.Abs(y-960) > 40 || z < -26 || z > -5 || len(route) == 0 {
+		return cmd, false
+	}
+	switch route[0].ToArea {
+	case 83, 87, 88, 89, 410, 1436:
+		target := quake.Vec3{max(398, x-28), 960, z}
+		speed := 155.0
+		source := "fact1_gallery_catwalk"
+		for _, enemy := range s.Enemies {
+			if enemy.Class == "monster_berserk" && enemy.ClearShot != nil && *enemy.ClearShot &&
+				enemy.Origin[0] < x && quake.Horizontal(s.Self, enemy.Origin) < 180 &&
+				math.Abs(enemy.Origin[2]-z) <= 24 {
+				// Back along the same support before a close melee hit
+				// can knock the player sideways off the catwalk.
+				target[0] = min(1266, x+42)
+				speed = 240
+				source = "fact1_gallery_catwalk_backpedal"
+				break
+			}
+		}
+		// Keep the checked walking line while aiming independently.
+		// A sidestep here can drop the player into the lava basin.
+		return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, source, speed)
+	default:
+		return cmd, false
+	}
+}
+
 func (p *Planner) fact1LeaveDrainValve(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
 	if s.Map != "fact1" || p.World.Campaign == nil ||
-		(p.World.Campaign.State != "disable_fact1_lasers" && p.World.Campaign.State != "open_fact1_ladder") ||
+		(p.World.Campaign.State != "disable_fact1_lasers" && p.World.Campaign.State != "open_fact1_ladder" &&
+			!fact1GalleryPlatformStage(p.World.Campaign)) ||
 		p.World.Goal != "reach_level_exit" || !s.OnGround || s.Ducked || s.Health <= 0 ||
 		p.jump != nil || p.elevator != nil || !p.World.Geometry.MovementComplete() ||
 		x < 1064 || x >= 1132 || y < 1224 || y > 1260 || math.Abs(z+663.875) > 10 || len(p.World.Route) == 0 {
@@ -299,7 +620,8 @@ func (p *Planner) planFact1BridgeCrestDrop(s quake.Snapshot) bool {
 func (p *Planner) fact1LiftGalleryJump(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
 	route := p.World.Route
-	if s.Map != "fact1" || p.World.Campaign == nil || p.World.Campaign.State != "disable_fact1_lasers" ||
+	if s.Map != "fact1" || p.World.Campaign == nil ||
+		(p.World.Campaign.State != "disable_fact1_lasers" && !fact1GalleryPlatformStage(p.World.Campaign)) ||
 		p.World.Goal != "reach_level_exit" || s.Health <= 0 || p.jump != nil || p.elevator != nil ||
 		len(route) == 0 {
 		return cmd, false
@@ -365,12 +687,13 @@ func (p *Planner) fact1LiftGalleryJump(s quake.Snapshot, cmd quake.UserCmd) (qua
 func (p *Planner) fact1ClimbGalleryLadder(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
 	g := p.World.Geometry
-	if s.Map != "fact1" || p.World.Campaign == nil || p.World.Campaign.State != "disable_fact1_lasers" ||
+	if s.Map != "fact1" || p.World.Campaign == nil ||
+		(p.World.Campaign.State != "disable_fact1_lasers" && !fact1GalleryPlatformStage(p.World.Campaign)) ||
 		p.World.Goal != "reach_level_exit" || s.Health <= 0 || p.jump != nil || p.elevator != nil ||
-		x < 1178 || x > 1230 || y < 390 || y > 417 || z < -561 || z > -25 || !g.MovementComplete() {
+		x < 1178 || x > 1258 || y < 390 || y > 417 || z < -561 || z > -25 || !g.MovementComplete() {
 		return cmd, false
 	}
-	if x < 1208 {
+	if x < 1208 || x > 1230 && s.OnGround {
 		if !s.OnGround || len(p.World.Route) == 0 || p.World.Route[0].Kind != 6 {
 			return cmd, false
 		}
@@ -576,6 +899,192 @@ func (p *Planner) fact2MachineryGoal(s quake.Snapshot) (quake.Vec3, bool) {
 	return fact2MachinerySwitch, !p.fact2MachineryStopped
 }
 
+func (p *Planner) fact2EntryGoal(s quake.Snapshot, d *CampaignDecision) (quake.Vec3, bool) {
+	if os.Getenv("Q2_FACT2_ENTRY_ROUTE") != "1" || p.fact2MachineryStopped {
+		return quake.Vec3{}, false
+	}
+	for _, mover := range s.Movers {
+		if !mover.SolidKnown {
+			continue
+		}
+		if mover.Model == 122 && mover.Origin[0] > 1 {
+			p.fact2EntryLasersDisabled = true
+		}
+		for i, button := range fact2Controls {
+			translation := mover.Origin[0]*button.direction[0] + mover.Origin[1]*button.direction[1]
+			if mover.Model == button.model && translation > 1 {
+				p.fact2EntryButtons |= 1 << i
+				if button.model == 57 && p.fact2FirstMachinePressedAt == 0 {
+					p.fact2FirstMachinePressedAt = s.Frame
+				}
+			}
+		}
+	}
+	if !p.fact2EntryLasersDisabled {
+		d.State = "disable_fact2_entry_lasers"
+		return fact2EntryLaserSwitch, true
+	}
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.OnGround && x >= 574 && x < 1290 && y > -1110 && y < -630 && math.Abs(z-24.125) < 3 {
+		p.fact2EntryLiftRidden = true
+	}
+	if s.OnGround && x >= 1380 && x < 1510 && y > -1240 && y < -1140 && math.Abs(z+39.875) < 3 {
+		p.fact2EntryLiftRidden = true
+	}
+	if s.OnGround && x >= 574 && x < 1040 && y > -850 && y < -480 && math.Abs(z+167.875) < 3 &&
+		p.fact2EntryButtons&(1<<2) == 0 {
+		// The lower floor is reachable again after a fall from the
+		// catwalk. Preserve the pressed buttons and take the lift back up.
+		p.fact2EntryLiftRidden = false
+	}
+	button, ok := p.fact2PendingControl()
+	if !p.fact2EntryLiftRidden && ok && button.model == 56 &&
+		x >= 18 && x <= 608 && y >= -2710 && y <= -2628 && math.Abs(z+167.875) <= 3 {
+		// The third switch stays pressed across respawns. A player already
+		// near its conveyor can return to the west lift from here.
+		p.fact2EntryLiftRidden = true
+	}
+	if !p.fact2EntryLiftRidden && ok && button.model == 55 &&
+		x >= -1230 && x <= -440 && y >= -2640 && y <= -1420 && z >= -171 && z <= 28 {
+		p.fact2EntryLiftRidden = true
+	}
+	if !p.fact2EntryLiftRidden && ok && button.model == 58 && fact2SixthMachineLower(s.Self) {
+		p.fact2EntryLiftRidden = true
+	}
+	if !p.fact2EntryLiftRidden && ok && button.model == 49 && fact2SeventhBridgeSide(s.Self) {
+		p.fact2EntryLiftRidden = true
+	}
+	if !p.fact2EntryLiftRidden {
+		d.State = "ride_fact2_entry_lift"
+		return fact2EntryLiftDock, true
+	}
+	if !ok {
+		return quake.Vec3{}, false
+	}
+	d.State = "approach_fact2_machine"
+	switch button.model {
+	case 68, 69, 57:
+		d.State = "approach_fact2_first_machine"
+	case 38:
+		d.State = "approach_fact2_second_machine"
+	case 49:
+		if fact2SeventhBridgeSide(s.Self) {
+			return quake.Vec3{-518, -896, 88.125}, true
+		}
+	}
+	return button.stand, true
+}
+
+func (p *Planner) fact2PendingControl() (fact2Control, bool) {
+	for i, button := range fact2Controls {
+		if p.fact2EntryButtons&(1<<i) == 0 {
+			return button, true
+		}
+	}
+	return fact2Control{}, false
+}
+
+func (p *Planner) fact2RideEntryLift(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	d, g := p.World.Campaign, p.World.Geometry
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "fact2" || d == nil || g == nil || s.Health <= 0 || p.jump != nil || p.elevator != nil {
+		return cmd, false
+	}
+	if d.State == "approach_fact2_first_machine" && s.OnGround && x >= 567 && x < 814 &&
+		math.Abs(y-fact2EntryLiftDock[1]) <= 25 && math.Abs(z-24.125) < 3 {
+		// The upper catwalk is open to the lower floor on both sides.
+		// Keep the policy's aim and fire while following its supported lane.
+		target := quake.Vec3{820, -701, 24.125}
+		if move, ok := p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, "fact2_entry_lift_upper_rejoin", 220); ok {
+			return move, true
+		}
+		cmd.Forward, cmd.Side, cmd.Up = 0, 0, 0
+		p.World.Command.MoveSource = "fact2_entry_lift_upper_wait"
+		return cmd, true
+	}
+	if d.State != "ride_fact2_entry_lift" || p.World.Goal != "reach_level_exit" ||
+		x < 508 || x > 610 || math.Abs(y-fact2EntryLiftDock[1]) > 25 || z < -195 || z > 58 {
+		return cmd, false
+	}
+	if s.OnGround && x >= 574 && math.Abs(z+167.875) < 3 &&
+		(math.Abs(y-fact2EntryLiftDock[1]) > 3 || x > 582) {
+		return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, fact2EntryLiftDock, "fact2_entry_lift_align", 95)
+	}
+	for _, mover := range s.Movers {
+		if mover.Model != 119 || !mover.SolidKnown || mover.Solid != 31 || math.Abs(mover.Origin[1]-1) > 2 {
+			continue
+		}
+		above, below := s.Self, s.Self
+		above[2], below[2] = z+.25, z-4
+		floor := g.TracePlayerWithMovers(above, below, false, []quake.Mover{mover})
+		static := g.TracePlayer(above, below, false)
+		if floor.Valid && !floor.StartSolid && floor.Fraction < static.Fraction && floor.Normal[2] >= .7 {
+			if z >= 12 {
+				target := quake.Vec3{592, fact2EntryLiftDock[1], 24.125}
+				if move, ok := p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, "fact2_entry_lift_exit", 260); ok {
+					return move, true
+				}
+			} else if math.Abs(x-548) > 4 {
+				target := quake.Vec3{548, fact2EntryLiftDock[1], z}
+				if move, ok := p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, "fact2_entry_lift_center", 95); ok {
+					return move, true
+				}
+			}
+			break
+		}
+		deckZ := mover.Origin[2] - 264
+		if s.OnGround && math.Abs(z+167.875) < 3 && deckZ >= z-18 && deckZ <= z+16 {
+			target := quake.Vec3{548, fact2EntryLiftDock[1], deckZ}
+			if move, ok := p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, "fact2_entry_lift_board", 130); ok {
+				return move, true
+			}
+		}
+	}
+	cmd.Forward, cmd.Side, cmd.Up = 0, 0, 0
+	p.World.Command.MoveSource = "fact2_entry_lift_wait"
+	return cmd, true
+}
+
+func (p *Planner) fact2LeaveFirstMachine(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	d, g := p.World.Campaign, p.World.Geometry
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "fact2" || d == nil || d.State != "approach_fact2_second_machine" ||
+		g == nil || (p.World.Goal != "reach_level_exit" && p.World.Goal != "recover_health") ||
+		s.Health <= 0 || p.elevator != nil || p.jump != nil ||
+		x < 1275 || x > 1526 || y > -1160 || y < -1390 || math.Abs(z+39.875) > 4 ||
+		x < 1292 && y < -1360 && p.World.Navigation != "unreachable" {
+		return cmd, false
+	}
+	// A single machine activation raises the platform. Confirm its
+	// native position before crossing the exposed floor.
+	raised := false
+	for _, mover := range s.Movers {
+		if mover.Model == 54 && mover.SolidKnown && mover.Solid == 31 && mover.Origin == (quake.Vec3{}) {
+			raised = true
+			break
+		}
+	}
+	if raised && s.OnGround && !s.Ducked &&
+		p.fact2FirstMachinePressedAt > 0 && s.Frame-p.fact2FirstMachinePressedAt >= 24 {
+		target := quake.Vec3{1284, -1374, -39.875}
+		switch {
+		case y > -1240 && x < 1420:
+			target = quake.Vec3{1432, y, -39.875}
+		case y > -1343:
+			target = quake.Vec3{1432, -1351, -39.875}
+		case x > 1327:
+			target = quake.Vec3{1320, -1351, -39.875}
+		}
+		if move, ok := p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, "fact2_first_machine_platform", 105); ok {
+			move.Msec = 35
+			return move, true
+		}
+	}
+	cmd.Forward, cmd.Side, cmd.Up = 0, 0, 0
+	p.World.Command.MoveSource = "fact2_first_machine_wait"
+	return cmd, true
+}
+
 func (p *Planner) factoryExitButtonMove(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
 	d := p.World.Campaign
 	if d == nil || p.World.Geometry == nil || p.World.Goal != "reach_level_exit" || !s.OnGround ||
@@ -595,6 +1104,10 @@ func (p *Planner) factoryExitButtonMove(s quake.Snapshot, cmd quake.UserCmd) (qu
 		if quake.Horizontal(s.Self, fact1LadderSwitch) <= 24 && math.Abs(s.Self[2]-fact1LadderSwitch[2]) <= 4 {
 			return p.campaignTouchButtonModel(s, cmd, 25, "fact1_ladder_switch", true)
 		}
+	case s.Map == "fact1" && d.State == "call_fact1_gallery_platforms":
+		if quake.Horizontal(s.Self, fact1GalleryPlatformSwitch) <= 24 && math.Abs(s.Self[2]-fact1GalleryPlatformSwitch[2]) <= 4 {
+			return p.campaignTouchButtonModel(s, cmd, 32, "fact1_gallery_platform_switch", true)
+		}
 	case s.Map == "fact1" && d.State == "disable_fact1_lasers":
 		if quake.Horizontal(s.Self, fact1LaserSwitch) <= 24 && math.Abs(s.Self[2]-fact1LaserSwitch[2]) <= 4 {
 			return p.campaignTouchButtonModel(s, cmd, 56, "fact1_laser_switch", true)
@@ -602,6 +1115,15 @@ func (p *Planner) factoryExitButtonMove(s quake.Snapshot, cmd quake.UserCmd) (qu
 	case s.Map == "fact2" && d.State == "stop_fact2_machinery":
 		if quake.Horizontal(s.Self, fact2MachinerySwitch) <= 24 && math.Abs(s.Self[2]-fact2MachinerySwitch[2]) <= 4 {
 			return p.campaignTouchButtonModel(s, cmd, 70, "fact2_machinery_switch", false)
+		}
+	case s.Map == "fact2" && d.State == "disable_fact2_entry_lasers":
+		if quake.Distance(s.Self, fact2EntryLaserSwitch) <= 24 {
+			return p.campaignTouchButtonModel(s, cmd, 122, "fact2_entry_laser_switch", true)
+		}
+	case s.Map == "fact2" && (d.State == "approach_fact2_first_machine" ||
+		d.State == "approach_fact2_second_machine" || d.State == "approach_fact2_machine"):
+		if button, ok := p.fact2PendingControl(); ok && quake.Distance(s.Self, button.stand) <= 24 {
+			return p.campaignTouchButtonModel(s, cmd, button.model, "fact2_machine_button", true)
 		}
 	case s.Map == "fact1" && d.State == "approach_fact1_power_exit":
 		if quake.Horizontal(s.Self, fact1PowerExitStand) <= 32 && math.Abs(s.Self[2]-fact1PowerExitStand[2]) <= 4 {

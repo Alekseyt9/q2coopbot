@@ -93,6 +93,41 @@ func (p *Planner) ware1ClearWestButtonCorner(s quake.Snapshot, cmd quake.UserCmd
 	return worldMove(cmd, s, -1, 0, 115, true)
 }
 
+func (p *Planner) ware1CallLiftCorridor(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if !p.ware1CubeRequired(s) || p.World.Geometry == nil || p.World.Goal != "reach_level_exit" ||
+		p.jump != nil || (p.elevator != nil && p.elevator.model != 85) || !s.OnGround || s.Health <= 0 ||
+		x < -609 || x > -465 || y < -424 || y > -336 || math.Abs(z+103.875) > 2 {
+		return cmd, false
+	}
+	for _, mover := range s.Movers {
+		if mover.Model != 85 || !mover.SolidKnown || mover.Solid != 31 || mover.Origin != (quake.Vec3{}) {
+			continue
+		}
+		for _, wp := range p.World.Route {
+			if wp.Model != 85 || wp.ElevatorPhase != "board" {
+				continue
+			}
+			if x <= -585 {
+				if p.requestWarehouseLift(s, mover) {
+					cmd.Forward, cmd.Side, cmd.Up = 0, 0, 0
+					p.World.Command.MoveSource = "ware1_lift_call_button"
+					return cmd, true
+				}
+				return cmd, false
+			}
+			// At its upper stop the lift blocks the direct westward
+			// AAS approach. The north side has a supported corridor.
+			target := quake.Vec3{-596, -344, -103.875}
+			if x >= -480 && math.Abs(y-target[1]) > 2 {
+				target[0] = -476
+			}
+			return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, "ware1_lift_call_corridor", 90)
+		}
+	}
+	return cmd, false
+}
+
 func (p *Planner) requestWarehouseLift(s quake.Snapshot, platform quake.Mover) bool {
 	buttonModel := 0
 	switch {
@@ -226,6 +261,9 @@ type ware1CubeProgress struct {
 	storageHoistsStarted   bool
 	storageHoistExited     bool
 	reentering             bool
+	cargoTrainKnown        bool
+	cargoTrainOrigin       quake.Vec3
+	cargoTrainSeenAt       int
 }
 
 var ware1FloorDoorApproach = quake.Vec3{-624, -1530, -231.875}
@@ -1302,6 +1340,24 @@ func (p *Planner) ware1LowerDoorHop(s quake.Snapshot, cmd quake.UserCmd) (quake.
 	return p.jumpCommand(cmd)
 }
 
+func (p *Planner) ware1ShaftCombatMove(cmd quake.UserCmd) quake.UserCmd {
+	s := p.World.Snapshot
+	aim := p.World.Command.AimSource
+	movement := quake.UserCmd{Msec: cmd.Msec, Yaw: cmd.Yaw, Pitch: cmd.Pitch}
+	var move quake.UserCmd
+	var active bool
+	if p.jump == nil {
+		move, active = p.ware1ShaftHop(s, movement)
+	} else if p.jump.ware1Shaft && p.World.Command.MoveSource != "gap_jump" {
+		move, active = p.jumpCommand(movement)
+	}
+	if !active {
+		return cmd
+	}
+	p.World.Command.AimSource = aim
+	return copyRouteMovement(cmd, move, s)
+}
+
 func (p *Planner) ware1ShaftHop(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
 	g := p.World.Geometry
 	if !ware1CubeTrial(s) || g == nil || p.World.Goal != "reach_level_exit" || !s.OnGround ||
@@ -1309,10 +1365,33 @@ func (p *Planner) ware1ShaftHop(s quake.Snapshot, cmd quake.UserCmd) (quake.User
 		return cmd, false
 	}
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
-	if x > -250 && x < -138 && y >= -2212 && y <= -2154 && math.Abs(z+199.875) <= 2 {
+	if x > -538 && x < -278 && y >= -2184 && y <= -2154 && math.Abs(z+199.875) <= 2 {
+		for _, wp := range p.World.Route {
+			if wp.Kind == 7 && wp.ToArea == 3086 {
+				// South of this narrow strip the hull hits the wall.
+				// North of it the floor drops into the crusher.
+				lane := quake.Vec3{x, -2164, -199.875}
+				if math.Abs(y-lane[1]) <= 2 {
+					lane[0] = max(-561, x-24)
+				}
+				return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, lane, "ware1_shaft_south_bank", 125)
+			}
+		}
+	}
+	if x > -282 && x < -138 && y >= -2212 && y <= -2154 && math.Abs(z+199.875) <= 2 {
 		for _, wp := range p.World.Route {
 			if wp.ToArea == 3003 {
-				return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, quake.Vec3{-276, -2182, -199.875}, "ware1_shaft_south_bank", 125)
+				bank := quake.Vec3{-281, -2164, -199.875}
+				if quake.Horizontal(s.Self, bank) <= 5 {
+					p.routeKnown = false
+					cmd.Forward, cmd.Side, cmd.Up = 0, 0, 0
+					p.World.Command.MoveSource = "ware1_shaft_south_bank"
+					return cmd, true
+				}
+				if y > -2168 || x < -260 {
+					return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, bank, "ware1_shaft_south_bank", 100)
+				}
+				return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, quake.Vec3{-270, -2182, -199.875}, "ware1_shaft_south_bank", 125)
 			}
 		}
 	}
@@ -1324,6 +1403,7 @@ func (p *Planner) ware1ShaftHop(s quake.Snapshot, cmd quake.UserCmd) (quake.User
 	}{
 		{3086, quake.Vec3{-561, -2160, -199.875}, quake.Vec3{-561, -2096, -215.875}},
 		{3095, quake.Vec3{-561, -1994, -215.875}, quake.Vec3{-561, -1934, -231.875}},
+		{3095, quake.Vec3{-711, -1994, -215.875}, quake.Vec3{-711, -1934, -231.875}},
 	} {
 		distance := quake.Horizontal(s.Self, crossing.takeoff)
 		if distance > 30 || math.Abs(s.Self[2]-crossing.takeoff[2]) > 2 {
@@ -1352,7 +1432,7 @@ func (p *Planner) ware1ShaftHop(s quake.Snapshot, cmd quake.UserCmd) (quake.User
 				return cmd, true
 			}
 			p.jump = &jumpFlight{from: s.Self, landing: landing, frame: s.Frame, phase: 2,
-				speed: quake.Horizontal(s.Self, landing) / .55, motionMsec: 25, steerVelocity: true}
+				speed: quake.Horizontal(s.Self, landing) / .55, motionMsec: 25, steerVelocity: true, ware1Shaft: true}
 			return p.jumpCommand(cmd)
 		}
 	}

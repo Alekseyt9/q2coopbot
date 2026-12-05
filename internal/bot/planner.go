@@ -44,154 +44,163 @@ type World struct {
 	Updated           time.Time          `json:"updated"`
 }
 type Planner struct {
-	cornerDetourRetry         int
-	cover                     *coverCycle
-	coverRetry                int
-	circleTarget              int
-	circleDirection           float64
-	exitPreparation           *ExitPreparation
-	campaignMap               string
-	campaignDestination       string
-	campaignTransition        string
-	campaignFinalBoss         campaignFinalBoss
-	boss2Cover                *boss2CoverRun
-	boss2CoverRetry           int
-	boss2RailDodge            boss2RailDodge
-	boss2RiderUntil           int
-	boss2RiderSeen            bool
-	Campaign                  bool
-	CampaignNextMap           string
-	CampaignLeader            bool
-	CampaignRoute             []string
-	CampaignUnitMaps          []string
-	campaignRouteIndex        int
-	campaignDependency        *CampaignDependency
-	ware1Cubes                ware1CubeProgress
-	bunk1Warehouse            bunk1WarehouseProgress
-	ware2Power                ware2PowerProgress
-	jail1Turbine              jail1TurbineProgress
-	jail1Gate                 jail1GateProgress
-	mintroStairsClimbed       bool
-	mine2Switches             [2]bool
-	boss1Switches             [2]bool
-	boss1UpperSwitches        [4]bool
-	mine2LiftExited           bool
-	mine3BridgeLowered        bool
-	fact2MachineryStopped     bool
-	fact1LasersDisabled       bool
-	fact1PipeOpened           bool
-	fact1PipeDescended        bool
-	fact1LavaBridgeCalledAt   int
-	fact1LavaBridgeCrossed    bool
-	fact1LavaDrained          bool
-	fact1LadderOpened         bool
-	fact1BridgeAlignedAt      int
-	fact1BridgeSawUnaligned   bool
-	fact1PipeSubmergedAt      int
-	mine1OperationsStarted    bool
-	bunk1AvoidLift            bool
-	bunk1ExplosiveCleared     bool
-	bunk1ForcefieldCleared    bool
-	bunk1ForcefieldCrossed    bool
-	bunk1ForcefieldEgressed   bool
-	bunk1CrateRoomReached     bool
-	bunk1CrateLiftOpened      bool
-	bunk1DescentDoorOpened    bool
-	bunk1DescentLanded        bool
-	bunk1LavaBridgeCrossed    bool
-	bunk1PoolButtonPressed    bool
-	bunk1PoolSubmergedAt      int
-	bunk1PoolLiftLanded       bool
-	testCampaignGoals         []quake.Vec3
-	testCampaignGoalIndex     int
-	campaignOpenedDoors       map[int]quake.Mover
-	campaignUnitTrip          *CampaignUnitTrip
-	campaignDependencyRetry   int
-	campaignAssetRoot         string
-	campaignExitOverride      int
-	campaignExitBlock         *CampaignDependency
-	grenadeThrow              *grenadeThrow
-	grenadeRequestFrame       int
-	grenadeRequestMap         string
-	TestDisableHandGrenade    bool
-	testDoorPassSpeed         float64
-	doorPrevious              quake.Snapshot
-	TestDisableProjectileLead bool
-	railAim                   railAim
-	enemyMotion               map[int]enemyMotion
-	shotTeammateMotion        shotTeammateMotion
-	urgentRetreat             urgentRetreat
-	cornerEscape              *cornerEscape
-	cornerUrgency             urgentRetreat
-	resources                 map[int]*ResourceMemory
-	healthStarted             int
-	pickup                    *pickupTask
-	pickupBanned              map[quake.Vec3]int
-	pickupNext                int
-	healthActive              bool
-	healthTarget, healthLast  quake.Vec3
-	healthAt                  int
-	healthBanned              map[quake.Vec3]healthRetry
-	deathFrame                int
-	jump                      *jumpFlight
-	TestDisableProbe          bool
-	testSetupHold             bool
-	testCombatOnly            bool
-	TestDisableSearch         bool
-	Nav                       *quake.Navigator
-	AASDir                    string
-	GameClock                 bool
-	TestNoAAS                 bool
-	TestNoBSP                 bool
-	TestPartialBSP            bool
-	TestHideDoor53            bool
-	button                    *buttonTask
-	buttonCooldown            int
-	buttonEffects             map[buttonEffectKey]*ButtonEffect
-	World                     World
-	lastSelf                  quake.Vec3
-	lastProgress              time.Time
-	routeAt                   time.Time
-	target                    quake.Vec3
-	route                     []quake.Waypoint
-	routeIndex                int
-	routeKnown                bool
-	routeOK                   bool
-	lastObserved              quake.Vec3
-	observed                  bool
-	detourUntil               time.Time
-	detourSide                int16
-	failures                  int
-	goalPoint                 quake.Vec3
-	hasGoal                   bool
-	decision                  *StrategyDecision
-	tactic                    *TacticalDecision
-	elevator                  *elevatorRide
-	bridgeLink                *bridgeLink
-	probeTarget               *quake.Vec3
-	searchAttempt             *SearchAttempt
-	probeAttempted            bool
-	probeProgressFrame        int
-	probeLastSelf             quake.Vec3
-	lastSeenSelf              quake.Vec3
-	lastSeenSelfKnown         bool
-	searchApproachStarted     bool
-	longSearch                bool
-	teammateSoundCue          *TeammateSoundCue
-	teammateEvidence          *TeammateEvidence
-	respawnRegroup            *respawnRegroup
-	deathPoint                *quake.Vec3
-	machinegunBurst           machinegunBurst
-	laserEvidence             map[quake.Vec3]*laserMemory
-	base3KeyGunnerID          int
-	cornerHistory             []quake.Vec3
-	cornerEscapeTarget        quake.Vec3
-	cornerEscapeStart         quake.Vec3
-	cornerEscapeUntil         int
-	cornerDetour              []quake.Vec3
-	cornerDetourGoal          quake.Vec3
-	cornerDetourUntil         int
-	cornerDetourRoute         []quake.Waypoint
+	cornerDetourRetry           int
+	cover                       *coverCycle
+	coverRetry                  int
+	circleTarget                int
+	circleDirection             float64
+	exitPreparation             *ExitPreparation
+	campaignMap                 string
+	campaignDestination         string
+	campaignTransition          string
+	campaignFinalBoss           campaignFinalBoss
+	boss2Cover                  *boss2CoverRun
+	boss2CoverRetry             int
+	boss2RailDodge              boss2RailDodge
+	boss2RiderUntil             int
+	boss2RiderSeen              bool
+	Campaign                    bool
+	CampaignNextMap             string
+	CampaignLeader              bool
+	CampaignRoute               []string
+	CampaignUnitMaps            []string
+	campaignRouteIndex          int
+	campaignDependency          *CampaignDependency
+	ware1Cubes                  ware1CubeProgress
+	bunk1Warehouse              bunk1WarehouseProgress
+	ware2Power                  ware2PowerProgress
+	jail1Turbine                jail1TurbineProgress
+	jail1Gate                   jail1GateProgress
+	mintroStairsClimbed         bool
+	mine2Switches               [2]bool
+	boss1Switches               [2]bool
+	boss1UpperSwitches          [4]bool
+	mine2LiftExited             bool
+	cool1Pumps                  [2]bool
+	mine3BridgeLowered          bool
+	fact2MachineryStopped       bool
+	fact2EntryLasersDisabled    bool
+	fact2EntryLiftRidden        bool
+	fact2EntryButtons           uint16
+	fact2FirstMachinePressedAt  int
+	fact1LasersDisabled         bool
+	fact1PipeOpened             bool
+	fact1PipeDescended          bool
+	fact1LavaBridgeCalledAt     int
+	fact1LavaBridgeCrossed      bool
+	fact1LavaDrained            bool
+	fact1LadderOpened           bool
+	fact1GalleryPlatformsCalled bool
+	fact1GalleryPlatformRidden  bool
+	fact1ExitBridgeApproached   bool
+	fact1ExitVatCrossed         bool
+	fact1BridgeAlignedAt        int
+	fact1BridgeSawUnaligned     bool
+	fact1PipeSubmergedAt        int
+	mine1OperationsStarted      bool
+	bunk1AvoidLift              bool
+	bunk1ExplosiveCleared       bool
+	bunk1ForcefieldCleared      bool
+	bunk1ForcefieldCrossed      bool
+	bunk1ForcefieldEgressed     bool
+	bunk1CrateRoomReached       bool
+	bunk1CrateLiftOpened        bool
+	bunk1DescentDoorOpened      bool
+	bunk1DescentLanded          bool
+	bunk1LavaBridgeCrossed      bool
+	bunk1PoolButtonPressed      bool
+	bunk1PoolSubmergedAt        int
+	bunk1PoolLiftLanded         bool
+	testCampaignGoals           []quake.Vec3
+	testCampaignGoalIndex       int
+	campaignOpenedDoors         map[int]quake.Mover
+	campaignUnitTrip            *CampaignUnitTrip
+	campaignDependencyRetry     int
+	campaignAssetRoot           string
+	campaignExitOverride        int
+	campaignExitBlock           *CampaignDependency
+	grenadeThrow                *grenadeThrow
+	grenadeRequestFrame         int
+	grenadeRequestMap           string
+	TestDisableHandGrenade      bool
+	testDoorPassSpeed           float64
+	doorPrevious                quake.Snapshot
+	TestDisableProjectileLead   bool
+	railAim                     railAim
+	enemyMotion                 map[int]enemyMotion
+	shotTeammateMotion          shotTeammateMotion
+	urgentRetreat               urgentRetreat
+	cornerEscape                *cornerEscape
+	cornerUrgency               urgentRetreat
+	resources                   map[int]*ResourceMemory
+	healthStarted               int
+	pickup                      *pickupTask
+	pickupBanned                map[quake.Vec3]int
+	pickupNext                  int
+	healthActive                bool
+	healthTarget, healthLast    quake.Vec3
+	healthAt                    int
+	healthBanned                map[quake.Vec3]healthRetry
+	deathFrame                  int
+	jump                        *jumpFlight
+	TestDisableProbe            bool
+	testSetupHold               bool
+	testCombatOnly              bool
+	TestDisableSearch           bool
+	Nav                         *quake.Navigator
+	AASDir                      string
+	GameClock                   bool
+	TestNoAAS                   bool
+	TestNoBSP                   bool
+	TestPartialBSP              bool
+	TestHideDoor53              bool
+	button                      *buttonTask
+	buttonCooldown              int
+	buttonEffects               map[buttonEffectKey]*ButtonEffect
+	World                       World
+	lastSelf                    quake.Vec3
+	lastProgress                time.Time
+	routeAt                     time.Time
+	target                      quake.Vec3
+	route                       []quake.Waypoint
+	routeIndex                  int
+	routeKnown                  bool
+	routeOK                     bool
+	lastObserved                quake.Vec3
+	observed                    bool
+	detourUntil                 time.Time
+	detourSide                  int16
+	failures                    int
+	goalPoint                   quake.Vec3
+	hasGoal                     bool
+	decision                    *StrategyDecision
+	tactic                      *TacticalDecision
+	elevator                    *elevatorRide
+	bridgeLink                  *bridgeLink
+	probeTarget                 *quake.Vec3
+	searchAttempt               *SearchAttempt
+	probeAttempted              bool
+	probeProgressFrame          int
+	probeLastSelf               quake.Vec3
+	lastSeenSelf                quake.Vec3
+	lastSeenSelfKnown           bool
+	searchApproachStarted       bool
+	longSearch                  bool
+	teammateSoundCue            *TeammateSoundCue
+	teammateEvidence            *TeammateEvidence
+	respawnRegroup              *respawnRegroup
+	deathPoint                  *quake.Vec3
+	machinegunBurst             machinegunBurst
+	laserEvidence               map[quake.Vec3]*laserMemory
+	base3KeyGunnerID            int
+	cornerHistory               []quake.Vec3
+	cornerEscapeTarget          quake.Vec3
+	cornerEscapeStart           quake.Vec3
+	cornerEscapeUntil           int
+	cornerDetour                []quake.Vec3
+	cornerDetourGoal            quake.Vec3
+	cornerDetourUntil           int
+	cornerDetourRoute           []quake.Waypoint
 }
 
 // setTestGroundEdgeGoal bypasses route selection only for the live edge fixture.
@@ -305,8 +314,13 @@ func (p *Planner) setMap(name, root string) {
 	p.boss1Switches = [2]bool{}
 	p.boss1UpperSwitches = [4]bool{}
 	p.mine2LiftExited = false
+	p.cool1Pumps = [2]bool{}
 	p.mine3BridgeLowered = false
 	p.fact2MachineryStopped = false
+	p.fact2EntryLasersDisabled = false
+	p.fact2EntryLiftRidden = false
+	p.fact2EntryButtons = 0
+	p.fact2FirstMachinePressedAt = 0
 	p.fact1LasersDisabled = false
 	p.fact1PipeOpened = false
 	p.fact1PipeDescended = false
@@ -314,6 +328,10 @@ func (p *Planner) setMap(name, root string) {
 	p.fact1LavaBridgeCrossed = false
 	p.fact1LavaDrained = false
 	p.fact1LadderOpened = false
+	p.fact1GalleryPlatformsCalled = false
+	p.fact1GalleryPlatformRidden = false
+	p.fact1ExitBridgeApproached = false
+	p.fact1ExitVatCrossed = false
 	p.fact1BridgeAlignedAt = 0
 	p.fact1BridgeSawUnaligned = false
 	p.fact1PipeSubmergedAt = 0
@@ -474,6 +492,10 @@ func (p *Planner) update(s quake.Snapshot, root string) {
 		p.routeKnown = false
 	}
 	if previous.Frame > 0 && previous.Health <= 0 && s.Health > 0 {
+		p.fact2EntryLiftRidden = false
+		p.fact1GalleryPlatformRidden = false
+		p.fact1ExitBridgeApproached = false
+		p.fact1ExitVatCrossed = false
 		p.mintroStairsClimbed = false
 		p.mine2LiftExited = false
 		if s.Map == "fact1" && !p.fact1LasersDisabled && s.Self[2] > -255 && s.Self[1] < 680 {
@@ -928,10 +950,16 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	if move, active := p.power1StairMove(s, cmd); active {
 		return move
 	}
+	if move, active := p.power1RedKeyGateApproach(s, cmd); active {
+		return move
+	}
 	if move, active := p.power2CoolingStairMove(s, cmd); active {
 		return move
 	}
 	if move, active := p.bunk1ReturnLiftCommand(s, cmd); active {
+		return move
+	}
+	if move, active := p.bunk1PitShelfDescent(s, cmd); active {
 		return move
 	}
 	if move, active := p.bunk1MainLiftRejoin(s, cmd, false); active {
@@ -1284,6 +1312,39 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	if move, ok := p.factoryExitButtonMove(s, cmd); ok {
 		return move
 	}
+	if move, ok := p.fact2RideEntryLift(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.fact2LeaveFirstMachine(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.fact2CrossConveyor(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.fact1ReturnWalkway(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.fact1CrossUpperLaserDeck(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.fact1CrossExitVat(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.fact1LowerGalleryRejoin(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.fact1GalleryPlatformRide(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.fact1GalleryShelfDrop(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.fact1GalleryWestBridge(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.fact1GalleryCatwalk(s, cmd); ok {
+		return move
+	}
 	if move, ok := p.fact1EnterPipe(s, cmd); ok {
 		return move
 	}
@@ -1300,6 +1361,9 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 		return move
 	}
 	if move, ok := p.ware1LeaveShortcutLift(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.ware1CallLiftCorridor(s, cmd); ok {
 		return move
 	}
 	if move, ok := p.ware1FuseRampFoot(s, cmd); ok {
@@ -1351,6 +1415,9 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 		return move
 	}
 	if move, ok := p.ware1StorageHoistStair(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.ware1StorageStairDescent(s, cmd); ok {
 		return move
 	}
 	if move, ok := p.ware1StorageLowerLift(s, cmd, false); ok {

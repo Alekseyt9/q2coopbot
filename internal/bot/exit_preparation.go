@@ -79,6 +79,11 @@ func (p *Planner) exitHealthAllowed(s quake.Snapshot, item quake.Object, fromMem
 }
 
 func (p *Planner) exitPickupAllowed(s quake.Snapshot, item quake.Object, at quake.Vec3, cost float64, fromMemory bool) bool {
+	if p.fact1ReturningAcrossLaserDeck(s) {
+		// Keep nearby pickups along the return corridor. A longer trip
+		// toward the north stairs reverses the crossing.
+		return !fromMemory && at[1] <= s.Self[1]+16 && cost <= 96
+	}
 	if !p.nearCampaignExit(s) || p.exitPreparation == nil {
 		return true
 	}

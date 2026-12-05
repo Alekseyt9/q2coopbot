@@ -312,6 +312,12 @@ func (p *Planner) campaignGoal(s quake.Snapshot) (quake.Vec3, bool) {
 			return goal, true
 		}
 	}
+	if !unitTravel && s.Map == "cool1" && destination == "power2" {
+		if goal, state, ok := p.cool1PumpGoal(s); ok {
+			d.State = state
+			return goal, true
+		}
+	}
 	if !unitTravel && s.Map == "base3" && destination == "base2" {
 		if dependency := p.base3KeyButtonDependency(s); dependency != nil {
 			p.campaignDependency = dependency
@@ -400,11 +406,18 @@ func (p *Planner) campaignGoal(s quake.Snapshot) (quake.Vec3, bool) {
 	}
 	if !unitTravel && s.Map == "fact2" && destination == "fact1" {
 		if goal, ok := p.fact2MachineryGoal(s); ok {
+			if entry, pending := p.fact2EntryGoal(s, d); pending {
+				return entry, true
+			}
 			d.State = "stop_fact2_machinery"
 			return goal, true
 		}
 	}
 	if !unitTravel && s.Map == "fact1" && destination == "fact2" && p.fact1LaserSwitchPending(s) {
+		if fact1UseUpperLaserApproach(s) {
+			d.State = "disable_fact1_lasers"
+			return fact1LaserSwitch, true
+		}
 		if p.fact1PipeSwitchPending(s) {
 			d.State = "open_fact1_pipe"
 			return fact1PipeSwitch, true
@@ -429,12 +442,30 @@ func (p *Planner) campaignGoal(s quake.Snapshot) (quake.Vec3, bool) {
 			d.State = "open_fact1_ladder"
 			return fact1LadderSwitch, true
 		}
+		if p.fact1GalleryPlatformSwitchPending(s) {
+			d.State = "call_fact1_gallery_platforms"
+			return fact1GalleryPlatformSwitch, true
+		}
+		if p.fact1GalleryPlatformRidePending(s) {
+			d.State = "ride_fact1_gallery_platform"
+			return fact1GalleryPlatformDock, true
+		}
 		d.State = "disable_fact1_lasers"
 		return fact1LaserSwitch, true
 	}
 	if !unitTravel && s.Map == "fact1" && destination == "power1" && selected.Model == 85 {
 		d.State = "approach_fact1_power_exit"
 		return fact1PowerExitStand, true
+	}
+	if !unitTravel && s.Map == "fact1" && destination == "fact2" {
+		if p.fact1ExitBridgeApproachPending(s) {
+			d.State = "approach_fact1_exit_bridge"
+			return fact1ExitBridgeDock, true
+		}
+		if goal, ok := p.fact1ExitVatGoal(s); ok {
+			d.State = "cross_fact1_exit_vat"
+			return goal, true
+		}
 	}
 	if !unitTravel && s.Map == "boss1" && destination == "boss2" {
 		if goal, ok := p.boss1HangarGoal(s, d); ok {

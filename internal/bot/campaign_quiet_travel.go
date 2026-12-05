@@ -136,6 +136,17 @@ func campaignOcclusionTravel(w World) bool {
 		return w.Campaign.State == "approach_fact1_power_exit" ||
 			w.Campaign.Exit != nil && w.Campaign.Exit.Destination == "fact2"
 	}
+	if s.Map == "cool1" {
+		return w.Campaign.State == "start_cool1_pump" || w.Campaign.State == "open_cool1_pump_gate"
+	}
+	if s.Map == "power1" {
+		x, y, z := s.Self[0], s.Self[1], s.Self[2]
+		// Give the planner the reactor descent and elevator between fights.
+		return w.Campaign.State == "approach_exit" && w.Campaign.Exit != nil &&
+			w.Campaign.Exit.Destination == "power2$power1" &&
+			(z <= -480 || x >= 18 && x <= 115 && y >= 1318 && y <= 1410 && z >= -105 && z <= -85 ||
+				x >= -5 && x <= 196 && y >= 1850 && y <= 2520 && z >= 86 && z <= 90)
+	}
 	if s.Map != "base2" || w.Campaign.Exit == nil {
 		return false
 	}

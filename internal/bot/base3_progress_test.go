@@ -232,6 +232,13 @@ func TestBase3CampaignUsesBlueKeyBeforeExit(t *testing.T) {
 	if !ok || move.Forward != 0 || move.Side >= 0 || move.Up >= 0 || move.Buttons != cmd.Buttons || p.routeKnown {
 		t.Fatalf("expected a checked crouch movement back into the exit route, got %+v and %t", move, ok)
 	}
+	s.Self = quake.Vec3{2159.875, 614, -447.875}
+	p.World.Snapshot, p.World.Navigation = s, "ready"
+	p.World.Route = []quake.Waypoint{{Position: quake.Vec3{2148, 613, -463.875}, Kind: 2, ToArea: 923}}
+	move, ok = p.rejoinBase3ExitLedge(s, cmd)
+	if !ok || move.Side >= 0 || move.Up >= 0 || move.Buttons != cmd.Buttons {
+		t.Fatalf("expected to stay crouched until clear of the ledge, got %+v and %t", move, ok)
+	}
 	s.Self = quake.Vec3{863.875, 25.375, -423.875}
 	s.PMFlags, s.Ducked = 4, false
 	s.Movers = []quake.Mover{{Model: 16, Solid: 31, SolidKnown: true}}

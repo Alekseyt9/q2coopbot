@@ -333,3 +333,30 @@ func TestWare1ShaftUsesTwoSupportedCrossings(t *testing.T) {
 		}
 	}
 }
+
+func TestWare1ShaftWestEdgeJump(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/ware1.aas"); os.IsNotExist(err) {
+		t.Skip("requires ware1 BSP/AAS")
+	}
+	t.Setenv("Q2_WARE1_POWER_CUBE_ROUTE", "1")
+	g, err := quake.LoadMap(root, "ware1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "ware1", Self: quake.Vec3{-711, -1994, -215.875}, OnGround: true, Health: 52, Frame: 5778}
+	p := Planner{World: World{Geometry: &g, Goal: "reach_level_exit", Snapshot: s, Route: []quake.Waypoint{
+		{Position: quake.Vec3{-711, -1977, -216}, Kind: 7, ToArea: 3095},
+		{Position: quake.Vec3{-711, -1943, -232}, Kind: 7, ToArea: 3095},
+	}}}
+	p.World.Command.AimSource = "policy"
+	fire := quake.UserCmd{Msec: 100, Yaw: -8192, Pitch: 512, Buttons: 1}
+	move := p.ware1ShaftCombatMove(fire)
+	want := quake.Vec3{-711, -1934, -231.875}
+	if move.Up != 200 || move.Msec != 25 || p.jump == nil || p.jump.landing != want {
+		t.Fatalf("wanted a checked jump to %v, got %+v", want, move)
+	}
+	if move.Yaw != fire.Yaw || move.Pitch != fire.Pitch || move.Buttons != fire.Buttons || p.World.Command.AimSource != "policy" {
+		t.Fatalf("the jump changed the combat aim or shot: %+v", move)
+	}
+}

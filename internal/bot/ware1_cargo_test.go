@@ -8,6 +8,60 @@ import (
 	"q2coopbot/internal/quake"
 )
 
+func TestWare1StorageStairDescentUsesSupportedTread(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/ware1.aas"); os.IsNotExist(err) {
+		t.Skip("requires ware1 BSP/AAS")
+	}
+	t.Setenv("Q2_WARE1_POWER_CUBE_ROUTE", "1")
+	g, err := quake.LoadMap(root, "ware1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "ware1", Self: quake.Vec3{629, -1083.125, -103.875}, OnGround: true, Health: 99}
+	p := Planner{World: World{Geometry: &g, Goal: "reach_level_exit", Route: []quake.Waypoint{
+		{Position: quake.Vec3{640, -1072.9, -104}, Kind: 2, ToArea: 2218},
+	}}, ware1Cubes: ware1CubeProgress{thirdCubePicked: true}}
+	move, ok := p.ware1StorageStairDescent(s, quake.UserCmd{Msec: 100})
+	if !ok || move.Side >= 0 || move.Up != 0 {
+		t.Fatalf("wanted a supported northward step, got %+v", move)
+	}
+}
+
+func TestWare1CargoRecallsStoppedTrainWithClosedGate(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/ware1.aas"); os.IsNotExist(err) {
+		t.Skip("requires ware1 BSP/AAS")
+	}
+	g, err := quake.LoadMap(root, "ware1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := quake.LoadAAS(root + "/maps/ware1.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "ware1", Frame: 100, Self: quake.Vec3{-968, -1410.125, -167.875}, OnGround: true,
+		Movers: []quake.Mover{
+			{Model: 67, Origin: quake.Vec3{137, 145, 5}, Solid: 31, SolidKnown: true},
+			{Model: 69, Solid: 31, SolidKnown: true},
+		}}
+	p := Planner{Nav: n, World: World{Geometry: &g}, ware1Cubes: ware1CubeProgress{fusePicked: true}}
+	if d := p.ware1CargoDependency(s); d != nil {
+		t.Fatal("wanted a dwell before recalling the train")
+	}
+	s.Frame += 46
+	if d := p.ware1CargoDependency(s); d == nil || d.DoorModel != 67 || d.Activation.Trigger.Model != 66 ||
+		d.initial != s.Movers[0].Origin {
+		t.Fatalf("wanted to use the train button from the stopped position, got %+v", d)
+	}
+	s.Frame += 46
+	s.Movers[1].Origin[2] = 100
+	if d := p.ware1CargoDependency(s); d != nil {
+		t.Fatal("recalled the train while the gate was open")
+	}
+}
+
 func TestWare1TrackLipRejoinsUpperRoute(t *testing.T) {
 	const root = "../../workspace/runtime/q2go/baseq2"
 	aas := root + "/maps/ware1.aas"

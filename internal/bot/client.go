@@ -1102,8 +1102,12 @@ func (c *Client) run(ctx context.Context) error {
 			}
 			if c.framePaced {
 				jump := c.planner.jump
-				shortJumpStep := jump != nil && (jump.phase == 2 && jump.motionMsec != 0 || jump.phase == 1 && jump.preciseTakeoff)
-				if safetyStop || !shortJumpStep || c.planner.World.Command.MoveSource != "gap_jump" {
+				moveSource := c.planner.World.Command.MoveSource
+				shortJumpStep := jump != nil && (moveSource == "gap_jump" || jump.factoryCrossing != "" && moveSource == jump.factoryCrossing) &&
+					(jump.phase == 2 && jump.motionMsec != 0 || jump.phase == 1 && jump.preciseTakeoff)
+				shortPlatformStep := moveSource == "fact2_first_machine_platform" || moveSource == "fact2_seventh_bridge_runup" ||
+					moveSource == "fact1_return_platform_position"
+				if safetyStop || !shortJumpStep && !shortPlatformStep {
 					cmd.Msec = 100
 				}
 				if safetyStop {
@@ -1243,6 +1247,9 @@ func (c *Client) run(ctx context.Context) error {
 						cmd = move
 					}
 					if directCombat {
+						if move, ok := c.planner.ware1CallLiftCorridor(c.planner.World.Snapshot, cmd); ok {
+							cmd = move
+						}
 						if move, ok := c.planner.ware1FloorDoorCombatMove(c.planner.World.Snapshot, cmd); ok {
 							cmd = move
 						}
@@ -1309,6 +1316,9 @@ func (c *Client) run(ctx context.Context) error {
 							cmd = move
 						}
 						cmd = c.planner.bunk1CrateLaneBrake(c.planner.World.Snapshot, cmd)
+						if move, ok := c.planner.bunk1PitShelfDescent(c.planner.World.Snapshot, cmd); ok {
+							cmd = move
+						}
 						if move, ok := c.planner.bunk1MainLiftLowerApproach(c.planner.World.Snapshot, cmd, true); ok {
 							cmd = move
 						}
@@ -1456,18 +1466,36 @@ func (c *Client) run(ctx context.Context) error {
 				if move, ok := c.planner.power2RejoinCoolingRoute(c.planner.World.Snapshot, cmd); ok {
 					cmd = move
 				}
+				if move, ok := c.planner.power2CoolingGalleryMove(c.planner.World.Snapshot, cmd); ok {
+					cmd = move
+				}
+				if move, ok := c.planner.power2CoolingExitRamp(c.planner.World.Snapshot, cmd); ok {
+					cmd = move
+				}
+				if move, ok := c.planner.cool1PumpMove(c.planner.World.Snapshot, cmd); ok {
+					cmd = move
+				}
 				cmd = c.planner.power1RedKeyContact(c.planner.World.Snapshot, cmd)
+				if move, ok := c.planner.power1RedKeyGateApproach(c.planner.World.Snapshot, cmd); ok {
+					cmd = move
+				}
 				if move, ok := c.planner.power1RejoinRedKeyRoute(c.planner.World.Snapshot, cmd); ok {
 					cmd = move
 				}
-				if move, ok := c.planner.power1ExitGalleryMove(c.planner.World.Snapshot, cmd); ok {
+				if move, ok := c.planner.power1ReactorLiftExit(c.planner.World.Snapshot, cmd); ok {
+					cmd = move
+				} else if move, ok := c.planner.power1ExitGalleryMove(c.planner.World.Snapshot, cmd); ok {
 					cmd = move
 				}
+				cmd = c.planner.brakePower1ReactorShaft(cmd)
 				if move, ok := c.planner.bunk1LeaveDisconnectedRamp(c.planner.World.Snapshot, cmd); ok {
 					cmd = move
 				}
 				if move, ok := c.planner.jail1CanalSwim(c.planner.World.Snapshot, cmd); ok {
 					cmd = move
+				}
+				if directCombat && ware1CubeTrial(c.planner.World.Snapshot) {
+					cmd = c.planner.ware1ShaftCombatMove(cmd)
 				}
 				if move, ok := c.planner.fact1CrossLavaBridge(c.planner.World.Snapshot, cmd); ok {
 					cmd = move
@@ -1479,6 +1507,33 @@ func (c *Client) run(ctx context.Context) error {
 					cmd = move
 				} else if move, ok := c.planner.fact1PipeBreathe(c.planner.World.Snapshot, cmd); ok {
 					cmd = move
+				}
+				if directCombat {
+					if move, ok := c.planner.fact2RideEntryLift(c.planner.World.Snapshot, cmd); ok {
+						cmd = move
+					} else if move, ok := c.planner.fact2LeaveFirstMachine(c.planner.World.Snapshot, cmd); ok {
+						cmd = move
+					} else if move, ok := c.planner.fact2CrossConveyor(c.planner.World.Snapshot, cmd); ok {
+						cmd = move
+					} else if move, ok := c.planner.fact1ReturnWalkway(c.planner.World.Snapshot, cmd); ok {
+						cmd = move
+					} else if move, ok := c.planner.fact1CrossUpperLaserDeck(c.planner.World.Snapshot, cmd); ok {
+						cmd = move
+					} else if move, ok := c.planner.fact1CrossExitVat(c.planner.World.Snapshot, cmd); ok {
+						cmd = move
+					} else if move, ok := c.planner.fact1LowerGalleryRejoin(c.planner.World.Snapshot, cmd); ok {
+						cmd = move
+					} else if move, ok := c.planner.fact1GalleryPlatformRide(c.planner.World.Snapshot, cmd); ok {
+						cmd = move
+					} else if move, ok := c.planner.fact1GalleryWestBridge(c.planner.World.Snapshot, cmd); ok {
+						cmd = move
+					} else if move, ok := c.planner.fact1GalleryCatwalk(c.planner.World.Snapshot, cmd); ok {
+						cmd = move
+					} else if c.planner.World.Command.Skill != "walk_off" {
+						if move, ok := c.planner.fact1GalleryShelfDrop(c.planner.World.Snapshot, cmd); ok {
+							cmd = move
+						}
+					}
 				}
 				if shot, ok := c.planner.jail1ObstacleShot(c.planner.World.Snapshot, cmd); ok {
 					cmd = shot

@@ -8,6 +8,21 @@ import (
 	"q2coopbot/internal/quake"
 )
 
+func TestBunk1BridgeCrossingDoesNotChasePitKit(t *testing.T) {
+	t.Setenv("Q2_BUNK1_LIFT_RETURN", "1")
+	p := Planner{campaignDestination: "ware1"}
+	s := quake.Snapshot{Map: "bunk1", Self: quake.Vec3{-529.5, 193.625, 24.125}, Health: 17, OnGround: true,
+		Movers: []quake.Mover{{Model: 99, Origin: quake.Vec3{0, -248, 0}}}}
+	kit := quake.Vec3{-232, 216, -103.75}
+	if p.bunk1HealthRouteAllowed(s, kit) {
+		t.Fatal("wanted the bot to finish crossing the open bridge")
+	}
+	s.Self = quake.Vec3{-240, 216, -103.75}
+	if !p.bunk1HealthRouteAllowed(s, kit) {
+		t.Fatal("the kit is useful when approached from the lower floor")
+	}
+}
+
 func TestBunk1RaisedSpawnLiftRejoinsFromWesternEdge(t *testing.T) {
 	const root = "../../workspace/runtime/q2go/baseq2"
 	if _, err := os.Stat(root + "/maps/bunk1.aas"); os.IsNotExist(err) {
@@ -47,17 +62,23 @@ func TestBunk1NorthRampRejoinsFromOuterSlope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := quake.Snapshot{Map: "bunk1", Self: quake.Vec3{-755.625, 996.75, .625},
-		Health: 30, Gravity: 800, OnGround: true, PMStateKnown: true, PMFlags: 4}
-	p := Planner{Nav: n, campaignDestination: "ware1", goalPoint: quake.Vec3{-3128, 1464, 152.125},
-		routeKnown: true, World: World{Geometry: &g, Goal: "reach_level_exit",
-			Route: []quake.Waypoint{{Kind: 2, ToArea: 2306, Position: quake.Vec3{-1039, 991, -40}}}}}
-	fire := quake.UserCmd{Msec: 100, Yaw: 1000, Pitch: 300, Buttons: 1}
-	move, ok := p.bunk1NorthRampRejoin(s, fire)
-	step := predictCombatGroundStep(s, move)
-	if !ok || step == nil || step.Displacement[0] >= 0 || step.Displacement[1] <= 0 ||
-		p.routeKnown || move.Yaw != fire.Yaw || move.Pitch != fire.Pitch || move.Buttons != fire.Buttons {
-		t.Fatalf("want a supported diagonal toward the upper ramp with aim and fire preserved, got %+v and %+v", move, p.World.Command)
+	for _, trial := range []struct {
+		start quake.Vec3
+		next  quake.Waypoint
+	}{
+		{quake.Vec3{-755.625, 996.75, .625}, quake.Waypoint{Kind: 2, ToArea: 2306, Position: quake.Vec3{-1039, 991, -40}}},
+		{quake.Vec3{-742, 985.375, 2.625}, quake.Waypoint{Kind: 2, ToArea: 2305, Position: quake.Vec3{-753.1, 991, .843}}},
+	} {
+		s := quake.Snapshot{Map: "bunk1", Self: trial.start, Health: 30, Gravity: 800, OnGround: true, PMStateKnown: true, PMFlags: 4}
+		p := Planner{Nav: n, campaignDestination: "ware1", goalPoint: quake.Vec3{-3128, 1464, 152.125},
+			routeKnown: true, World: World{Geometry: &g, Goal: "reach_level_exit", Route: []quake.Waypoint{trial.next}}}
+		fire := quake.UserCmd{Msec: 100, Yaw: 1000, Pitch: 300, Buttons: 1}
+		move, ok := p.bunk1NorthRampRejoin(s, fire)
+		step := predictCombatGroundStep(s, move)
+		if !ok || step == nil || step.Displacement[0] >= 0 || step.Displacement[1] <= 0 ||
+			p.routeKnown || move.Yaw != fire.Yaw || move.Pitch != fire.Pitch || move.Buttons != fire.Buttons {
+			t.Fatalf("from %v, want a supported diagonal with aim and fire preserved, got %+v and %+v", trial.start, move, p.World.Command)
+		}
 	}
 }
 

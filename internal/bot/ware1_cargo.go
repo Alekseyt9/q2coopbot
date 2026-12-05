@@ -46,13 +46,28 @@ func (p *Planner) ware1CargoDependency(s quake.Snapshot) *CampaignDependency {
 		return nil
 	}
 	var live quake.Mover
+	gateClosed := false
 	for _, mover := range s.Movers {
-		if mover.Model == 67 && mover.Origin == ware1CargoDock {
+		switch mover.Model {
+		case 67:
 			live = mover
-			break
+		case 69:
+			gateClosed = mover.SolidKnown && mover.Solid == 31 && mover.Origin[2] < 100
 		}
 	}
 	if live.Model == 0 {
+		p.ware1Cubes.cargoTrainKnown = false
+		return nil
+	}
+	progress := &p.ware1Cubes
+	if !progress.cargoTrainKnown || progress.cargoTrainOrigin != live.Origin {
+		progress.cargoTrainKnown = true
+		progress.cargoTrainOrigin = live.Origin
+		progress.cargoTrainSeenAt = s.Frame
+	}
+	// The repeatable button toggles the train. If a stopped train is
+	// blocking access to the gate, return to its actual control.
+	if live.Origin != ware1CargoDock && (!gateClosed || progress.flagPicked || s.Frame-progress.cargoTrainSeenAt < 45) {
 		return nil
 	}
 	var button, train quake.MapEntity
@@ -74,6 +89,7 @@ func (p *Planner) ware1CargoDependency(s quake.Snapshot) *CampaignDependency {
 		// Native train motion confirms the button. The exit door is then
 		// opened by the train's path corners as it reaches the corridor.
 		d.ProbeFrom, d.ProbeTo = s.Self, s.Self
+		progress.cargoTrainSeenAt = s.Frame
 	}
 	return d
 }

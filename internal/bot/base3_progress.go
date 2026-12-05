@@ -214,10 +214,16 @@ func base3OpenedKeyExit(w World) bool {
 // outside the AAS. Follow the ledge north to its connected floor.
 func (p *Planner) rejoinBase3ExitLedge(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
 	g := p.World.Geometry
-	if !base3OpenedKeyExit(p.World) || p.World.Goal != "reach_level_exit" || p.World.Navigation != "unreachable" ||
+	if !base3OpenedKeyExit(p.World) || p.World.Goal != "reach_level_exit" ||
 		!s.OnGround || s.Health <= 0 || p.Nav == nil || g == nil || !g.MovementComplete() ||
-		math.Abs(s.Self[0]-2159.875) > 8 || math.Abs(s.Self[1]-601.75) > 16 ||
-		math.Abs(s.Self[2]+447.875) > 1 || p.Nav.ExactAreaFor(s.Self) > 0 {
+		math.Abs(s.Self[0]-2159.875) > 8 || math.Abs(s.Self[1]-601.75) > 16 || math.Abs(s.Self[2]+447.875) > 1 {
+		return cmd, false
+	}
+	route := p.World.Route
+	// The AAS may select the downstairs area under the crouched player
+	// and offer a walking reach through the ledge.
+	blockedReach := len(route) > 0 && route[0].Kind == 2 && route[0].ToArea == 923
+	if !blockedReach && (p.World.Navigation != "unreachable" || p.Nav.ExactAreaFor(s.Self) > 0) {
 		return cmd, false
 	}
 	landing := quake.Vec3{s.Self[0], 626, s.Self[2]}

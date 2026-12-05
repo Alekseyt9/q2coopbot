@@ -510,7 +510,8 @@ func (p *Planner) bunk1NorthRampRejoin(s quake.Snapshot, cmd quake.UserCmd) (qua
 		p.World.Goal != "reach_level_exit" || !s.OnGround || s.Health <= 0 ||
 		p.Nav == nil || !p.World.Geometry.MovementComplete() || p.jump != nil || p.elevator != nil || p.campaignDependency != nil ||
 		x < -815 || x > -725 || y < 980 || y > 1045 || z < -16 || z > 8 ||
-		len(route) == 0 || route[0].Kind != 2 || route[0].ToArea != 2306 || route[0].Position[1] >= 1020 {
+		len(route) == 0 || route[0].Kind != 2 || (route[0].ToArea != 2305 && route[0].ToArea != 2306) ||
+		route[0].Position[1] >= 1020 {
 		return cmd, false
 	}
 	landing := quake.Vec3{-808, 1054, -7}
@@ -816,6 +817,11 @@ func (p *Planner) bunk1NorthRampKite(s quake.Snapshot, cmd quake.UserCmd) (quake
 // AAS routes can lead to kits through a still-solid campaign lock. Keep these
 // kits eligible again as soon as the observed obstruction is removed.
 func (p *Planner) bunk1HealthRouteAllowed(s quake.Snapshot, goal quake.Vec3) bool {
+	if s.Teammate == nil && goal == (quake.Vec3{-232, 216, -103.75}) && p.onBunk1BridgeDeck(s) {
+		// The pit kit sends the bot back to the unverified health
+		// ledge and through the same lift loop. Finish the open bridge.
+		return false
+	}
 	if s.Map == "bunk1" && s.Teammate == nil && p.campaignDestination == "ware1" &&
 		p.bunk1LavaBridgeCrossed && p.bunk1PoolButtonPressed && !p.bunk1PoolLiftLanded &&
 		s.Self[0] >= -225 && s.Self[0] <= 200 && s.Self[1] >= 508 && s.Self[1] <= 1080 &&
@@ -1025,7 +1031,7 @@ func (p *Planner) bunk1ForcefieldEgress(s quake.Snapshot, cmd quake.UserCmd, fig
 var (
 	bunk1CrateLiftButtonStand = quake.Vec3{-1560, 1824, -103.875}
 	bunk1DescentButtonStand   = quake.Vec3{-2216, 1824, 296.125}
-	bunk1DescentLip           = quake.Vec3{-2308, 1920, 296.125}
+	bunk1DescentLip           = quake.Vec3{-2312, 1920, 296.125}
 	bunk1DescentPlatform      = quake.Vec3{-2368, 1920, 296.125}
 	bunk1LavaBridgeEntry      = quake.Vec3{-2072, 2304, 24.125}
 	bunk1LavaBridgeExit       = quake.Vec3{-1448, 2304, 88.125}
@@ -1583,9 +1589,6 @@ func (p *Planner) bunk1DescentCommand(s quake.Snapshot, cmd quake.UserCmd, keepA
 			}
 			return cmd, true
 		}
-		if keepAim {
-			return cmd, false
-		}
 		if s.Self[2]-floor >= 0 && s.Self[2]-floor <= 60 {
 			across := bunk1DescentPlatform
 			across[2] = s.Self[2]
@@ -1596,13 +1599,22 @@ func (p *Planner) bunk1DescentCommand(s quake.Snapshot, cmd quake.UserCmd, keepA
 			support := g.TracePlayerWithEntities(across, below, false, s.Movers, s.CollisionBodies)
 			if trace.Valid && !trace.StartSolid && trace.Fraction == 1 && support.Valid && !support.StartSolid &&
 				support.Fraction < 1 && support.Normal[2] >= .7 && !g.PlayerTouchesHazard(support.End) {
-				move := worldMove(cmd, s, across[0]-s.Self[0], across[1]-s.Self[1], 260, false)
+				move := worldMove(cmd, s, across[0]-s.Self[0], across[1]-s.Self[1], 260, keepAim)
 				move.Up = 0
-				p.World.Command = CommandDecision{MoveSource: "elevator", AimSource: "route", LimitReason: "bunk1_descent_board"}
+				if keepAim {
+					p.World.Command.MoveSource = "bunk1_descent_board"
+				} else {
+					p.World.Command = CommandDecision{MoveSource: "elevator", AimSource: "route", LimitReason: "bunk1_descent_board"}
+				}
 				return move, true
 			}
 		}
 		break
+	}
+	if s.OnGround && s.Self[0] > -2308 && math.Abs(s.Self[2]-bunk1DescentLip[2]) < 2 {
+		// The AAS arrival tolerance can leave the standing hull inside
+		// the closing leaves. Finish the step onto the fixed west lip.
+		return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, bunk1DescentLip, "bunk1_descent_clear_door", 85)
 	}
 	return cmd, false
 }

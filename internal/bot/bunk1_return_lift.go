@@ -166,6 +166,47 @@ func (p *Planner) bunk1PitExitGoal(s quake.Snapshot, healthGoal, campaignPoint q
 	return campaignPoint, true
 }
 
+func (p *Planner) bunk1PitShelfDescent(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	if !bunk1ReturnEnabled() || s.Map != "bunk1" || p.campaignDestination != "ware1" ||
+		p.World.Geometry == nil || p.Nav == nil || p.elevator != nil || s.Health <= 0 {
+		return cmd, false
+	}
+	if p.jump == nil {
+		x, y, z := s.Self[0], s.Self[1], s.Self[2]
+		if !s.OnGround || s.Ducked || p.World.Goal != "reach_level_exit" || p.World.Navigation != "unreachable" ||
+			x < -755 || x > -713 || y < 369 || y > 410 || math.Abs(z+103.875) > 3 {
+			return cmd, false
+		}
+		landing := quake.Vec3{x, 342, -168}
+		area := p.Nav.ExactAreaFor(quake.Vec3{x, 342, -167.875})
+		if area <= 0 {
+			return cmd, false
+		}
+		// The shelf has no onward walking reach. Validate a descent to the
+		// lower corridor against the route to the return lift.
+		goal := p.goalPoint
+		p.goalPoint = bunk1ReturnDock
+		ok := p.planWalkOffRoute([]quake.Waypoint{
+			{Position: s.Self, Kind: 7, ToArea: area},
+			{Position: landing, Kind: 7, ToArea: area},
+		})
+		p.goalPoint = goal
+		if !ok {
+			return cmd, false
+		}
+		p.jump.bunk1PitShelfDrop = true
+	}
+	if !p.jump.bunk1PitShelfDrop {
+		return cmd, false
+	}
+	decision := p.World.Command
+	move, active := p.jumpCommand(quake.UserCmd{Msec: cmd.Msec, Yaw: cmd.Yaw, Pitch: cmd.Pitch})
+	decision.MoveSource, decision.MoveLimitReason = "bunk1_pit_shelf_drop", p.World.Command.LimitReason
+	decision.Skill = "walk_off"
+	p.World.Command = decision
+	return copyRouteMovement(cmd, move, s), active
+}
+
 func (p *Planner) bunk1SpawnLiftExitActive(s quake.Snapshot, lift quake.Mover) bool {
 	return bunk1ReturnEnabled() && s.Map == "bunk1" && p.campaignDestination == "ware1" &&
 		lift.Model == 143 && lift.Origin[2] == 0 && s.OnGround && s.Self[0] >= 72 && s.Self[0] <= 176 &&

@@ -140,3 +140,30 @@ func (p *Planner) checkedCampaignGroundRoute(s quake.Snapshot, goal quake.Vec3) 
 	}
 	return []quake.Waypoint{{Position: goal, Kind: 2}}, true
 }
+
+func (p *Planner) campaignFollowWalkingReaches(s quake.Snapshot, cmd quake.UserCmd, source string, speed, firstReachDistance float64) (quake.UserCmd, bool) {
+	// Keep the route underfoot while the combat policy aims
+	// and fires. Only use the initial, nearby walking reaches in sequence.
+	end := 0
+	for i, step := range p.World.Route {
+		maxDistance := 85.0
+		if i == 0 {
+			maxDistance = firstReachDistance
+		}
+		if step.Kind != 2 || step.Jump || quake.Horizontal(s.Self, step.Position) > maxDistance ||
+			math.Abs(step.Position[2]-s.Self[2]) > 22 {
+			break
+		}
+		end++
+	}
+	for i := end - 1; i >= 0; i-- {
+		target := p.World.Route[i].Position
+		if quake.Horizontal(s.Self, target) < 5 {
+			continue
+		}
+		if move, ok := p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, source, speed); ok {
+			return move, true
+		}
+	}
+	return cmd, false
+}

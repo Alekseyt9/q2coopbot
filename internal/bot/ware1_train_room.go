@@ -819,6 +819,30 @@ var (
 	ware1HoistStaging        = quake.Vec3{625, -444, -487.875}
 )
 
+func (p *Planner) ware1StorageStairDescent(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	route := p.World.Route
+	if !ware1CubeTrial(s) || !p.ware1Cubes.thirdCubePicked || p.ware1Cubes.flagPicked ||
+		p.World.Geometry == nil || p.World.Goal != "reach_level_exit" || !s.OnGround || s.Ducked || s.Health <= 0 ||
+		p.jump != nil || p.elevator != nil || x < 608 || x > 672 || y < -1096 || y > -850 ||
+		z < -234 || z > -101 || len(route) == 0 || route[0].Kind != 2 ||
+		math.Abs(route[0].Position[0]-640) > 2 || route[0].Position[1] < y-8 || route[0].Position[1] > -842 {
+		return cmd, false
+	}
+	// The treads descend in 16-unit steps. Check one standing hull
+	// move, including support below the lip, before continuing north.
+	nextX := math.Max(-8, math.Min(8, 640-x))
+	move := worldMove(cmd, s, nextX, 20, 115, true)
+	move.Up = 0
+	probe := move
+	probe.Msec = 100
+	if !p.ware1GroundMoveClear(s, probe, s.Movers) {
+		return cmd, false
+	}
+	p.World.Command.MoveSource = "ware1_storage_stair_descent"
+	return move, true
+}
+
 func (p *Planner) ware1ClimbRouteLadder(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
 	g := p.World.Geometry
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]

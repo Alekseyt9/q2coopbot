@@ -10,25 +10,30 @@ import (
 // A short jump owns movement until landing; airborne AAS areas need not have
 // outgoing walking reaches. All timings use server frames (10 Hz).
 type jumpFlight struct {
-	from, landing   quake.Vec3
-	frame           int
-	airborne        bool
-	speed           float64
-	retreatSpeed    float64 // optional speed cap while backing up to the run-up point
-	runup           quake.Vec3
-	takeoffRadius   float64
-	motionMsec      byte // optional integration step during flight
-	preciseTakeoff  bool // split the last run-up command at the planned edge
-	phase           int  // 0: retreat; 1: accelerate; 2: flight; 3: brake; 4: grounded alignment
-	drop            bool // verified walk-off reach; never apply a jump impulse
-	warehouseRoof   bool
-	ware1CargoDrop  bool
-	ware1TrackDrop  bool
-	ware1TrackLeap  int
-	forcefieldStage int  // bunk1 button-route landing order, from one to three
-	steerVelocity   bool // measured short ramp needs correction of approach inertia
-	verticalTakeoff bool // clear a close riser before adding horizontal input
-	expectedDamage  int  // conservative dry falling-damage estimate for walk-off
+	from, landing     quake.Vec3
+	frame             int
+	airborne          bool
+	speed             float64
+	retreatSpeed      float64 // optional speed cap while backing up to the run-up point
+	runup             quake.Vec3
+	takeoffRadius     float64
+	motionMsec        byte // optional integration step during flight
+	preciseTakeoff    bool // split the last run-up command at the planned edge
+	phase             int  // 0: retreat; 1: accelerate; 2: flight; 3: brake; 4: grounded alignment
+	drop              bool // verified walk-off reach; never apply a jump impulse
+	warehouseRoof     bool
+	ware1CargoDrop    bool
+	ware1TrackDrop    bool
+	ware1TrackLeap    int
+	ware1Shaft        bool
+	fact1GalleryDrop  bool
+	fact1ExitVat      bool
+	factoryCrossing   string
+	bunk1PitShelfDrop bool
+	forcefieldStage   int  // bunk1 button-route landing order, from one to three
+	steerVelocity     bool // measured short ramp needs correction of approach inertia
+	verticalTakeoff   bool // clear a close riser before adding horizontal input
+	expectedDamage    int  // conservative dry falling-damage estimate for walk-off
 }
 
 type JumpTrace struct {
