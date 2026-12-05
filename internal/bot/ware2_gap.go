@@ -63,7 +63,7 @@ func (p *Planner) planWare2BankHop(s quake.Snapshot) bool {
 	below[2] -= 2
 	floor := g.TracePlayerWithEntities(ware2GapBank, below, false, s.Movers, s.CollisionBodies)
 	if !floor.Valid || floor.StartSolid || floor.Fraction == 1 || floor.Normal[2] < .7 ||
-		g.PlayerTouchesHazard(ware2GapBank) || !ware2GapArcClear(g, s, s.Self, ware2GapBank) {
+		g.PlayerTouchesHazard(ware2GapBank) || !campaignJumpArcClear(g, s, s.Self, ware2GapBank) {
 		return false
 	}
 	distance := quake.Horizontal(s.Self, ware2GapBank)
@@ -95,7 +95,7 @@ func (p *Planner) planWare2Gap(s quake.Snapshot) bool {
 	if _, ok := p.Nav.Route(ware2GapLanding, p.goalPoint); !ok {
 		return false
 	}
-	if !ware2GapArcClear(g, s, ware2GapTakeoff, ware2GapLanding) {
+	if !campaignJumpArcClear(g, s, ware2GapTakeoff, ware2GapLanding) {
 		return false
 	}
 	p.jump = &jumpFlight{from: ware2GapTakeoff, runup: ware2GapRunup, landing: ware2GapLanding, frame: s.Frame,
@@ -103,7 +103,7 @@ func (p *Planner) planWare2Gap(s quake.Snapshot) bool {
 	return true
 }
 
-func ware2GapArcClear(g *quake.MapInfo, s quake.Snapshot, from, to quake.Vec3) bool {
+func campaignJumpArcClear(g *quake.MapInfo, s quake.Snapshot, from, to quake.Vec3) bool {
 	// Trace the standing hull at both ends of the launch-impulse range.
 	for _, impulse := range [...]float64{230, 270} {
 		duration := (impulse + math.Sqrt(impulse*impulse-1600*(to[2]-from[2]))) / 800

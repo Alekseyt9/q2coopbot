@@ -211,6 +211,13 @@ func (p *Planner) boss2CoverMove(s quake.Snapshot, cmd quake.UserCmd) (quake.Use
 		}
 		cmd.Forward, cmd.Side, cmd.Up = 0, 0, 0
 		p.World.Command.MoveSource = "boss2_cover_wait"
+		if os.Getenv("Q2_BOSS2_STEADY_COVER_AIM") == "1" && threat == nil && cmd.Buttons&1 == 0 &&
+			(len(s.Enemies) == 0 || campaignTargetsOccluded(s)) {
+			cmd.Pitch = s.ViewAngles[0] - s.DeltaAngles[0]
+			cmd.Yaw = s.ViewAngles[1] - s.DeltaAngles[1]
+			cmd.Roll = s.ViewAngles[2] - s.DeltaAngles[2]
+			p.World.Command.AimSource = "boss2_cover_hold_view"
+		}
 		return cmd, true
 	}
 	speed := min(280, distance*10)
@@ -753,8 +760,14 @@ func (p *Planner) boss2WestArenaCornerExit(s quake.Snapshot, cmd quake.UserCmd) 
 func (p *Planner) boss2RejoinArena(s quake.Snapshot, cmd quake.UserCmd, keepAim bool) (quake.UserCmd, bool) {
 	g := p.World.Geometry
 	if !p.Campaign || s.Map != "boss2" || s.Teammate != nil || !s.OnGround || s.Health <= 0 ||
-		p.World.Navigation != "unreachable" || !p.hasGoal || p.World.Goal != "reach_level_exit" ||
+		!p.hasGoal || p.World.Goal != "reach_level_exit" ||
 		p.Nav == nil || !g.HasCollision() || p.jump != nil || p.elevator != nil {
+		return cmd, false
+	}
+	if p.World.Navigation == "ready" {
+		return p.boss2SouthLaneMove(s, cmd, keepAim)
+	}
+	if p.World.Navigation != "unreachable" {
 		return cmd, false
 	}
 	// A shallow dip and the edge of the low overhang have no outgoing
@@ -801,4 +814,35 @@ func (p *Planner) boss2RejoinArena(s quake.Snapshot, cmd quake.UserCmd, keepAim 
 		}
 	}
 	return cmd, false
+}
+
+func (p *Planner) boss2SouthLaneMove(s quake.Snapshot, cmd quake.UserCmd, keepAim bool) (quake.UserCmd, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if x < -315 || x > -262 || y < -630 || y > -552 || math.Abs(z-152.125) > 10 ||
+		len(p.World.Route) == 0 || cmd.Buttons&1 != 0 || len(s.Enemies) != 0 && !campaignTargetsOccluded(s) {
+		return cmd, false
+	}
+	next := p.World.Route[0]
+	if next.Kind != 2 || next.ToArea != 543 {
+		return cmd, false
+	}
+	goal := next.Position
+	goal[2] += .125
+	clear := p.World.Geometry.TracePlayer(s.Self, goal, s.Ducked)
+	if !clear.Valid || clear.Fraction >= 1 {
+		return cmd, false
+	}
+	// This waypoint is reachable around the west side of the wall.
+	// Recover clearance sideways before attempting the original segment again.
+	target := quake.Vec3{-316, y, z}
+	const source = "boss2_rejoin_south_lane"
+	if keepAim {
+		return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, source, 180)
+	}
+	move, _ := p.bunk1SupportedRouteMoveAtSpeed(s, cmd, target, source, false, 180)
+	if move.Forward == 0 && move.Side == 0 {
+		return cmd, false
+	}
+	p.World.Command.MoveSource = source
+	return move, true
 }

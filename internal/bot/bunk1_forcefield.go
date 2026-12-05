@@ -655,6 +655,53 @@ func (p *Planner) bunk1NorthRampStep(s quake.Snapshot, cmd quake.UserCmd, target
 	return move, true
 }
 
+func (p *Planner) bunk1WestStairStep(s quake.Snapshot, cmd quake.UserCmd, target quake.Vec3) (quake.UserCmd, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "bunk1" || s.Teammate != nil || p.campaignDestination != "ware1" ||
+		p.World.Goal != "reach_level_exit" || !s.OnGround || s.Ducked || p.campaignDependency != nil ||
+		p.jump != nil || p.elevator != nil || p.button != nil ||
+		x < -972 || x > -936 || y < 395 || y > 478 || z < -24 || z > 25 ||
+		target[1] < y+8 || math.Abs(target[0]-x) > 24 ||
+		len(p.World.Route) == 0 || p.World.Route[0].Kind != 2 {
+		return cmd, false
+	}
+	// A full look-ahead skips a stair tread and reads the drop as
+	// unsupported. Check one grounded step down the stairs instead.
+	return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, quake.Vec3{x, y + 18, z}, "bunk1_west_stair_step", 120)
+}
+
+func (p *Planner) planBunk1WestCorridorRise(s quake.Snapshot) bool {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "bunk1" || p.campaignDestination != "ware1" || p.World.Goal != "reach_level_exit" ||
+		!s.OnGround || s.Ducked || s.Health <= 0 || p.jump != nil || p.elevator != nil || p.button != nil ||
+		x < -1132 || x > -1118 || y < 1690 || y > 1703 || math.Abs(z+7.875) > 2 ||
+		math.Hypot(s.SelfVelocity[0], s.SelfVelocity[1]) > 25 ||
+		len(p.World.Route) == 0 || p.World.Route[0].ToArea != 1712 {
+		return false
+	}
+	// The AAS walking continuation skips a 32-unit riser. There is
+	// room to clear it vertically, then move west into the corridor.
+	landing := quake.Vec3{-1150, 1696, 24.125}
+	aboveStart, aboveLanding, below := s.Self, landing, landing
+	aboveStart[2] = landing[2] + 8
+	aboveLanding[2] = aboveStart[2]
+	below[2] -= 2
+	g := p.World.Geometry
+	for _, path := range [][2]quake.Vec3{{s.Self, aboveStart}, {aboveStart, aboveLanding}, {aboveLanding, landing}} {
+		trace := g.TracePlayerWithEntities(path[0], path[1], false, s.Movers, s.CollisionBodies)
+		if !trace.Valid || trace.StartSolid || trace.Fraction < 1 || g.LaserMoveHazard(path[0], path[1]) {
+			return false
+		}
+	}
+	floor := g.TracePlayerWithEntities(landing, below, false, s.Movers, s.CollisionBodies)
+	if !floor.Valid || floor.StartSolid || floor.Fraction >= 1 || floor.Normal[2] < .7 || g.PlayerTouchesHazard(landing) {
+		return false
+	}
+	p.jump = &jumpFlight{from: s.Self, landing: landing, frame: s.Frame, phase: 2,
+		speed: 120, motionMsec: 25, steerVelocity: true, verticalTakeoff: true}
+	return true
+}
+
 // On the east side of the still-closed field, the wall-button route turns
 // south through the lower corridor. This move creates distance from threats
 // while keeping the combat policy's aim and fire.

@@ -30,6 +30,7 @@ func (p *Planner) boss2BFGAvoidance(s quake.Snapshot, cmd quake.UserCmd) (quake.
 	g := p.World.Geometry
 	shortRuns := os.Getenv("Q2_BOSS2_BFG_SHORT_RUNS") == "1"
 	sweepFlight := os.Getenv("Q2_BOSS2_BFG_SWEEP_FLIGHT") == "1"
+	checkAdjacentTicks := os.Getenv("Q2_BOSS2_BFG_TICK_MARGIN") == "1"
 	steps := boss2BFGSteps
 	var windup *quake.Object
 	if os.Getenv("Q2_BOSS2_BFG_FORECAST_WINDUP") == "1" {
@@ -126,7 +127,14 @@ func (p *Planner) boss2BFGAvoidance(s quake.Snapshot, cmd quake.UserCmd) (quake.
 				if tick >= len(path) {
 					continue
 				}
-				loss += boss2BFGExposure(g, s.Movers, state.Self, path[tick], move.Up < 0, shortRuns, sweepFlight)
+				exposure := boss2BFGExposure(g, s.Movers, state.Self, path[tick], move.Up < 0, shortRuns, sweepFlight)
+				if checkAdjacentTicks && boss2BFGDirectContactNearTick(path, tick, state.Self, move.Up < 0) {
+					// Observed player and projectile motion can arrive one
+					// server frame apart. Prioritize a clean immediate pass
+					// before optimizing exposure to the next projected shot.
+					exposure = max(exposure, 300-float64(tick)*4)
+				}
+				loss += exposure
 			}
 			if loss >= limit {
 				return loss
@@ -162,6 +170,11 @@ func (p *Planner) boss2BFGAvoidance(s quake.Snapshot, cmd quake.UserCmd) (quake.
 			best, bestLoss = move, loss
 		}
 	}
+	standingEscape := false
+	if cmd.Up < 0 && os.Getenv("Q2_BOSS2_BFG_STANDING_ESCAPE") == "1" {
+		hull := g.TracePlayerWithEntities(s.Self, s.Self, false, s.Movers, s.CollisionBodies)
+		standingEscape = hull.Valid && !hull.StartSolid && hull.Fraction == 1
+	}
 	for i := range 12 {
 		if bestLoss == 0 {
 			break
@@ -169,10 +182,23 @@ func (p *Planner) boss2BFGAvoidance(s quake.Snapshot, cmd quake.UserCmd) (quake.
 		angle := float64(i) * math.Pi / 6
 		move := worldMove(cmd, s, math.Cos(angle), math.Sin(angle), 300, true)
 		move.Up = min(cmd.Up, 0)
-		consider(move)
-		if rail != nil && move.Up < 0 {
-			move.Up = 0
+		if standingEscape {
+			// A crouched BFG dodge can keep the player in range for
+			// several extra ticks. Try full movement speed before the
+			// crouched version and score both against the same projectile.
+			standing := move
+			standing.Up = 0
+			consider(standing)
+			if bestLoss == 0 {
+				break
+			}
 			consider(move)
+		} else {
+			consider(move)
+			if rail != nil && move.Up < 0 {
+				move.Up = 0
+				consider(move)
+			}
 		}
 	}
 	if bestLoss > 0 {
@@ -198,6 +224,16 @@ func (p *Planner) boss2BFGAvoidance(s quake.Snapshot, cmd quake.UserCmd) (quake.
 	}
 	p.World.Command.LimitReason = ""
 	return best, true
+}
+
+func boss2BFGDirectContactNearTick(path []boss2BFGSample, tick int, player quake.Vec3, ducked bool) bool {
+	for i := max(0, tick-1); i <= tick+1 && i < len(path); i++ {
+		sample := path[i]
+		if sample.phase != boss2BFGExplosion && quake.ProjectileCrossesPlayerHull(sample.from, sample.point, player, ducked) {
+			return true
+		}
+	}
+	return false
 }
 
 func boss2MakronExpectedShot(enemy quake.Object, player quake.Vec3, ducked bool) (quake.Vec3, quake.Vec3) {

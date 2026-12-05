@@ -27,6 +27,7 @@ type jumpFlight struct {
 	ware1TrackLeap  int
 	forcefieldStage int  // bunk1 button-route landing order, from one to three
 	steerVelocity   bool // measured short ramp needs correction of approach inertia
+	verticalTakeoff bool // clear a close riser before adding horizontal input
 	expectedDamage  int  // conservative dry falling-damage estimate for walk-off
 }
 
@@ -458,6 +459,14 @@ func (p *Planner) jumpCommand(cmd quake.UserCmd) (quake.UserCmd, bool) {
 		p.jump = nil
 		p.routeKnown = false
 		p.World.Command = CommandDecision{MoveSource: "none", AimSource: "none", Skill: skill, LimitReason: reason}
+		return cmd, true
+	}
+	if j.verticalTakeoff && s.Self[2] < j.landing[2]+2 {
+		cmd.Forward, cmd.Side, cmd.Up, cmd.Msec = 0, 0, 0, j.motionMsec
+		if !j.airborne {
+			cmd.Up = 200
+		}
+		p.World.Command = CommandDecision{MoveSource: skill, Skill: skill, LimitReason: "jump_clear_riser"}
 		return cmd, true
 	}
 	dx, dy := j.landing[0]-s.Self[0], j.landing[1]-s.Self[1]

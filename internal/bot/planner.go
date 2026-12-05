@@ -81,6 +81,12 @@ type Planner struct {
 	fact1LasersDisabled       bool
 	fact1PipeOpened           bool
 	fact1PipeDescended        bool
+	fact1LavaBridgeCalledAt   int
+	fact1LavaBridgeCrossed    bool
+	fact1LavaDrained          bool
+	fact1BridgeAlignedAt      int
+	fact1BridgeSawUnaligned   bool
+	fact1PipeSubmergedAt      int
 	mine1OperationsStarted    bool
 	bunk1AvoidLift            bool
 	bunk1ExplosiveCleared     bool
@@ -303,6 +309,12 @@ func (p *Planner) setMap(name, root string) {
 	p.fact1LasersDisabled = false
 	p.fact1PipeOpened = false
 	p.fact1PipeDescended = false
+	p.fact1LavaBridgeCalledAt = 0
+	p.fact1LavaBridgeCrossed = false
+	p.fact1LavaDrained = false
+	p.fact1BridgeAlignedAt = 0
+	p.fact1BridgeSawUnaligned = false
+	p.fact1PipeSubmergedAt = 0
 	p.mine1OperationsStarted = false
 	p.bunk1AvoidLift = false
 	p.bunk1ExplosiveCleared = false
@@ -462,6 +474,16 @@ func (p *Planner) update(s quake.Snapshot, root string) {
 	if previous.Frame > 0 && previous.Health <= 0 && s.Health > 0 {
 		p.mintroStairsClimbed = false
 		p.mine2LiftExited = false
+		if s.Map == "fact1" && !p.fact1LasersDisabled && s.Self[2] > -255 && s.Self[1] < 680 {
+			// The upper doors stay closed until the laser switch is pressed
+			// from inside. Re-enter through the pipe even if the lava is drained.
+			p.fact1PipeDescended = false
+			p.fact1LavaBridgeCalledAt = 0
+			p.fact1LavaBridgeCrossed = false
+			p.fact1BridgeAlignedAt = 0
+			p.fact1BridgeSawUnaligned = false
+			p.fact1PipeSubmergedAt = 0
+		}
 		p.deathFrame = 0
 		p.bridgeLink = nil
 		p.routeKnown = false
@@ -590,7 +612,8 @@ func (p *Planner) update(s quake.Snapshot, root string) {
 	}
 	campaignPoint := goal
 	p.hasGoal = true
-	if !searching && (s.Health < 45 || p.preparingForExit(s)) {
+	finalEscape := campaign && p.World.Campaign != nil && p.World.Campaign.State == "boss2_escape_pod" && len(s.Enemies) == 0
+	if !finalEscape && !searching && (s.Health < 45 || p.preparingForExit(s)) {
 		if health, ok := p.healthGoal(s); ok {
 			goal = health
 			p.World.Goal = "recover_health"
@@ -623,19 +646,23 @@ func (p *Planner) update(s quake.Snapshot, root string) {
 			}
 		}
 	}
-	if !searching && !standalonePickup && p.World.Tactic != nil && p.World.Tactic.Action == "recover" {
+	if !finalEscape && !searching && !standalonePickup && p.World.Tactic != nil && p.World.Tactic.Action == "recover" {
 		if health, ok := p.healthGoal(s); ok {
 			goal = health
 			p.World.Goal = "recover_health"
 		}
 	}
-	goal = p.budgetHealthGoal(s, goal)
+	if !finalEscape {
+		goal = p.budgetHealthGoal(s, goal)
+	}
 	if point, ok := p.bunk1PitExitGoal(s, goal, campaignPoint); ok {
 		goal = point
 	}
-	if item, ok := p.pickupGoal(s); ok {
-		goal = item
-		p.World.Goal = "collect_item"
+	if !finalEscape {
+		if item, ok := p.pickupGoal(s); ok {
+			goal = item
+			p.World.Goal = "collect_item"
+		}
 	}
 	if campaign && p.exitPreparation != nil && p.exitPreparation.State == "collecting" && p.World.Goal == "reach_level_exit" {
 		p.exitPreparation.State = "no_safe_resources"
@@ -1258,6 +1285,9 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	if move, ok := p.fact1EnterPipe(s, cmd); ok {
 		return move
 	}
+	if move, ok := p.fact1BridgeRampStep(s, cmd); ok {
+		return move
+	}
 	if move, ok := p.mine1OperationsMove(s, cmd); ok {
 		return move
 	}
@@ -1383,7 +1413,10 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 			return cmd
 		}
 	}
-	if p.planBase2PoolWalkOff(s) || p.planBunk1UpperKitReturn(s) || p.planBunk1SouthShelfJump(s) || p.planWare1CubeCrateDrop(s) ||
+	if move, ok := p.fact1LiftGalleryJump(s, cmd); ok {
+		return move
+	}
+	if p.planBase2PoolWalkOff(s) || p.planFact1BridgeCrestDrop(s) || p.planBunk1WestCorridorRise(s) || p.planBunk1UpperKitReturn(s) || p.planBunk1SouthShelfJump(s) || p.planWare1CubeCrateDrop(s) ||
 		p.planWare1WestPlatformExit(s) || p.planWare1BarrelDismount(s) || p.planWalkOff() ||
 		p.planBunk1GalleryWalkOff(s) || p.planNearbyWalkOff() {
 		flight, _ := p.jumpCommand(quake.UserCmd{Yaw: cmd.Yaw})
@@ -1570,6 +1603,9 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 				return move
 			}
 			if move, ok := p.bunk1NorthRampStep(s, cmd, target); ok {
+				return move
+			}
+			if move, ok := p.bunk1WestStairStep(s, cmd, target); ok {
 				return move
 			}
 			p.World.Command.MoveLimitReason = "no_verified_landing"

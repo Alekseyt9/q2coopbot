@@ -8,6 +8,55 @@ import (
 	"q2coopbot/internal/quake"
 )
 
+func TestBoss2CoverWaitHoldsViewOnlyWithoutAShotOrVisibleThreat(t *testing.T) {
+	root := os.Getenv("Q2_SEARCH_SCAN_ROOT")
+	if root == "" {
+		t.Skip("assets")
+	}
+	g, err := quake.LoadMap(root, "boss2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("Q2_BOSS2_STEADY_COVER_AIM", "1")
+	for _, trial := range []struct {
+		name                string
+		visible, fire, hold bool
+	}{
+		{"hidden_wait", false, false, true},
+		{"visible_target", true, false, false},
+		{"shooting", false, true, false},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			s := quake.Snapshot{Map: "boss2", Health: 80, OnGround: true, Frame: 101,
+				ViewAngles: [3]int16{100, 500, 60}, DeltaAngles: [3]int16{20, -40, 0},
+				Enemies: []quake.Object{{ModelPath: boss2MakronModel, ClearShot: &trial.visible}}}
+			p := Planner{Campaign: true, World: World{Geometry: &g},
+				boss2Cover: &boss2CoverRun{point: s.Self, started: 100}}
+			cmd := quake.UserCmd{Pitch: -500, Yaw: -1000, Forward: 240, Msec: 100}
+			if trial.fire {
+				cmd.Buttons = 1
+			}
+			move, ok := p.boss2CoverMove(s, cmd)
+			if trial.visible {
+				if ok || move != cmd {
+					t.Fatalf("the visible threat should end this cover wait: %+v, %v", move, ok)
+				}
+				return
+			}
+			if !ok || move.Forward != 0 || move.Buttons != cmd.Buttons {
+				t.Fatalf("unexpected cover command %+v, %v", move, ok)
+			}
+			if trial.hold {
+				if move.Pitch != 80 || move.Yaw != 540 || move.Roll != 60 {
+					t.Fatalf("wanted to hold the observed view, got %+v", move)
+				}
+			} else if move.Pitch != cmd.Pitch || move.Yaw != cmd.Yaw {
+				t.Fatalf("wanted original aim, got %+v", move)
+			}
+		})
+	}
+}
+
 func TestBoss2BFGWallImpactHasTwoDamagePhases(t *testing.T) {
 	if boss2BFGDamage(70, boss2BFGImpact) <= boss2BFGDamage(70, boss2BFGFlight) {
 		t.Fatal("the core splash must outweigh a flying beam at the same distance")
@@ -17,6 +66,30 @@ func TestBoss2BFGWallImpactHasTwoDamagePhases(t *testing.T) {
 	}
 	if boss2BFGDamage(300, boss2BFGExplosion) != 0 {
 		t.Fatal("the wider blast must stop at its radius")
+	}
+}
+
+func TestBoss2SouthLaneBypassesBlockedWaypoint(t *testing.T) {
+	root := os.Getenv("Q2_SEARCH_SCAN_ROOT")
+	if root == "" {
+		t.Skip("assets")
+	}
+	g, err := quake.LoadMap(root, "boss2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := Planner{World: World{Geometry: &g, Route: []quake.Waypoint{
+		{Position: quake.Vec3{-270.9, -821.588, 152}, Kind: 2, ToArea: 543},
+	}}}
+	s := quake.Snapshot{Self: quake.Vec3{-270.125, -593.25, 158.75}}
+	cmd := quake.UserCmd{Forward: 400, Yaw: -16419, Msec: 100}
+	move, ok := p.boss2SouthLaneMove(s, cmd, true)
+	if !ok || move.Yaw != cmd.Yaw || p.World.Command.MoveSource != "boss2_rejoin_south_lane" {
+		t.Fatalf("wanted a supported detour west with preserved aim, got %+v, %v", move, ok)
+	}
+	s.Self = quake.Vec3{-310, -600, 152.125}
+	if _, ok := p.boss2SouthLaneMove(s, cmd, true); ok {
+		t.Fatal("wanted the clear route segment to take over")
 	}
 }
 
@@ -31,6 +104,24 @@ func TestBoss2BFGFlightCanHitBetweenSamples(t *testing.T) {
 	}
 	if quake.ProjectileCrossesPlayerHull(from, to, player, true) {
 		t.Fatal("orb should pass above the ducked hull")
+	}
+}
+
+func TestBoss2BFGDirectContactChecksAdjacentTicks(t *testing.T) {
+	path := []boss2BFGSample{
+		{from: quake.Vec3{80, 0, 0}, point: quake.Vec3{50, 0, 0}},
+		{from: quake.Vec3{50, 0, 0}, point: quake.Vec3{20, 0, 0}},
+		{from: quake.Vec3{20, 0, 0}, point: quake.Vec3{-10, 0, 0}},
+		{point: quake.Vec3{0, 0, 0}, phase: boss2BFGExplosion},
+	}
+	if boss2BFGDirectContactNearTick(path, 0, quake.Vec3{}, false) {
+		t.Fatal("contact outside the one-tick allowance must not be flagged")
+	}
+	if !boss2BFGDirectContactNearTick(path, 1, quake.Vec3{}, false) {
+		t.Fatal("contact one tick early or late must remain a direct-hit risk")
+	}
+	if boss2BFGDirectContactNearTick(path[3:], 0, quake.Vec3{}, false) {
+		t.Fatal("the resulting explosion is scored separately from direct contact")
 	}
 }
 
@@ -144,6 +235,31 @@ func TestBoss2BFGForecastCanDodgeBeforeOrbAppears(t *testing.T) {
 	s.Enemies[0].Frame = 200
 	if _, ok := p.boss2BFGAvoidance(s, cmd); ok {
 		t.Fatal("an idle Makron should not introduce an orb into the forecast")
+	}
+}
+
+func TestBoss2BFGStandingEscapeCanReleaseCrouch(t *testing.T) {
+	root := os.Getenv("Q2_SEARCH_SCAN_ROOT")
+	if root == "" {
+		t.Skip("assets")
+	}
+	g, err := quake.LoadMap(root, "boss2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("Q2_BOSS2_BFG_SHORT_RUNS", "1")
+	t.Setenv("Q2_BOSS2_BFG_SWEEP_FLIGHT", "1")
+	t.Setenv("Q2_BOSS2_BFG_STANDING_ESCAPE", "1")
+	p := Planner{Campaign: true, World: World{Geometry: &g}}
+	s := quake.Snapshot{Map: "boss2", Health: 72, OnGround: true,
+		Self: quake.Vec3{-590, -1011.125, 152.125},
+		Projectiles: []quake.Object{{Class: "bfg_ball", Origin: quake.Vec3{-449.375, -1049.5, 188},
+			Angles: quake.Vec3{5.625, 163.125, 0}}}}
+	cmd := quake.UserCmd{Pitch: -4089, Yaw: 12918, Msec: 100, Buttons: 1, Up: -400}
+	move, ok := p.boss2BFGAvoidance(s, cmd)
+	if !ok || move.Up != 0 || move.Forward == 0 && move.Side == 0 ||
+		move.Yaw != cmd.Yaw || move.Pitch != cmd.Pitch || move.Buttons != cmd.Buttons {
+		t.Fatalf("want to release crouch to dodge while retaining the shot, got %+v", move)
 	}
 }
 
@@ -272,6 +388,47 @@ func TestCampaignVictoryRequiresNativeFinaleSequence(t *testing.T) {
 	c.observeCampaignFinale("end.cin")
 	if !c.observeCampaignFinale("victory.pcx") || !c.campaignWon {
 		t.Fatal("native final screen after the end cinematic did not win")
+	}
+}
+
+func TestBoss2QuietFinalEscapeKeepsPodGoalAtLowHealth(t *testing.T) {
+	root := filepath.Join("..", "..", "workspace", "runtime", "q2go", "baseq2")
+	if _, err := os.Stat(filepath.Join(root, "maps", "boss2.aas")); os.IsNotExist(err) {
+		t.Skip("requires boss2 BSP/AAS")
+	}
+	p := Planner{Campaign: true, CampaignRoute: []string{"boss2"}}
+	p.setMap("boss2", root)
+	s := quake.Snapshot{Map: "boss2", Frame: 4090, Health: 7, OnGround: true,
+		Self:    quake.Vec3{287.125, -984.875, 152.125},
+		Pickups: []quake.Object{{ID: 1, Class: "item_health", Origin: quake.Vec3{264, -980, 152.125}}},
+	}
+	p.update(s, root)
+	if p.World.Goal != "recover_health" {
+		t.Fatalf("health should be reachable in this fixture, got %q", p.World.Goal)
+	}
+	p.campaignFinalBoss.jorgDefeated = true
+	p.campaignFinalBoss.makronDefeated = true
+	s.Frame++
+	p.update(s, root)
+	if p.World.Campaign == nil || p.World.Campaign.State != "boss2_escape_pod" || p.World.Goal != "reach_level_exit" {
+		t.Fatalf("wanted escape pod goal at low health, got %q %+v", p.World.Goal, p.World.Campaign)
+	}
+}
+
+func TestBoss2SearchReacquiresMakronBehindSouthWall(t *testing.T) {
+	root := filepath.Join("..", "..", "workspace", "runtime", "q2go", "baseq2")
+	if _, err := os.Stat(filepath.Join(root, "maps", "boss2.aas")); os.IsNotExist(err) {
+		t.Skip("requires boss2 BSP/AAS")
+	}
+	p := Planner{Campaign: true}
+	p.setMap("boss2", root)
+	hidden := false
+	s := quake.Snapshot{Map: "boss2", Self: quake.Vec3{-265.125, -822.5, 152.125}, OnGround: true,
+		Enemies: []quake.Object{{ModelPath: boss2MakronModel, Origin: quake.Vec3{-185.75, -1375.875, 128}, ClearShot: &hidden}},
+	}
+	point, ok := p.boss2SearchArena(s, quake.Vec3{0, -690, 152.125})
+	if !ok || point != (quake.Vec3{-384, -1456, 152.125}) {
+		t.Fatalf("wanted the reachable south gallery, got %v, %v", point, ok)
 	}
 }
 

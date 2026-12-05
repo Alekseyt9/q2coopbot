@@ -11,6 +11,11 @@ var fact1PowerExitStand = quake.Vec3{2080, -288, -223.875}
 var fact1LaserSwitch = quake.Vec3{224, 598, 24.125}
 var fact1PipeSwitch = quake.Vec3{160, 342, 24.125}
 var fact1PipeApproach = quake.Vec3{164, 416, 24.125}
+var fact1LavaBridgeSwitch = quake.Vec3{854, 680, -671.875}
+var fact1LavaBridgeBoard = quake.Vec3{864, 704, -671.875}
+var fact1LavaDrain = quake.Vec3{1088, 1232, -663.875}
+
+const fact1LavaBridgeFarBankY = 1056.0
 
 func (p *Planner) fact1HazardDetour(s quake.Snapshot, goal quake.Vec3) ([]quake.Waypoint, bool) {
 	// The AAS shortcut descends through a 200-damage trigger. Use the
@@ -22,9 +27,21 @@ func (p *Planner) fact1HazardDetour(s quake.Snapshot, goal quake.Vec3) ([]quake.
 			for _, edge := range edges {
 				// This westward gap jump leaves the landing with enough
 				// momentum to enter the full-height laser curtain.
-				if edge.Kind != 5 || area != 1962 && edge.To != 1962 {
-					kept = append(kept, edge)
+				if edge.Kind == 5 && (area == 1962 || edge.To == 1962) {
+					continue
 				}
+				// The reaches into 864 drop from the lift gallery back
+				// into the basin. Use the southern landing instead.
+				if edge.Kind == 5 && edge.To == 864 {
+					continue
+				}
+				if area == 822 && edge.Kind == 5 && edge.To == 907 {
+					// The AAS landing at y=695 is beyond the actual
+					// platform. Use the supported middle of the ledge.
+					edge.Start = quake.Vec3{1338, 672, -597.875}
+					edge.End = quake.Vec3{1271, 672, -589.55}
+				}
+				kept = append(kept, edge)
 			}
 			nav.Edges[area] = kept
 		}
@@ -65,6 +82,254 @@ func (p *Planner) fact1PipeDescentPending(s quake.Snapshot) bool {
 		}
 	}
 	return !p.fact1PipeDescended
+}
+
+func (p *Planner) fact1LavaBridgePending(s quake.Snapshot) bool {
+	for _, mover := range s.Movers {
+		if mover.Model != 13 || !mover.SolidKnown {
+			continue
+		}
+		if p.fact1LavaBridgeCalledAt == 0 && math.Abs(mover.Origin[0]) > 1 {
+			p.fact1LavaBridgeCalledAt = max(1, s.Frame)
+			p.routeKnown = false
+		} else if p.fact1LavaBridgeCalledAt != 0 && !p.fact1LavaBridgeCrossed &&
+			s.Frame-p.fact1LavaBridgeCalledAt >= 40 && s.Self[1] < 732 && math.Abs(mover.Origin[0]) <= 1 {
+			for _, bridge := range s.Movers {
+				if bridge.Model == 88 && bridge.SolidKnown && bridge.Solid == 31 &&
+					math.Abs(math.Remainder(bridge.Angles[2]-275.625, 360)) < .5 {
+					// A blocked bridge can return to rest without ever aligning.
+					p.fact1LavaBridgeCalledAt = 0
+					p.fact1BridgeSawUnaligned = false
+					p.fact1BridgeAlignedAt = 0
+					p.routeKnown = false
+					break
+				}
+			}
+		}
+		break
+	}
+	return p.fact1LavaBridgeCalledAt == 0
+}
+
+func (p *Planner) fact1LavaBridgeCrossingPending(s quake.Snapshot) bool {
+	// Keep walking beyond the lip before handing movement back to combat.
+	if !p.fact1LavaBridgeCrossed && s.OnGround && math.Abs(s.Self[0]-864) <= 24 &&
+		s.Self[1] >= fact1LavaBridgeFarBankY && s.Self[1] <= 1100 &&
+		math.Abs(s.Self[2]+671.875) <= 2 {
+		p.fact1LavaBridgeCrossed = true
+		p.routeKnown = false
+	}
+	return !p.fact1LavaBridgeCrossed
+}
+
+func (p *Planner) fact1LavaDrainPending(s quake.Snapshot) bool {
+	for _, mover := range s.Movers {
+		if !mover.SolidKnown {
+			continue
+		}
+		rotated := mover.Model == 86 && (math.Abs(math.Remainder(mover.Angles[0], 360)) > 5 ||
+			math.Abs(math.Remainder(mover.Angles[1], 360)) > 5 || math.Abs(math.Remainder(mover.Angles[2], 360)) > 5)
+		if rotated || mover.Model == 89 && mover.Origin[2] < -16 {
+			p.fact1LavaDrained = true
+		}
+	}
+	return !p.fact1LavaDrained
+}
+
+func (p *Planner) fact1LeaveDrainValve(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "fact1" || p.World.Campaign == nil || p.World.Campaign.State != "disable_fact1_lasers" ||
+		p.World.Goal != "reach_level_exit" || !s.OnGround || s.Ducked || s.Health <= 0 ||
+		p.jump != nil || p.elevator != nil || !p.World.Geometry.MovementComplete() ||
+		x < 1064 || x >= 1132 || y < 1224 || y > 1260 || math.Abs(z+663.875) > 10 || len(p.World.Route) == 0 {
+		return cmd, false
+	}
+	next := p.World.Route[0]
+	if next.Kind != 2 || next.Position[0] < 1132 || next.Position[0] > 1260 || math.Abs(next.Position[1]-y) > 24 {
+		return cmd, false
+	}
+	// Take the short step off the valve plinth before resuming the route
+	// to the far waypoint. Check the actual support for each step.
+	target := quake.Vec3{1144, y, -671.875}
+	return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, "fact1_leave_drain_valve", 120)
+}
+
+func (p *Planner) fact1CrossLavaBridge(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	g := p.World.Geometry
+	if s.Map != "fact1" || p.World.Campaign == nil || p.World.Campaign.State != "cross_fact1_lava_bridge" ||
+		s.Health <= 0 || !g.MovementComplete() {
+		return cmd, false
+	}
+	aligned := false
+	for _, mover := range s.Movers {
+		if mover.Model == 88 && mover.SolidKnown && mover.Solid == 31 {
+			aligned = math.Abs(math.Remainder(mover.Angles[2], 360)) < .5
+			if !aligned {
+				p.fact1BridgeSawUnaligned = true
+			} else if p.fact1BridgeSawUnaligned {
+				p.fact1BridgeAlignedAt = s.Frame
+				p.fact1BridgeSawUnaligned = false
+			}
+			break
+		}
+	}
+	// Wait on the south bank outside the rotating brush's sweep. From
+	// y=740 the player can block the brush and reverse its opening.
+	if s.Self[1] < 696 || s.Self[1] >= fact1LavaBridgeFarBankY || math.Abs(s.Self[0]-864) > 10 ||
+		s.Self[2] < -687 || s.Self[2] > -666 {
+		return cmd, false
+	}
+	// The bridge stays aligned for 30 server ticks. Allow boarding only
+	// near the start of that window so there is time to reach solid floor.
+	if !aligned || p.fact1BridgeAlignedAt == 0 || s.Self[1] < 760 && s.Frame-p.fact1BridgeAlignedAt > 10 ||
+		!p.fact1BridgeLaneSupported(s) {
+		cmd.Forward, cmd.Side, cmd.Up = 0, 0, 0
+		p.World.Command.MoveSource = "fact1_wait_lava_bridge"
+		return cmd, true
+	}
+	cmd.Up = 0
+	p.World.Command.MoveSource = "fact1_cross_lava_bridge"
+	return worldMove(cmd, s, 864-s.Self[0], 56, 280, cmd.Buttons&1 != 0), true
+}
+
+func (p *Planner) fact1BridgeLaneSupported(s quake.Snapshot) bool {
+	g := p.World.Geometry
+	from := s.Self
+	for from[1] < fact1LavaBridgeFarBankY {
+		raised := quake.Vec3{from[0], from[1], from[2] + 10}
+		ahead := quake.Vec3{864, math.Min(fact1LavaBridgeFarBankY, from[1]+8), raised[2]}
+		below := ahead
+		below[2] -= 28
+		walk := g.TracePlayerWithEntities(raised, ahead, false, s.Movers, s.CollisionBodies)
+		floor := g.TracePlayerWithEntities(ahead, below, false, s.Movers, nil)
+		if !walk.Valid || walk.StartSolid || walk.Fraction < 1 || !floor.Valid || floor.StartSolid ||
+			floor.Fraction >= 1 || floor.Normal[2] < .7 || g.PlayerTouchesHazard(floor.End) {
+			return false
+		}
+		from = floor.End
+		from[2] += .125
+	}
+	return true
+}
+
+func (p *Planner) fact1BridgeRampStep(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	if s.Map != "fact1" || p.World.Campaign == nil || p.World.Campaign.State != "call_fact1_lava_bridge" ||
+		p.World.Goal != "reach_level_exit" || !s.OnGround || s.Ducked || s.Health <= 0 ||
+		p.jump != nil || p.elevator != nil || !p.World.Geometry.MovementComplete() ||
+		s.Self[2] < -557 || s.Self[2] > -523 || len(p.World.Route) == 0 {
+		return cmd, false
+	}
+	wp := p.World.Route[0]
+	target := wp.Position
+	speed := 120.
+	x, y := s.Self[0], s.Self[1]
+	probe := s
+	switch {
+	case x >= 960 && x <= 999 && math.Abs(y-465) <= 24:
+		switch {
+		case wp.Kind == 2 && wp.ToArea == 1066 && target[0] > x:
+		case wp.Kind == 7 && wp.ToArea == 962 && x < 997:
+			// Reach the east crest before turning north toward the drop.
+			target = quake.Vec3{1012, y, -523.875}
+			speed = 150
+		default:
+			return cmd, false
+		}
+	case x > 925 && x <= 959 && y >= 510 && y <= 644 &&
+		wp.Kind == 7 && wp.ToArea == 962 && wp.Position[0] < x:
+		// The north end of the trough also has a west-facing ramp.
+		// Climb it squarely before turning toward its walk-off edge.
+		target = quake.Vec3{920, y, -523.875}
+	case x >= 913 && x <= 925 && y >= 510 && y < 632 &&
+		wp.Kind == 7 && wp.ToArea == 962 && wp.Position[0] < 940:
+		// Once on the crest, follow the shelf to the departure instead
+		// of steering diagonally into the steep side of the ramp.
+		target = quake.Vec3{x, 640, -523.875}
+		// Network origins are quantized to eighths. Start the slope
+		// trace one unit of that precision above the observed contact.
+		probe.Self[2] += .125
+	default:
+		return cmd, false
+	}
+	// The horizontal hazard probe reads the 45-degree slope as a wall.
+	// Use a checked hull step that follows the rising surface.
+	decision := p.World.Command
+	move, _ := p.bunk1SupportedRouteMoveAtSpeed(probe, cmd, target, "fact1_bridge_ramp_step", cmd.Buttons&1 != 0, speed)
+	if move.Forward == 0 && move.Side == 0 {
+		p.World.Command = decision
+		return cmd, false
+	}
+	return move, true
+}
+
+func (p *Planner) planFact1BridgeCrestDrop(s quake.Snapshot) bool {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "fact1" || p.World.Campaign == nil || p.World.Campaign.State != "call_fact1_lava_bridge" ||
+		x < 913 || x > 928 || y < 630 || y > 649 || z < -536 || z > -520 || len(p.World.Route) == 0 {
+		return false
+	}
+	next := p.World.Route[0]
+	if next.Kind != 7 || next.ToArea != 962 || next.Position[0] > 940 {
+		return false
+	}
+	// The AAS landing lies underneath the upper lip. Select a point
+	// farther onto the lower bank and use the standard checked walk-off.
+	return p.planWalkOffRoute([]quake.Waypoint{
+		{Kind: 7, ToArea: 962, Position: s.Self},
+		{Kind: 7, ToArea: 962, Position: quake.Vec3{x, 684, -672}},
+	})
+}
+
+func (p *Planner) fact1LiftGalleryJump(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	route := p.World.Route
+	if s.Map != "fact1" || p.World.Campaign == nil || p.World.Campaign.State != "disable_fact1_lasers" ||
+		p.World.Goal != "reach_level_exit" || s.Health <= 0 || p.jump != nil || p.elevator != nil ||
+		x < 1331 || x > 1378 || y < 628 || y > 696 || z < -612 || z > -540 ||
+		len(route) < 2 || route[0].Kind != 5 || route[0].ToArea != 907 || route[1].ToArea != 907 {
+		return cmd, false
+	}
+	// Take off from the broad part of the shelf. Walking farther west
+	// first can break ground contact on the descending brush.
+	launch := quake.Vec3{1358, 672, -577.875}
+	landing := route[1].Position
+	landing[2] += .125
+	if s.OnGround && !s.Ducked && quake.Horizontal(s.Self, launch) <= 9 &&
+		math.Hypot(s.SelfVelocity[0], s.SelfVelocity[1]) <= 70 {
+		below := landing
+		below[2] -= 2
+		g := p.World.Geometry
+		floor := g.TracePlayerWithEntities(landing, below, false, s.Movers, s.CollisionBodies)
+		if floor.Valid && !floor.StartSolid && floor.Fraction < 1 && floor.Normal[2] >= .7 &&
+			!g.PlayerTouchesHazard(landing) && campaignJumpArcClear(g, s, s.Self, landing) {
+			p.jump = &jumpFlight{from: s.Self, landing: landing, frame: s.Frame, phase: 2,
+				speed: quake.Horizontal(s.Self, landing) / .55, motionMsec: 25, steerVelocity: true}
+			return p.jumpCommand(cmd)
+		}
+	}
+	// Line up on the shelf first. Jumping straight from the lift's exit
+	// carries the player north past the edge of the landing.
+	cmd.Forward, cmd.Side, cmd.Up = 0, 0, 0
+	p.World.Command.MoveSource = "fact1_lift_gallery_align"
+	align := launch
+	if y < 660 {
+		// Follow the wider east side until clear of the south corner.
+		// Cutting diagonally adds westward input while the player is
+		// already sliding west off the shelf.
+		align[0] = 1368
+	}
+	if !s.OnGround {
+		dx := (align[0]-x)*5 - s.SelfVelocity[0]
+		dy := (align[1]-y)*5 - s.SelfVelocity[1]
+		return worldMove(cmd, s, dx, dy, 300, false), true
+	}
+	if quake.Horizontal(s.Self, launch) <= 9 {
+		return cmd, true
+	}
+	probe := s
+	probe.Self[2] += .125
+	move, _ := p.bunk1SupportedRouteMoveAtSpeed(probe, cmd, align, "fact1_lift_gallery_align", false, 120)
+	return move, true
 }
 
 func (p *Planner) fact1EnterPipe(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
@@ -138,6 +403,107 @@ func (p *Planner) fact1PipeDropClear(s quake.Snapshot) bool {
 	return true
 }
 
+func (p *Planner) fact1PipeBreathe(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	g := p.World.Geometry
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	const water, dangerousLiquid = 32, 24
+	if s.Map != "fact1" || !p.fact1PipeDescended || s.Health <= 0 ||
+		x < 120 || x > 470 || y < 277 || y > 580 || z > -580 {
+		p.fact1PipeSubmergedAt = 0
+		return cmd, false
+	}
+	contents, known := g.StaticPointContents(s.EyePoint())
+	if !known || contents&water == 0 || contents&dangerousLiquid != 0 {
+		p.fact1PipeSubmergedAt = 0
+		return cmd, false
+	}
+	if p.fact1PipeSubmergedAt == 0 || s.Frame < p.fact1PipeSubmergedAt {
+		p.fact1PipeSubmergedAt = s.Frame
+	}
+	if s.Frame-p.fact1PipeSubmergedAt < 45 {
+		return cmd, false
+	}
+	laneClear := func(from, to quake.Vec3) bool {
+		path := g.TracePlayerWithEntities(from, to, s.Ducked, s.Movers, s.CollisionBodies)
+		return path.Valid && !path.StartSolid && path.Fraction == 1 && !g.PlayerTouchesHazard(to)
+	}
+	above := s.Self
+	above[2] = -600
+	if laneClear(s.Self, above) {
+		cmd.Forward, cmd.Side, cmd.Up = 0, 0, 300
+		p.World.Command.MoveSource = "fact1_pipe_surface"
+		return cmd, true
+	}
+	// The eastern overhang traps a player rising directly underneath it.
+	// Swim to the adjacent open pool before requesting upward motion.
+	pocket := quake.Vec3{365, 335, z}
+	if y > 460 {
+		pocket[1] = 550
+	}
+	if x < 240 {
+		pocket[0], pocket[1] = 267, 416
+	}
+	above[0], above[1] = pocket[0], pocket[1]
+	distance := quake.Horizontal(s.Self, pocket)
+	if distance < 1 || !laneClear(s.Self, pocket) || !laneClear(pocket, above) {
+		return cmd, false
+	}
+	delta := quake.Vec3{pocket[0] - x, pocket[1] - y, 0}
+	move, ok := swimToward(s, cmd, delta, min(200/distance, 12))
+	if !ok && cmd.Buttons&1 == 0 {
+		cmd.Pitch = -s.DeltaAngles[0]
+		cmd.Yaw = quake.YawTo(s.Self, pocket, s.DeltaAngles[1])
+		move, ok = swimToward(s, cmd, delta, min(200/distance, 12))
+		if ok {
+			p.World.Command.AimSource = "fact1_pipe_route"
+		}
+	}
+	if ok {
+		p.World.Command.MoveSource = "fact1_pipe_air_pocket"
+	}
+	return move, ok
+}
+
+func (p *Planner) fact1PipeWaterJump(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	if s.Map != "fact1" || p.World.Campaign == nil || p.World.Campaign.State != "call_fact1_lava_bridge" ||
+		p.World.Goal != "reach_level_exit" || s.Health <= 0 ||
+		s.Self[0] < 350 || s.Self[0] > 397 || math.Abs(s.Self[1]-496) > 10 || s.Self[2] < -610 || s.Self[2] > -530 {
+		return cmd, false
+	}
+	const waterJumpFlag = 8
+	if s.PMFlags&waterJumpFlag != 0 {
+		cmd.Forward, cmd.Side, cmd.Up = 0, 0, 0
+		p.World.Command.MoveSource = "fact1_pipe_water_jump"
+		return cmd, true
+	}
+	if s.OnGround || s.Ducked || s.PMTime != 0 || len(p.World.Route) == 0 ||
+		p.World.Route[0].Kind != 9 || p.World.Route[0].ToArea != 1886 {
+		return cmd, false
+	}
+	g := p.World.Geometry
+	mid, midKnown := g.StaticPointContents(s.Self)
+	eye, eyeKnown := g.StaticPointContents(s.EyePoint())
+	if !midKnown || !eyeKnown || mid&32 == 0 || mid&24 != 0 || eye != 0 {
+		return cmd, false
+	}
+	// Aim diagonally into the ledge. Straight ahead, the two checks made
+	// by native PM_CheckSpecialMovement do not see the water-jump opening.
+	lip := quake.Vec3{s.Self[0] + 24.575, s.Self[1] - 17.207, s.Self[2] + 4}
+	low, lowKnown := g.StaticPointContents(lip)
+	lip[2] += 16
+	high, highKnown := g.StaticPointContents(lip)
+	if !lowKnown || !highKnown || low&1 == 0 || high != 0 {
+		return cmd, false
+	}
+	cmd.Pitch = -s.DeltaAngles[0]
+	cmd.Yaw = quake.YawTo(s.Self, lip, s.DeltaAngles[1])
+	cmd.Forward, cmd.Side, cmd.Up = 220, 0, 200
+	cmd.Buttons &^= 1
+	p.World.Command.MoveSource = "fact1_pipe_water_jump"
+	p.World.Command.AimSource = "route"
+	return cmd, true
+}
+
 func (p *Planner) fact2MachineryGoal(s quake.Snapshot) (quake.Vec3, bool) {
 	for _, mover := range s.Movers {
 		if mover.Model == 70 && mover.SolidKnown && math.Abs(mover.Origin[1]) > 1 {
@@ -157,6 +523,10 @@ func (p *Planner) factoryExitButtonMove(s quake.Snapshot, cmd quake.UserCmd) (qu
 		return cmd, false
 	}
 	switch {
+	case s.Map == "fact1" && d.State == "call_fact1_lava_bridge":
+		if quake.Horizontal(s.Self, fact1LavaBridgeSwitch) <= 24 && math.Abs(s.Self[2]-fact1LavaBridgeSwitch[2]) <= 4 {
+			return p.campaignTouchButtonModel(s, cmd, 13, "fact1_lava_bridge_switch", true)
+		}
 	case s.Map == "fact1" && d.State == "open_fact1_pipe":
 		if quake.Horizontal(s.Self, fact1PipeSwitch) <= 24 && math.Abs(s.Self[2]-fact1PipeSwitch[2]) <= 4 {
 			return p.campaignTouchButtonModel(s, cmd, 77, "fact1_pipe_switch", true)

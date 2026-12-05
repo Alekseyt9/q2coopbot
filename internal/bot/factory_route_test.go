@@ -166,19 +166,133 @@ func TestFact1RoutesToLaserSwitchBeforeTakingFactoryExit(t *testing.T) {
 	s.Self = quake.Vec3{280, 416, -600}
 	s.Movers = nil
 	goal, ok = p.campaignGoal(s)
+	if !ok || goal != fact1LavaBridgeSwitch {
+		t.Fatalf("want route to the lava bridge switch, got %v", goal)
+	}
+	if route, found := p.fact1HazardDetour(s, goal); !found || len(route) == 0 {
+		t.Fatal("expected a route from the water shaft to the lava bridge switch")
+	}
+	s.Self = fact1LavaBridgeSwitch
+	s.Movers = []quake.Mover{{Model: 13, SolidKnown: true, Solid: 31}}
+	bridgeMove, pressed := p.factoryExitButtonMove(s, quake.UserCmd{Msec: 100})
+	if !pressed || bridgeMove.Forward == 0 && bridgeMove.Side == 0 {
+		t.Fatal("expected to touch the lava bridge switch")
+	}
+	s.Movers[0].Origin[0] = -4
+	goal, ok = p.campaignGoal(s)
+	if !ok || goal != fact1LavaBridgeBoard {
+		t.Fatalf("want route to the bridge approach, got %v", goal)
+	}
+	s.Self = fact1LavaBridgeBoard
+	s.Frame = 690
+	s.Movers = []quake.Mover{{Model: 88, Origin: quake.Vec3{864, 1000, -712}, Angles: quake.Vec3{0, 0, 350}, SolidKnown: true, Solid: 31}}
+	for roll := 275.625; roll < 360; roll++ {
+		bridge := s.Movers[0]
+		bridge.Angles[2] = roll
+		if g.TracePlayerWithMovers(s.Self, s.Self, false, []quake.Mover{bridge}).StartSolid {
+			t.Fatalf("waiting position intersects the bridge at roll %.3f", roll)
+		}
+	}
+	retry := p
+	retrySnapshot := s
+	retrySnapshot.Frame += 40
+	retrySnapshot.Movers = []quake.Mover{
+		{Model: 13, SolidKnown: true, Solid: 31},
+		{Model: 88, Angles: quake.Vec3{0, 0, 275.625}, SolidKnown: true, Solid: 31},
+	}
+	if !retry.fact1LavaBridgePending(retrySnapshot) {
+		t.Fatal("wanted to retry after the bridge returned to rest without aligning")
+	}
+	bridgeMove, ok = p.fact1CrossLavaBridge(s, quake.UserCmd{Forward: 100, Msec: 100})
+	if !ok || bridgeMove.Forward != 0 || p.World.Command.MoveSource != "fact1_wait_lava_bridge" {
+		t.Fatal("wanted a stationary wait while the bridge was rotating")
+	}
+	s.Movers[0].Angles[2] = 0
+	s.Frame++
+	bridgeMove, ok = p.fact1CrossLavaBridge(s, quake.UserCmd{Msec: 100})
+	if !ok || bridgeMove.Forward <= 0 || bridgeMove.Up != 0 || p.World.Command.MoveSource != "fact1_cross_lava_bridge" {
+		t.Fatalf("wanted to walk across the aligned and supported bridge, got %+v", bridgeMove)
+	}
+	s.Frame += 11
+	if _, ok := p.fact1CrossLavaBridge(s, quake.UserCmd{Msec: 100}); !ok || p.World.Command.MoveSource != "fact1_wait_lava_bridge" {
+		t.Fatal("must not start the crossing late in the alignment window")
+	}
+	s.Self = quake.Vec3{864, 1000, -671.875}
+	goal, ok = p.campaignGoal(s)
+	if !ok || goal != fact1LavaBridgeBoard {
+		t.Fatal("wanted the crossing to stay in control past the far lip")
+	}
+	if _, ok := p.fact1CrossLavaBridge(s, quake.UserCmd{Msec: 100}); !ok || p.World.Command.MoveSource != "fact1_cross_lava_bridge" {
+		t.Fatal("wanted to continue walking north past the far lip")
+	}
+	s.Self = quake.Vec3{864, fact1LavaBridgeFarBankY, -671.875}
+	goal, ok = p.campaignGoal(s)
+	if !ok || goal != fact1LavaDrain {
+		t.Fatalf("want route to the drain on the far bank, got %v", goal)
+	}
+	s.Self = fact1LavaDrain
+	s.Movers = []quake.Mover{{Model: 86, Angles: quake.Vec3{90, 0, 0}, SolidKnown: true, Solid: 31}}
+	goal, ok = p.campaignGoal(s)
 	if !ok || goal != fact1LaserSwitch {
 		t.Fatalf("want route to the laser switch, got %v", goal)
 	}
 	route, ok := p.fact1HazardDetour(s, goal)
 	if !ok || len(route) == 0 {
-		t.Fatal("expected a route from the water shaft to the switch")
+		t.Fatal("expected a route from the drained basin to the switch")
 	}
 	for _, wp := range route {
-		if wp.Kind == 5 && wp.ToArea == 1962 {
-			t.Fatal("route uses the gap that feeds into the active beam")
+		if wp.Kind == 5 && (wp.ToArea == 1962 || wp.ToArea == 864) {
+			t.Fatalf("route uses a disconnected or hazardous jump to area %d", wp.ToArea)
 		}
 	}
+	s.Self = quake.Vec3{1431, 737.5, -671.875}
+	route, ok = p.fact1HazardDetour(s, goal)
+	if !ok {
+		t.Fatal("wanted a route from the lift base")
+	}
+	foundSouthLanding := false
+	for _, wp := range route {
+		if wp.Kind == 5 && wp.ToArea == 907 && wp.Position[0] < 1300 {
+			landing := wp.Position
+			landing[2] += 1
+			below := landing
+			below[2] -= 4
+			floor := g.TracePlayer(landing, below, false)
+			foundSouthLanding = wp.Position[1] == 672
+			if !floor.Valid || floor.StartSolid || floor.Fraction >= 1 || floor.Normal[2] < .7 {
+				t.Fatalf("southern jump landing has no support at %v", landing)
+			}
+		}
+	}
+	if !foundSouthLanding {
+		t.Fatal("wanted the corrected southern lift landing")
+	}
+	for i, wp := range route {
+		if wp.Kind == 5 && wp.ToArea == 907 {
+			p.World.Route = route[i:]
+			break
+		}
+	}
+	p.goalPoint = goal
+	s.Self = quake.Vec3{1351.375, 641.125, -575.375}
+	s.SelfVelocity = quake.Vec3{-88.875, 91.125, 0}
+	s.OnGround = false
+	p.World.Snapshot = s
+	align, ok := p.fact1LiftGalleryJump(s, quake.UserCmd{Msec: 100})
+	if !ok || align.Up != 0 || align.Forward <= 0 || align.Yaw <= 0 || align.Yaw >= 16384 || p.jump != nil {
+		t.Fatalf("wanted to correct the westward slide before jumping, got %+v", align)
+	}
+	s.Self = quake.Vec3{1359.375, 663.875, -576.5}
+	s.SelfVelocity = quake.Vec3{42.75, -1.125, 21.5}
+	s.OnGround = true
+	s.Gravity = 800
+	p.World.Snapshot = s
+	if _, ok := p.fact1LiftGalleryJump(s, quake.UserCmd{Msec: 100}); !ok || p.jump == nil {
+		t.Fatal("wanted a checked jump from the aligned lift shelf")
+	}
+	p.jump = nil
 	s.Self = fact1LaserSwitch
+	s.SelfVelocity = quake.Vec3{}
 	s.Movers = []quake.Mover{{Model: 56, SolidKnown: true, Solid: 31}}
 	move, pressed := p.factoryExitButtonMove(s, quake.UserCmd{Msec: 100})
 	if !pressed || move.Forward == 0 && move.Side == 0 {
@@ -187,5 +301,156 @@ func TestFact1RoutesToLaserSwitchBeforeTakingFactoryExit(t *testing.T) {
 	s.Movers[0].Origin[1] = 4
 	if goal, ok = p.campaignGoal(s); !ok || goal == fact1LaserSwitch {
 		t.Fatalf("expected the factory exit after observing the switch pressed, got %v", goal)
+	}
+}
+
+func TestFact1PipeBreatheLeavesTheOverhang(t *testing.T) {
+	root := os.Getenv("Q2_SEARCH_SCAN_ROOT")
+	if root == "" {
+		t.Skip("assets")
+	}
+	g, err := quake.LoadMap(root, "fact1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := Planner{fact1PipeDescended: true, fact1PipeSubmergedAt: 200, World: World{Geometry: &g}}
+	s := quake.Snapshot{Map: "fact1", Self: quake.Vec3{427, 330.625, -663.875}, Health: 48, Frame: 260}
+	fire := quake.UserCmd{Msec: 100, Buttons: 1}
+	move, ok := p.fact1PipeBreathe(s, fire)
+	if !ok || move.Forward >= 0 || move.Buttons != fire.Buttons {
+		t.Fatalf("want to swim west before rising while keeping fire, got %+v", move)
+	}
+	s.Self = quake.Vec3{365, 335, -663.875}
+	move, ok = p.fact1PipeBreathe(s, fire)
+	if !ok || move.Up <= 0 || move.Buttons != fire.Buttons {
+		t.Fatalf("want to rise in the air pocket while keeping fire, got %+v", move)
+	}
+	s.Self = quake.Vec3{323.75, 559.25, -663.875}
+	move, ok = p.fact1PipeBreathe(s, fire)
+	if !ok || move.Forward <= 0 || move.Buttons != fire.Buttons {
+		t.Fatalf("want to swim out of the northern overhang while keeping fire, got %+v", move)
+	}
+}
+
+func TestFact1BridgeRampStepUsesTheMeasuredBSPFloor(t *testing.T) {
+	root := os.Getenv("Q2_SEARCH_SCAN_ROOT")
+	if root == "" {
+		t.Skip("assets")
+	}
+	g, err := quake.LoadMap(root, "fact1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "fact1", Self: quake.Vec3{977.875, 470.25, -543.875}, OnGround: true, Health: 79}
+	p := Planner{World: World{Geometry: &g, Goal: "reach_level_exit",
+		Campaign: &CampaignDecision{State: "call_fact1_lava_bridge"},
+		Route:    []quake.Waypoint{{Kind: 2, ToArea: 1066, Position: quake.Vec3{989.0707397460938, 465, -533.9292602539062}}},
+	}}
+	move, ok := p.fact1BridgeRampStep(s, quake.UserCmd{Msec: 100})
+	if !ok || move.Forward <= 0 || move.Up != 0 {
+		t.Fatalf("want a grounded step towards the landing, got %+v", move)
+	}
+	p.World.Route[0].ToArea = 962
+	if _, ok := p.fact1BridgeRampStep(s, quake.UserCmd{Msec: 100}); ok {
+		t.Fatal("the ramp step must not override unrelated walking reaches")
+	}
+	s.Self = quake.Vec3{989.125, 464.625, -532.75}
+	p.World.Route[0] = quake.Waypoint{Kind: 7, ToArea: 962, Position: quake.Vec3{999, 647, -524}}
+	move, ok = p.fact1BridgeRampStep(s, quake.UserCmd{Msec: 100})
+	if !ok || move.Forward <= 0 || move.Up != 0 || move.Yaw != 0 {
+		t.Fatalf("want to finish climbing east before turning north, got %+v", move)
+	}
+	p.World.Route[0].Position = quake.Vec3{921, 647, -524}
+	for _, start := range []quake.Vec3{{953, 635, -554.875}, {948, 547.625, -549.875}} {
+		s.Self = start
+		move, ok = p.fact1BridgeRampStep(s, quake.UserCmd{Msec: 100})
+		if !ok || move.Forward <= 0 || move.Up != 0 || move.Yaw != -32768 {
+			t.Fatalf("want to climb the west ramp from %v before turning north, got %+v", start, move)
+		}
+	}
+	for _, start := range []quake.Vec3{{924.125, 580.375, -526}, {922.625, 569.25, -524.625}} {
+		s.Self = start
+		move, ok = p.fact1BridgeRampStep(s, quake.UserCmd{Msec: 100})
+		if !ok || move.Forward <= 0 || move.Up != 0 || move.Yaw != 16384 {
+			t.Fatalf("want to follow the west crest north from %v, got %+v", start, move)
+		}
+	}
+	p.Nav, err = quake.LoadAAS(filepath.Join(root, "maps", "fact1.aas"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Self = quake.Vec3{924.125, 642.25, -526}
+	s.Gravity = 800
+	p.World.Snapshot = s
+	p.goalPoint = fact1LavaBridgeSwitch
+	if !p.planFact1BridgeCrestDrop(s) || p.jump.landing[1] < 672 {
+		t.Fatal("wanted a checked walk-off onto the lower bank")
+	}
+}
+
+func TestFact1PipeWaterJumpFacesTheOpenLedge(t *testing.T) {
+	root := os.Getenv("Q2_SEARCH_SCAN_ROOT")
+	if root == "" {
+		t.Skip("assets")
+	}
+	g, err := quake.LoadMap(root, "fact1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := Planner{World: World{Geometry: &g, Goal: "reach_level_exit",
+		Campaign: &CampaignDecision{State: "call_fact1_lava_bridge"},
+		Route:    []quake.Waypoint{{Kind: 9, ToArea: 1886, Position: quake.Vec3{400, 495, -560}}},
+	}}
+	s := quake.Snapshot{Map: "fact1", Self: quake.Vec3{367.875, 496.125, -590.125}, Health: 100}
+	move, ok := p.fact1PipeWaterJump(s, quake.UserCmd{Msec: 100, Buttons: 1})
+	if !ok || move.Yaw >= 0 || move.Up <= 0 || move.Buttons&1 != 0 {
+		t.Fatalf("want to face the diagonal water-jump opening, got %+v", move)
+	}
+}
+
+func TestFact1LeaveDrainValveStepsDownToRoute(t *testing.T) {
+	root := os.Getenv("Q2_SEARCH_SCAN_ROOT")
+	if root == "" {
+		t.Skip("assets")
+	}
+	g, err := quake.LoadMap(root, "fact1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := Planner{World: World{Geometry: &g, Goal: "reach_level_exit",
+		Campaign: &CampaignDecision{State: "disable_fact1_lasers"},
+		Route:    []quake.Waypoint{{Kind: 2, ToArea: 830, Position: quake.Vec3{1221.327, 1246.9, -672}}},
+	}}
+	s := quake.Snapshot{Map: "fact1", Self: quake.Vec3{1093.625, 1245.75, -663.875}, OnGround: true, Health: 48}
+	cmd := quake.UserCmd{Msec: 100, Buttons: 1, Yaw: 8192}
+	move, ok := p.fact1LeaveDrainValve(s, cmd)
+	if !ok || move.Forward <= 0 || move.Side == 0 || move.Up != 0 ||
+		move.Buttons != cmd.Buttons || move.Yaw != cmd.Yaw || p.World.Command.MoveSource != "fact1_leave_drain_valve" {
+		t.Fatalf("wanted a supported eastward step with aim and fire preserved, got %+v, %v", move, ok)
+	}
+	s.Self = quake.Vec3{1136, 1245.75, -671.875}
+	if _, ok := p.fact1LeaveDrainValve(s, cmd); ok {
+		t.Fatal("wanted normal navigation to resume after leaving the valve")
+	}
+}
+
+func TestFact1RespawnRepeatsPipeWhenLaserDoorIsLocked(t *testing.T) {
+	root := os.Getenv("Q2_SEARCH_SCAN_ROOT")
+	if root == "" {
+		t.Skip("assets")
+	}
+	p := Planner{Campaign: true, CampaignRoute: []string{"fact1", "fact2"}}
+	p.setMap("fact1", root)
+	p.fact1PipeOpened = true
+	p.fact1PipeDescended = true
+	p.fact1LavaBridgeCalledAt = 30
+	p.fact1LavaBridgeCrossed = true
+	p.fact1LavaDrained = true
+	p.World.Snapshot = quake.Snapshot{Map: "fact1", Frame: 100, Health: 0}
+	s := quake.Snapshot{Map: "fact1", Frame: 101, Self: quake.Vec3{-496, 192, 24.125}, OnGround: true, Health: 100}
+	p.update(s, root)
+	goal, ok := p.campaignGoal(s)
+	if !ok || goal != fact1PipeApproach || !p.fact1LavaDrained || p.fact1LavaBridgeCrossed {
+		t.Fatalf("want to repeat pipe traversal with lava still drained, got goal %v, drained=%t crossed=%t", goal, p.fact1LavaDrained, p.fact1LavaBridgeCrossed)
 	}
 }

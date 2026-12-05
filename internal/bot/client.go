@@ -1469,6 +1469,15 @@ func (c *Client) run(ctx context.Context) error {
 				if move, ok := c.planner.jail1CanalSwim(c.planner.World.Snapshot, cmd); ok {
 					cmd = move
 				}
+				if move, ok := c.planner.fact1CrossLavaBridge(c.planner.World.Snapshot, cmd); ok {
+					cmd = move
+				} else if move, ok := c.planner.fact1LeaveDrainValve(c.planner.World.Snapshot, cmd); ok {
+					cmd = move
+				} else if move, ok := c.planner.fact1PipeWaterJump(c.planner.World.Snapshot, cmd); ok {
+					cmd = move
+				} else if move, ok := c.planner.fact1PipeBreathe(c.planner.World.Snapshot, cmd); ok {
+					cmd = move
+				}
 				if shot, ok := c.planner.jail1ObstacleShot(c.planner.World.Snapshot, cmd); ok {
 					cmd = shot
 				}

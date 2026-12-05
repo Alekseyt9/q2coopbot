@@ -61,6 +61,55 @@ func TestBunk1NorthRampRejoinsFromOuterSlope(t *testing.T) {
 	}
 }
 
+func TestBunk1WestStairStepDescendsVerifiedTread(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/bunk1.aas"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 BSP/AAS")
+	}
+	g, err := quake.LoadMap(root, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := quake.Vec3{-954.875, 415.375, 24.125}
+	p := Planner{campaignDestination: "ware1", World: World{Geometry: &g, Goal: "reach_level_exit",
+		Route: []quake.Waypoint{{Kind: 2, Position: target}}}}
+	s := quake.Snapshot{Map: "bunk1", Self: quake.Vec3{-954.875, 399.375, 24.125}, Health: 49, OnGround: true}
+	move, ok := p.bunk1WestStairStep(s, quake.UserCmd{Msec: 100}, target)
+	step := predictCombatGroundStep(s, move)
+	if !ok || step == nil || step.Displacement[1] <= 0 || move.Up != 0 || p.World.Command.MoveSource != "bunk1_west_stair_step" {
+		t.Fatalf("want a northward step down to the next tread, got %+v and %+v", move, p.World.Command)
+	}
+}
+
+func TestBunk1WestCorridorRiseClearsRiserBeforeMovingWest(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/bunk1.aas"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 BSP/AAS")
+	}
+	g, err := quake.LoadMap(root, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "bunk1", Self: quake.Vec3{-1128.375, 1700.375, -7.875},
+		Frame: 100, Health: 100, OnGround: true}
+	p := Planner{campaignDestination: "ware1", World: World{Geometry: &g, Goal: "reach_level_exit", Snapshot: s,
+		Route: []quake.Waypoint{{Kind: 2, ToArea: 1712, Position: quake.Vec3{-1481, 1696, 24}}}}}
+	if !p.planBunk1WestCorridorRise(s) {
+		t.Fatal("wanted a checked rise from the recorded approach")
+	}
+	cmd, ok := p.jumpCommand(quake.UserCmd{Msec: 100})
+	if !ok || cmd.Up != 200 || cmd.Forward != 0 || cmd.Side != 0 {
+		t.Fatalf("want to jump vertically first, got %+v", cmd)
+	}
+	p.World.Snapshot.Frame++
+	p.World.Snapshot.OnGround = false
+	p.World.Snapshot.Self[2] = 28
+	cmd, ok = p.jumpCommand(quake.UserCmd{Msec: 100})
+	if !ok || cmd.Forward <= 0 || cmd.Up != 0 {
+		t.Fatalf("want to move west after clearing the riser, got %+v", cmd)
+	}
+}
+
 func TestBunk1WallThirdGapRejoinsTakeoff(t *testing.T) {
 	const root = "../../workspace/runtime/q2go/baseq2"
 	if _, err := os.Stat(root + "/maps/bunk1.aas"); os.IsNotExist(err) {

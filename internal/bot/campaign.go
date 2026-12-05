@@ -413,6 +413,18 @@ func (p *Planner) campaignGoal(s quake.Snapshot) (quake.Vec3, bool) {
 			d.State = "descend_fact1_pipe"
 			return fact1PipeApproach, true
 		}
+		if p.fact1LavaBridgePending(s) {
+			d.State = "call_fact1_lava_bridge"
+			return fact1LavaBridgeSwitch, true
+		}
+		if p.fact1LavaBridgeCrossingPending(s) {
+			d.State = "cross_fact1_lava_bridge"
+			return fact1LavaBridgeBoard, true
+		}
+		if p.fact1LavaDrainPending(s) {
+			d.State = "drain_fact1_lava"
+			return fact1LavaDrain, true
+		}
 		d.State = "disable_fact1_lasers"
 		return fact1LaserSwitch, true
 	}

@@ -89,12 +89,32 @@ func (p *Planner) boss2SearchArena(s quake.Snapshot, arena quake.Vec3) (quake.Ve
 			return quake.Vec3{}, false
 		}
 	}
+	g := p.World.Geometry
+	nav := p.campaignDependencyNavigator(s)
+	for _, enemy := range s.Enemies {
+		if enemy.ModelPath != boss2MakronModel || enemy.Origin[1] > -1300 {
+			continue
+		}
+		// The usual arena circuits pass north of the rear wall.
+		// A rider behind it can be reacquired from the south gallery.
+		for _, point := range [...]quake.Vec3{{-384, -1456, 152.125}, {0, -1456, 152.125}} {
+			eye := point
+			eye[2] += 22
+			aim := enemy.AimPoint()
+			if quake.Distance(s.Self, point) <= 24 || !g.ClearShot(eye, aim) ||
+				g.DoorShotBlocked(s.Movers, eye, aim) || g.ObservedMoverShotBlocked(s.Movers, eye, aim) {
+				continue
+			}
+			if route, ok := nav.Route(s.Self, point); ok && len(route) > 0 {
+				boss.searching = true
+				return point, true
+			}
+		}
+	}
 	if !boss.searching && quake.Distance(s.Self, arena) > 24 {
 		return quake.Vec3{}, false
 	}
 	boss.searching = true
-	g := p.World.Geometry
-	nav := p.campaignDependencyNavigator(s)
 	lanes := [...]quake.Vec3{{48, -1040, 152.125}, {-518, -972, 152.125}, {-545, -535, 152.125}, {55, -475, 152.125}}
 	for range lanes {
 		point := lanes[boss.searchPoint]
