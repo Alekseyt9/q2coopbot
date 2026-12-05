@@ -306,6 +306,23 @@ func (p *Planner) power2CoolingStairMove(s quake.Snapshot, cmd quake.UserCmd) (q
 	return move, true
 }
 
+func (p *Planner) power2CoolingApproachCorner(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "power2" || p.campaignTransition != "cool1$cool1b" || p.World.Goal != "reach_level_exit" ||
+		!s.OnGround || s.Ducked || s.Health <= 0 || !p.World.Geometry.MovementComplete() ||
+		p.jump != nil || p.elevator != nil || x < -278 || x > -170 || y < 388 || y > 512 ||
+		math.Abs(z-88.125) > 2 {
+		return cmd, false
+	}
+	// The AAS waypoint grazes the corner. Use the clear lane south of
+	// the wall, then turn north onto the approach to the stairs.
+	target := quake.Vec3{x, 521, z}
+	if x > -236 {
+		target = quake.Vec3{-244, 414, z}
+	}
+	return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, "power2_cooling_approach_corner", 145)
+}
+
 func (p *Planner) power2RejoinCoolingRoute(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
 	g := p.World.Geometry

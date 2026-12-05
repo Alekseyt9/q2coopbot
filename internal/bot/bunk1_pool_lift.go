@@ -223,14 +223,20 @@ func (p *Planner) bunk1PoolLiftLandingCombatMove(s quake.Snapshot, cmd quake.Use
 	route := p.World.Route
 	if !p.bunk1PoolLiftLanded || s.Map != "bunk1" || p.World.Goal != "reach_level_exit" || p.jump != nil ||
 		!s.OnGround || s.Health <= 0 || !p.World.Geometry.MovementComplete() || len(route) == 0 ||
-		x < -845 || x > 180 || y < 275 || y > 510 || math.Abs(z-296.125) > 2 {
+		x < -845 || x > 180 || y < 142 || y > 510 || math.Abs(z-296.125) > 2 {
 		return cmd, false
 	}
 	next := route[0]
-	if next.Kind != 2 {
+	southArm := next.ToArea == 2151 || next.ToArea == 3277
+	if next.Kind != 2 || (y < 275 && !southArm) {
 		return cmd, false
 	}
 	switch next.ToArea {
+	case 2151, 3277:
+		// Rejoin the gallery from the southern arm after a combat retreat.
+		if x < -46 || x > 118 || y >= 275 {
+			return cmd, false
+		}
 	case 2141, 2149, 2163, 2170, 2173, 2206, 2208:
 		if x < -238 {
 			return cmd, false
@@ -270,7 +276,7 @@ func (p *Planner) bunk1PoolLiftLandingCombatMove(s quake.Snapshot, cmd quake.Use
 		return cmd, true
 	}
 	if move, ok := p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, source, speed); ok {
-		if next.ToArea == 2222 || next.ToArea == 2556 || next.ToArea == 2566 {
+		if southArm || next.ToArea == 2222 || next.ToArea == 2556 || next.ToArea == 2566 {
 			return p.checkedCombatLedgeMove(s, move, true, "bunk1_upper_gallery_brake"), true
 		}
 		return move, true
@@ -320,19 +326,29 @@ func (p *Planner) bunk1PoolGalleryBypass(s quake.Snapshot, cmd quake.UserCmd, go
 // ahead to stop while engaging monsters on the levels below.
 func (p *Planner) bunk1UpperGalleryBrake(s quake.Snapshot, cmd quake.UserCmd) quake.UserCmd {
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	approach := x >= -528 && x <= 118 && y >= 142 && y <= 410
+	westWalkway := x >= -2190 && x <= -1930 && y >= 1370 && y <= 1490
 	if !p.bunk1PoolLiftLanded || s.Map != "bunk1" || !s.OnGround || s.Health <= 0 ||
 		p.jump != nil || p.elevator != nil || !p.World.Geometry.MovementComplete() ||
-		x < -528 || x > 118 || y < 142 || y > 410 || z < 294 || z > 306 {
+		(!approach && !westWalkway) || z < 294 || z > 306 {
 		return cmd
 	}
 	cmd.Up = min(cmd.Up, 0)
+	if westWalkway && y < 1410 && p.World.Goal == "reach_level_exit" {
+		// Once on the raised lip, go back toward the gallery before
+		// letting combat movement send the bot along the drop again.
+		target := quake.Vec3{x, 1432, z}
+		if move, ok := p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, "bunk1_west_walkway_rejoin", 100); ok {
+			return p.checkedCombatLedgeMove(s, move, true, "bunk1_upper_gallery_brake")
+		}
+	}
 	return p.checkedCombatLedgeMove(s, cmd, true, "bunk1_upper_gallery_brake")
 }
 
 func (p *Planner) bunk1PoolLiftCommand(s quake.Snapshot, cmd quake.UserCmd, keepAim bool) (quake.UserCmd, bool) {
 	d := p.campaignDependency
 	if s.Map != "bunk1" || !bunk1ReturnEnabled() || d == nil || d.DoorModel != 79 || !d.ButtonMoved ||
-		p.World.Goal != "reach_level_exit" || p.World.Geometry == nil {
+		(p.World.Goal != "reach_level_exit" && p.World.Goal != "recover_health") || p.World.Geometry == nil {
 		return cmd, false
 	}
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
@@ -363,6 +379,16 @@ func (p *Planner) bunk1PoolLiftCommand(s quake.Snapshot, cmd quake.UserCmd, keep
 	for _, lift := range s.Movers {
 		if lift.Model != 79 {
 			continue
+		}
+		if !d.LiftBoarded && d.LiftBoarding && s.OnGround && lift.Origin[2] > -198 {
+			// Combat can put the bot on the rim while the platform starts to
+			// rise. Contact with the moving brush confirms the ride.
+			if _, supported := p.World.Geometry.MoverFooting(lift, s.Self, 2); supported {
+				d.LiftBoarded = true
+			}
+		}
+		if p.World.Goal == "recover_health" && !d.LiftBoarded {
+			return cmd, false
 		}
 		if d.LiftBoarded {
 			if lift.Origin[2] < -1 || !s.OnGround {

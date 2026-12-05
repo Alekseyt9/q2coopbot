@@ -216,7 +216,7 @@ func (p *Planner) rejoinBase3ExitLedge(s quake.Snapshot, cmd quake.UserCmd) (qua
 	g := p.World.Geometry
 	if !base3OpenedKeyExit(p.World) || p.World.Goal != "reach_level_exit" ||
 		!s.OnGround || s.Health <= 0 || p.Nav == nil || g == nil || !g.MovementComplete() ||
-		math.Abs(s.Self[0]-2159.875) > 8 || math.Abs(s.Self[1]-601.75) > 16 || math.Abs(s.Self[2]+447.875) > 1 {
+		math.Abs(s.Self[0]-2159.875) > 8 || s.Self[1] < 574 || s.Self[1] > 618 || math.Abs(s.Self[2]+447.875) > 1 {
 		return cmd, false
 	}
 	route := p.World.Route

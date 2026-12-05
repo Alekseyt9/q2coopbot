@@ -321,7 +321,22 @@ func (p *Planner) bunk1PoolShelfRejoin(s quake.Snapshot, cmd quake.UserCmd, keep
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
 	g := p.World.Geometry
 	if !p.bunk1PoolGateReady() || s.Map != "bunk1" || p.World.Goal != "reach_level_exit" || p.jump != nil ||
-		s.Health <= 0 || !s.OnGround || !g.MovementComplete() || x <= -415 || x > -378 || y < 1311 || y > 1344 ||
+		s.Health <= 0 || !s.OnGround || !g.MovementComplete() {
+		return cmd, false
+	}
+	route := p.World.Route
+	// The first water-jump marker lies on a level shelf. Step out of the
+	// shallow water on that shelf before trying the rise farther east.
+	if x >= -608 && x <= -574 && y >= 1218 && y < 1240 && math.Abs(z+39.875) <= 1 &&
+		len(route) > 0 && route[0].Kind == 9 && route[0].ToArea == 697 {
+		const source = "bunk1_pool_low_shelf_rejoin"
+		target := quake.Vec3{x, 1244, z}
+		if keepAim {
+			return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, source, 105)
+		}
+		return p.bunk1SupportedRouteMoveAtSpeed(s, cmd, target, source, false, 105)
+	}
+	if x <= -415 || x > -378 || y < 1311 || y > 1344 ||
 		(math.Abs(z-8.125) > 2 && math.Abs(z+7.875) > 2) ||
 		(keepAim && (cmd.Forward != 0 || cmd.Side != 0)) {
 		return cmd, false

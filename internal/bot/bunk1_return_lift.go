@@ -698,6 +698,89 @@ func (p *Planner) planBunk1EastShelfWalkOff(s quake.Snapshot) {
 	}
 }
 
+var (
+	bunk1NorthLiftLanding   = quake.Vec3{-1376, 2399, -103.875}
+	bunk1NorthBridgeLanding = quake.Vec3{-1566, 2304, 86.125}
+)
+
+func (p *Planner) planBunk1NorthLiftDescent(s quake.Snapshot) {
+	g, route := p.World.Geometry, p.World.Route
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "bunk1" || p.campaignDestination != "ware1" || p.World.Goal != "reach_level_exit" ||
+		!s.OnGround || s.Health <= 0 || p.Nav == nil || !g.MovementComplete() ||
+		p.jump != nil || p.elevator != nil || math.Hypot(s.SelfVelocity[0], s.SelfVelocity[1]) > 25 ||
+		len(route) < 3 || route[0].Kind != 7 {
+		return
+	}
+	landing, exit, speed := bunk1NorthLiftLanding, bunk1NorthLiftLanding, 42.0
+	switch {
+	case route[0].ToArea == 259 && route[2].Model == 45 && x >= -1350 && x <= -1315 &&
+		y >= 2388 && y <= 2415 && math.Abs(z+7.875) <= 2:
+		// The opening south of the AAS waypoint clears the lift shaft.
+	case route[0].ToArea == 264 && p.goalPoint == bunk1PoolButtonStand &&
+		x >= -1655 && x <= -1628 && math.Abs(y-2304) <= 12 && math.Abs(z-408.125) <= 2:
+		// The upper wall overlaps the AAS landing column. Land on the
+		// ramp west of it, then use the low exit toward the pool button.
+		landing, exit, speed = bunk1NorthBridgeLanding, quake.Vec3{-1530, 2304, 88.125}, 65
+		from, to := landing, exit
+		from[2] += 2
+		to[2] += 2
+		egress := g.TracePlayerWithEntities(from, to, false, s.Movers, s.CollisionBodies)
+		if !egress.Valid || egress.StartSolid || egress.Fraction < 1 || g.LaserMoveHazard(from, to) {
+			return
+		}
+	default:
+		return
+	}
+	above := quake.Vec3{landing[0], landing[1], z}
+	duck := s.Ducked
+	entry := g.TracePlayerWithEntities(s.Self, above, duck, s.Movers, s.CollisionBodies)
+	if !duck && entry.StartSolid {
+		duck = true
+		entry = g.TracePlayerWithEntities(s.Self, above, duck, s.Movers, s.CollisionBodies)
+	}
+	if !entry.Valid || entry.StartSolid || entry.Fraction < 1 || g.LaserMoveHazard(s.Self, above) {
+		return
+	}
+	for _, offset := range [][2]float64{{0, 0}, {-6, -6}, {-6, 6}, {6, -6}, {6, 6}} {
+		from := quake.Vec3{above[0] + offset[0], above[1] + offset[1], z}
+		end := quake.Vec3{from[0], from[1], landing[2] - 8}
+		floor := g.TracePlayerWithEntities(from, end, duck, s.Movers, s.CollisionBodies)
+		if !floor.Valid || floor.StartSolid || floor.Fraction == 1 || floor.Normal[2] < .7 ||
+			math.Abs(floor.End[2]-landing[2]) > 2 || g.PlayerTouchesHazard(floor.End) || g.LaserMoveHazard(from, floor.End) {
+			return
+		}
+	}
+	damage := estimatedDropDamage(z-landing[2], s.SelfVelocity[2], s.Gravity)
+	if _, ok := p.Nav.Route(exit, p.goalPoint); !ok || !affordableDrop(s.Health, damage) {
+		return
+	}
+	p.jump = &jumpFlight{from: s.Self, landing: landing, frame: s.Frame, speed: speed, phase: 2, drop: true, duck: duck, expectedDamage: damage}
+}
+
+func (p *Planner) bunk1NorthLiftCombatDescent(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	if s.Map != "bunk1" || p.campaignDestination != "ware1" || s.Health <= 0 {
+		return cmd, false
+	}
+	if p.jump == nil {
+		p.planBunk1NorthLiftDescent(s)
+	}
+	if p.jump == nil || !p.jump.drop || p.jump.landing != bunk1NorthLiftLanding && p.jump.landing != bunk1NorthBridgeLanding {
+		return cmd, false
+	}
+	decision := p.World.Command
+	move, ok := p.jumpCommand(quake.UserCmd{Msec: cmd.Msec})
+	if !ok {
+		p.World.Command = decision
+		return cmd, false
+	}
+	decision.MoveSource = p.World.Command.MoveSource
+	decision.MoveLimitReason = p.World.Command.LimitReason
+	decision.Skill = p.World.Command.Skill
+	p.World.Command = decision
+	return copyRouteMovement(cmd, move, s), true
+}
+
 func (p *Planner) bunk1MainLiftButtonCombatMove(s quake.Snapshot, cmd quake.UserCmd, button quake.Vec3) (quake.UserCmd, bool) {
 	target := button
 	if len(p.World.Route) > 0 {

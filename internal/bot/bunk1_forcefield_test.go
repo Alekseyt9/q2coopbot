@@ -873,6 +873,15 @@ func TestBunk1PoolLiftWaitsOnDockDuringCombat(t *testing.T) {
 	if !ok || step == nil || step.Displacement[1] >= 0 || !d.LiftBoarding {
 		t.Fatalf("did not board the lowered platform: %+v %t", move, ok)
 	}
+	s.Self = quake.Vec3{16.125, 528.125, 154.125}
+	s.Health = 7
+	s.Movers[0].Origin[2] = -142
+	p.World.Goal = "recover_health"
+	move, ok = p.bunk1PoolLiftCommand(s, fire, true)
+	if !ok || !d.LiftBoarded || move.Forward != 0 || move.Side != 0 || move.Buttons != fire.Buttons {
+		t.Fatalf("expected to finish the ride from the supported rim while seeking health: %+v %t", move, ok)
+	}
+	p.World.Goal = "reach_level_exit"
 	s.Self = bunk1PoolLiftStand
 	s.Movers = []quake.Mover{{Model: 80, Solid: 31, SolidKnown: true}}
 	p.World.Snapshot = s

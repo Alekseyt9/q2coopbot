@@ -21,6 +21,7 @@ type jumpFlight struct {
 	preciseTakeoff    bool // split the last run-up command at the planned edge
 	phase             int  // 0: retreat; 1: accelerate; 2: flight; 3: brake; 4: grounded alignment
 	drop              bool // verified walk-off reach; never apply a jump impulse
+	duck              bool // keep the verified crouched hull through a descent
 	warehouseRoof     bool
 	ware1CargoDrop    bool
 	ware1TrackDrop    bool
@@ -375,6 +376,9 @@ func (p *Planner) jumpCommand(cmd quake.UserCmd) (quake.UserCmd, bool) {
 	}
 	if j.drop && !j.airborne && s.OnGround && s.Frame-j.frame < 2 {
 		// Shed the approach velocity before stepping off: air braking is weak.
+		if j.duck {
+			cmd.Up = -200
+		}
 		p.World.Command = CommandDecision{MoveSource: "none", Skill: skill, LimitReason: "drop_prepare"}
 		return cmd, true
 	}
@@ -511,6 +515,9 @@ func (p *Planner) jumpCommand(cmd quake.UserCmd) (quake.UserCmd, bool) {
 	}
 	if j.motionMsec != 0 {
 		cmd.Msec = j.motionMsec
+	}
+	if j.duck {
+		cmd.Up = -200
 	}
 	phase := prefix + "_flight"
 	if !j.airborne && !j.drop {

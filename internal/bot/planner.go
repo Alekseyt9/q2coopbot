@@ -429,6 +429,9 @@ func (p *Planner) setMap(name, root string) {
 	if p.Campaign && name == "power1" {
 		removePower1BlockedKeyReach(n, p.World.Geometry)
 	}
+	if p.Campaign && name == "bunk1" {
+		removeBunk1BlockedWallReaches(n, p.World.Geometry)
+	}
 	p.Nav = n
 	p.World.AASLoaded = true
 	p.World.Areas = len(n.Areas)
@@ -1055,6 +1058,7 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 		return move
 	}
 	p.planBunk1EastShelfWalkOff(s)
+	p.planBunk1NorthLiftDescent(s)
 	p.planBunk1CrateDeckRejoin(s)
 	p.planPower1ReactorShaft()
 	if flight, active := p.jumpCommand(cmd); active {

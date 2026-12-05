@@ -1312,6 +1312,9 @@ func (c *Client) run(ctx context.Context) error {
 						if move, ok := c.planner.rejoinBase3UnderStairs(c.planner.World.Snapshot, cmd); ok {
 							cmd = move
 						}
+						if move, ok := c.planner.rejoinBase3ExitLedge(c.planner.World.Snapshot, cmd); ok {
+							cmd = move
+						}
 						if move, ok := c.planner.base3KeyLedgeRejoin(c.planner.World.Snapshot, cmd); ok {
 							cmd = move
 						}
@@ -1326,6 +1329,9 @@ func (c *Client) run(ctx context.Context) error {
 							cmd = move
 						}
 						if move, ok := c.planner.bunk1CrateWalkDown(c.planner.World.Snapshot, cmd); ok {
+							cmd = move
+						}
+						if move, ok := c.planner.bunk1NorthLiftCombatDescent(c.planner.World.Snapshot, cmd); ok {
 							cmd = move
 						}
 						if move, ok := c.planner.bunk1WarehouseLiftMove(c.planner.World.Snapshot, cmd, true); ok {
@@ -1463,6 +1469,9 @@ func (c *Client) run(ctx context.Context) error {
 				cmd = c.planner.guardMine1ReturnExit(c.planner.World.Snapshot, cmd)
 				cmd = c.planner.guardPower2ReturnExit(c.planner.World.Snapshot, cmd)
 				cmd = c.planner.guardPower2CoolingCliff(c.planner.World.Snapshot, cmd)
+				if move, ok := c.planner.power2CoolingApproachCorner(c.planner.World.Snapshot, cmd); ok {
+					cmd = move
+				}
 				if move, ok := c.planner.power2RejoinCoolingRoute(c.planner.World.Snapshot, cmd); ok {
 					cmd = move
 				}

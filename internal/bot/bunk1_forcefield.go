@@ -3,9 +3,32 @@ package bot
 import (
 	"math"
 	"os"
+	"slices"
 
 	"q2coopbot/internal/quake"
 )
+
+func removeBunk1BlockedWallReaches(nav *quake.Navigator, g *quake.MapInfo) {
+	const wallModel = 9
+	if !g.MovementComplete() {
+		return
+	}
+	for _, entity := range g.Entities {
+		if entity.Model != wallModel || entity.Class != "func_wall" ||
+			entity.TargetName != "" || entity.SpawnFlags&7 != 0 {
+			continue
+		}
+		// The static west wall is a separate BSP model. The AAS has
+		// walking reaches across its brush even though it never opens.
+		wall := quake.Mover{Model: wallModel, Solid: 31, SolidKnown: true}
+		for i, edges := range nav.Edges {
+			nav.Edges[i] = slices.DeleteFunc(edges, func(edge quake.Edge) bool {
+				return edge.Kind == 2 && !g.MoverHullClear(wall, edge.Start, edge.End)
+			})
+		}
+		return
+	}
+}
 
 func (p *Planner) bunk1ForcefieldGapCombatMove(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
 	if os.Getenv("Q2_BUNK1_FORCEFIELD_JUMP") != "1" || !bunk1ReturnEnabled() ||
@@ -1071,11 +1094,25 @@ func (p *Planner) bunk1PoolGateReady() bool {
 
 func (p *Planner) bunk1RejoinCrateLane(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
 	if !bunk1ReturnEnabled() || s.Map != "bunk1" || p.campaignDestination != "ware1" ||
-		p.World.Geometry == nil || p.World.Goal != "reach_level_exit" || p.World.Navigation != "unreachable" ||
+		p.World.Geometry == nil || p.World.Goal != "reach_level_exit" ||
 		p.campaignDependency != nil || p.elevator != nil || p.jump != nil || !s.OnGround || s.Health <= 0 {
 		return cmd, false
 	}
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if x >= -995 && x <= -845 && y >= 1024 && y <= 1041 && z >= -40 && z <= -14 &&
+		p.goalPoint == (quake.Vec3{-2184, 1536, 24.125}) {
+		for _, mover := range s.Movers {
+			if mover.Model == 78 && mover.SolidKnown && mover.Solid == 31 {
+				// The tilted brush is continuous footing. Follow its slope
+				// west when the route mistakes it for a drop to the floor below.
+				target := quake.Vec3{-1008, y, z}
+				return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, "bunk1_crate_lane_ramp", 120)
+			}
+		}
+	}
+	if p.World.Navigation != "unreachable" {
+		return cmd, false
+	}
 	if p.Nav != nil && x >= -1720 && x <= -1660 && y >= 1432 && y <= 1500 && math.Abs(z-24.125) <= 2 {
 		// The AAS area above the hatch can be disconnected by the live
 		// mover. West of its footprint the yard has continuous support.
