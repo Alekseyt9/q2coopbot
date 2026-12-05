@@ -1473,6 +1473,8 @@ func (c *Client) run(ctx context.Context) error {
 					cmd = move
 				} else if move, ok := c.planner.fact1LeaveDrainValve(c.planner.World.Snapshot, cmd); ok {
 					cmd = move
+				} else if move, ok := c.planner.fact1ClimbGalleryLadder(c.planner.World.Snapshot, cmd); ok {
+					cmd = move
 				} else if move, ok := c.planner.fact1PipeWaterJump(c.planner.World.Snapshot, cmd); ok {
 					cmd = move
 				} else if move, ok := c.planner.fact1PipeBreathe(c.planner.World.Snapshot, cmd); ok {

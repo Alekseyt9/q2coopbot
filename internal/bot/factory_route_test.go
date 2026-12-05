@@ -233,6 +233,17 @@ func TestFact1RoutesToLaserSwitchBeforeTakingFactoryExit(t *testing.T) {
 	s.Self = fact1LavaDrain
 	s.Movers = []quake.Mover{{Model: 86, Angles: quake.Vec3{90, 0, 0}, SolidKnown: true, Solid: 31}}
 	goal, ok = p.campaignGoal(s)
+	if !ok || goal != fact1LadderSwitch {
+		t.Fatalf("want route to the ladder switch after draining the basin, got %v", goal)
+	}
+	s.Self = fact1LadderSwitch
+	s.Movers = []quake.Mover{{Model: 25, SolidKnown: true, Solid: 31}}
+	ladderMove, pressed := p.factoryExitButtonMove(s, quake.UserCmd{Msec: 100})
+	if !pressed || ladderMove.Forward == 0 && ladderMove.Side == 0 {
+		t.Fatal("wanted a supported touch of the ladder switch")
+	}
+	s.Movers[0].Origin[1] = -4
+	goal, ok = p.campaignGoal(s)
 	if !ok || goal != fact1LaserSwitch {
 		t.Fatalf("want route to the laser switch, got %v", goal)
 	}
@@ -289,6 +300,22 @@ func TestFact1RoutesToLaserSwitchBeforeTakingFactoryExit(t *testing.T) {
 	p.World.Snapshot = s
 	if _, ok := p.fact1LiftGalleryJump(s, quake.UserCmd{Msec: 100}); !ok || p.jump == nil {
 		t.Fatal("wanted a checked jump from the aligned lift shelf")
+	}
+	p.jump = nil
+	p.World.Route = []quake.Waypoint{{Kind: 2, ToArea: 901, Position: quake.Vec3{1240.9, 679, -590.85}}}
+	s.Self = quake.Vec3{1270.125, 676, -590.125}
+	s.SelfVelocity = quake.Vec3{-77, 37.875, -4.625}
+	p.World.Snapshot = s
+	align, ok = p.fact1LiftGalleryJump(s, quake.UserCmd{Msec: 100})
+	if !ok || align.Up != 0 || p.jump != nil {
+		t.Fatalf("wanted a grounded approach for the second jump, got %+v", align)
+	}
+	s.Self = quake.Vec3{1246, 666, -588.7}
+	s.SelfVelocity = quake.Vec3{}
+	p.World.Snapshot = s
+	jump, ok := p.fact1LiftGalleryJump(s, quake.UserCmd{Msec: 100})
+	if !ok || p.jump == nil || jump.Up != 200 || jump.Msec != 25 || p.jump.landing[1] != 640 {
+		t.Fatalf("wanted the checked uphill jump to the ladder landing, got %+v", jump)
 	}
 	p.jump = nil
 	s.Self = fact1LaserSwitch
@@ -452,5 +479,29 @@ func TestFact1RespawnRepeatsPipeWhenLaserDoorIsLocked(t *testing.T) {
 	goal, ok := p.campaignGoal(s)
 	if !ok || goal != fact1PipeApproach || !p.fact1LavaDrained || p.fact1LavaBridgeCrossed {
 		t.Fatalf("want to repeat pipe traversal with lava still drained, got goal %v, drained=%t crossed=%t", goal, p.fact1LavaDrained, p.fact1LavaBridgeCrossed)
+	}
+}
+
+func TestFact1GalleryLadderApproachesAndFacesBrush(t *testing.T) {
+	root := os.Getenv("Q2_SEARCH_SCAN_ROOT")
+	if root == "" {
+		t.Skip("assets")
+	}
+	g, err := quake.LoadMap(root, "fact1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := Planner{World: World{Geometry: &g, Goal: "reach_level_exit",
+		Campaign: &CampaignDecision{State: "disable_fact1_lasers"},
+		Route:    []quake.Waypoint{{Kind: 6, Position: quake.Vec3{1216, 399, -400}}}}}
+	s := quake.Snapshot{Map: "fact1", Self: quake.Vec3{1184.375, 400.125, -530.25}, Health: 27, OnGround: true}
+	move, ok := p.fact1ClimbGalleryLadder(s, quake.UserCmd{Msec: 100})
+	if !ok || move.Forward <= 0 || move.Yaw != 0 || move.Up != 0 {
+		t.Fatalf("want a grounded approach to the ladder, got %+v", move)
+	}
+	s.Self = quake.Vec3{1216, 400, -545}
+	move, ok = p.fact1ClimbGalleryLadder(s, quake.UserCmd{Msec: 100, Buttons: 1})
+	if !ok || move.Yaw != -16384 || move.Pitch != -8192 || move.Forward <= 0 || move.Buttons&1 != 0 {
+		t.Fatalf("want to face the ladder and climb, got %+v", move)
 	}
 }

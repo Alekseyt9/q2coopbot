@@ -425,6 +425,10 @@ func (p *Planner) campaignGoal(s quake.Snapshot) (quake.Vec3, bool) {
 			d.State = "drain_fact1_lava"
 			return fact1LavaDrain, true
 		}
+		if p.fact1LadderSwitchPending(s) {
+			d.State = "open_fact1_ladder"
+			return fact1LadderSwitch, true
+		}
 		d.State = "disable_fact1_lasers"
 		return fact1LaserSwitch, true
 	}

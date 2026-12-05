@@ -647,15 +647,15 @@ func (p *Planner) ware1CubeRoute(s quake.Snapshot, goal quake.Vec3) ([]quake.Way
 		blockers = append(blockers, blocker)
 	}
 	if len(blockers) != 0 {
-		nav := ware1NavigatorWithoutTrackDrops(p.campaignNavigatorAvoiding(blockers, 0))
+		nav := ware1NavigatorWithoutUnsafeReaches(p.campaignNavigatorAvoiding(blockers, 0))
 		if route, ok := nav.Route(s.Self, goal); ok {
 			return route, true
 		}
 	}
-	return ware1NavigatorWithoutTrackDrops(p.Nav).Route(s.Self, goal)
+	return ware1NavigatorWithoutUnsafeReaches(p.Nav).Route(s.Self, goal)
 }
 
-func ware1NavigatorWithoutTrackDrops(nav *quake.Navigator) *quake.Navigator {
+func ware1NavigatorWithoutUnsafeReaches(nav *quake.Navigator) *quake.Navigator {
 	const upperEastTrackArea = 2235
 	if upperEastTrackArea >= len(nav.Edges) {
 		return nav
@@ -671,6 +671,20 @@ func ware1NavigatorWithoutTrackDrops(nav *quake.Navigator) *quake.Navigator {
 		}
 	}
 	filtered.Edges[upperEastTrackArea] = kept
+	// The long jumps into 3095 cross the full crusher shaft. Route via
+	// the intermediate west platform so both crossings are short.
+	for _, source := range [...]int{2998, 3025} {
+		if source >= len(nav.Edges) {
+			continue
+		}
+		var safe []quake.Edge
+		for _, edge := range nav.Edges[source] {
+			if edge.Kind != 5 || edge.To != 3095 {
+				safe = append(safe, edge)
+			}
+		}
+		filtered.Edges[source] = safe
+	}
 	return &filtered
 }
 
@@ -1219,6 +1233,128 @@ func (p *Planner) ware1LeaveShortcutLift(s quake.Snapshot, cmd quake.UserCmd) (q
 			p.World.Command.MoveSource = "ware1_shortcut_lift_exit"
 		}
 		return move, active
+	}
+	return cmd, false
+}
+func (p *Planner) ware1LowerDoorHop(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if !ware1CubeTrial(s) || p.World.Geometry == nil || p.World.Goal != "reach_level_exit" || !s.OnGround || s.Ducked || s.Health <= 0 ||
+		p.jump != nil || p.elevator != nil || p.button != nil ||
+		x < -184 || x > -138 || y < -2360 || y > -2178 {
+		return cmd, false
+	}
+	raised := false
+	for _, mover := range s.Movers {
+		if mover.Model == 49 && mover.SolidKnown && mover.Solid == 31 && mover.Origin[2] == 82 {
+			raised = true
+			break
+		}
+	}
+	if !raised {
+		return cmd, false
+	}
+	if math.Abs(z+181.875) <= 2 {
+		const egress = "ware1_lower_door_egress"
+		dock := quake.Vec3{-164, -2188, -199.875}
+		if move, ok := p.bunk1SupportedCombatMoveAtSpeed(s, cmd, dock, egress, 105); ok {
+			return move, true
+		}
+		// The door deck is 18 units above the bank. Verify the step down
+		// before handing movement back to the route follower near the shaft.
+		g := p.World.Geometry
+		ahead := s.Self
+		ahead[1] += 12
+		below := ahead
+		below[2] -= 23
+		path := g.TracePlayerWithEntities(s.Self, ahead, false, s.Movers, s.CollisionBodies)
+		floor := g.TracePlayerWithEntities(ahead, below, false, s.Movers, s.CollisionBodies)
+		cmd.Forward, cmd.Side, cmd.Up = 0, 0, 0
+		p.World.Command.MoveSource = egress
+		if path.Valid && !path.StartSolid && path.Fraction == 1 && floor.Valid && !floor.StartSolid &&
+			floor.Fraction < 1 && floor.Normal[2] >= .7 && !g.PlayerTouchesHazard(floor.End) {
+			return worldMove(cmd, s, 0, 1, 100, true), true
+		}
+		return cmd, true
+	}
+	if math.Abs(z+199.875) > 2 || y > -2315 || len(p.World.Route) == 0 || p.World.Route[0].Position[1] < -2280 {
+		return cmd, false
+	}
+	launch := quake.Vec3{-164, -2344, -199.875}
+	if quake.Horizontal(s.Self, launch) > 6 {
+		return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, launch, "ware1_lower_door_align", 90)
+	}
+	cmd.Forward, cmd.Side, cmd.Up = 0, 0, 0
+	p.World.Command.MoveSource = "ware1_lower_door_align"
+	if math.Hypot(s.SelfVelocity[0], s.SelfVelocity[1]) > 50 {
+		return cmd, true
+	}
+	landing := quake.Vec3{-164, -2280, -181.875}
+	below := landing
+	below[2] -= 2
+	g := p.World.Geometry
+	floor := g.TracePlayerWithEntities(landing, below, false, s.Movers, s.CollisionBodies)
+	if !floor.Valid || floor.StartSolid || floor.Fraction >= 1 || floor.Normal[2] < .7 ||
+		g.PlayerTouchesHazard(landing) || !campaignJumpArcClear(g, s, s.Self, landing, 260) {
+		return cmd, true
+	}
+	p.jump = &jumpFlight{from: s.Self, landing: landing, frame: s.Frame, phase: 2,
+		speed: quake.Horizontal(s.Self, landing) / .48, motionMsec: 25, steerVelocity: true}
+	return p.jumpCommand(cmd)
+}
+
+func (p *Planner) ware1ShaftHop(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	g := p.World.Geometry
+	if !ware1CubeTrial(s) || g == nil || p.World.Goal != "reach_level_exit" || !s.OnGround ||
+		s.Ducked || s.Health <= 0 || p.jump != nil || p.elevator != nil || p.button != nil {
+		return cmd, false
+	}
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if x > -250 && x < -138 && y >= -2212 && y <= -2154 && math.Abs(z+199.875) <= 2 {
+		for _, wp := range p.World.Route {
+			if wp.ToArea == 3003 {
+				return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, quake.Vec3{-276, -2182, -199.875}, "ware1_shaft_south_bank", 125)
+			}
+		}
+	}
+	// The west platform splits the crusher shaft into two short crossings.
+	for _, crossing := range [...]struct {
+		area    int
+		takeoff quake.Vec3
+		landing quake.Vec3
+	}{
+		{3086, quake.Vec3{-561, -2160, -199.875}, quake.Vec3{-561, -2096, -215.875}},
+		{3095, quake.Vec3{-561, -1994, -215.875}, quake.Vec3{-561, -1934, -231.875}},
+	} {
+		distance := quake.Horizontal(s.Self, crossing.takeoff)
+		if distance > 30 || math.Abs(s.Self[2]-crossing.takeoff[2]) > 2 {
+			continue
+		}
+		for _, wp := range p.World.Route {
+			if wp.Kind != 7 || wp.ToArea != crossing.area || quake.Horizontal(wp.Position, crossing.landing) > 30 {
+				continue
+			}
+			if distance > 5 {
+				if move, ok := p.bunk1SupportedCombatMoveAtSpeed(s, cmd, crossing.takeoff, "ware1_shaft_align", 90); ok {
+					return move, true
+				}
+			}
+			cmd.Forward, cmd.Side, cmd.Up = 0, 0, 0
+			p.World.Command.MoveSource = "ware1_shaft_align"
+			if distance > 5 || math.Hypot(s.SelfVelocity[0], s.SelfVelocity[1]) > 50 {
+				return cmd, true
+			}
+			landing := crossing.landing
+			below := landing
+			below[2] -= 2
+			floor := g.TracePlayerWithEntities(landing, below, false, s.Movers, s.CollisionBodies)
+			if !floor.Valid || floor.StartSolid || floor.Fraction >= 1 || floor.Normal[2] < .7 ||
+				g.PlayerTouchesHazard(landing) || !campaignJumpArcClear(g, s, s.Self, landing, 260) {
+				return cmd, true
+			}
+			p.jump = &jumpFlight{from: s.Self, landing: landing, frame: s.Frame, phase: 2,
+				speed: quake.Horizontal(s.Self, landing) / .55, motionMsec: 25, steerVelocity: true}
+			return p.jumpCommand(cmd)
+		}
 	}
 	return cmd, false
 }

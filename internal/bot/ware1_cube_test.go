@@ -268,3 +268,68 @@ func TestWarehouseCubePickupRequiresContactAndNewInventory(t *testing.T) {
 		t.Fatal("inventory gain at the expected cube must confirm pickup")
 	}
 }
+func TestWare1LowerDoorHopsOntoRaisedBrush(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/ware1.aas"); os.IsNotExist(err) {
+		t.Skip("requires ware1 BSP/AAS")
+	}
+	t.Setenv("Q2_WARE1_POWER_CUBE_ROUTE", "1")
+	g, err := quake.LoadMap(root, "ware1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "ware1", Self: quake.Vec3{-164.25, -2325.625, -199.875}, OnGround: true,
+		Health: 99, Frame: 9400, Movers: []quake.Mover{
+			{Model: 48, Origin: quake.Vec3{-108, -2272, -220}, Angles: quake.Vec3{90, 0, 0}, Solid: 31, SolidKnown: true},
+			{Model: 49, Origin: quake.Vec3{0, 0, 82}, Solid: 31, SolidKnown: true},
+		}}
+	p := Planner{World: World{Geometry: &g, Goal: "reach_level_exit",
+		Route: []quake.Waypoint{{Kind: 2, Position: quake.Vec3{-184, -2168.9, -200}}}}}
+	move, ok := p.ware1LowerDoorHop(s, quake.UserCmd{Msec: 100})
+	if !ok || move.Up != 0 || p.World.Command.MoveSource != "ware1_lower_door_align" {
+		t.Fatalf("want to back up before the door hop, got %+v", move)
+	}
+	s.Self = quake.Vec3{-164, -2344, -199.875}
+	s.Frame++
+	p.World.Snapshot = s
+	move, ok = p.ware1LowerDoorHop(s, quake.UserCmd{Msec: 100})
+	if !ok || move.Up != 200 || move.Msec != 25 || p.jump == nil {
+		t.Fatalf("want a checked hop onto the raised door, got %+v", move)
+	}
+}
+
+func TestWare1ShaftUsesTwoSupportedCrossings(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/ware1.aas"); os.IsNotExist(err) {
+		t.Skip("requires ware1 BSP/AAS")
+	}
+	t.Setenv("Q2_WARE1_POWER_CUBE_ROUTE", "1")
+	g, err := quake.LoadMap(root, "ware1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nav, err := quake.LoadAAS(root + "/maps/ware1.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	route, ok := ware1NavigatorWithoutUnsafeReaches(nav).Route(
+		quake.Vec3{-170, -2165, -199.875}, quake.Vec3{-480, -208, 88.375})
+	if !ok {
+		t.Fatal("wanted a route across the shaft")
+	}
+	for _, crossing := range []struct {
+		area    int
+		takeoff quake.Vec3
+		landing quake.Vec3
+	}{
+		{3086, quake.Vec3{-561, -2160, -199.875}, quake.Vec3{-561, -2096, -215.875}},
+		{3095, quake.Vec3{-561, -1994, -215.875}, quake.Vec3{-561, -1934, -231.875}},
+	} {
+		s := quake.Snapshot{Map: "ware1", Self: crossing.takeoff, OnGround: true, Health: 100, Frame: 1}
+		p := Planner{World: World{Geometry: &g, Goal: "reach_level_exit", Snapshot: s, Route: route}}
+		move, ok := p.ware1ShaftHop(s, quake.UserCmd{Msec: 100})
+		if !ok || move.Up != 200 || move.Msec != 25 || p.jump == nil || p.jump.landing != crossing.landing {
+			t.Fatalf("area %d: wanted a checked jump to %v, got %+v", crossing.area, crossing.landing, move)
+		}
+	}
+}

@@ -84,6 +84,7 @@ type Planner struct {
 	fact1LavaBridgeCalledAt   int
 	fact1LavaBridgeCrossed    bool
 	fact1LavaDrained          bool
+	fact1LadderOpened         bool
 	fact1BridgeAlignedAt      int
 	fact1BridgeSawUnaligned   bool
 	fact1PipeSubmergedAt      int
@@ -312,6 +313,7 @@ func (p *Planner) setMap(name, root string) {
 	p.fact1LavaBridgeCalledAt = 0
 	p.fact1LavaBridgeCrossed = false
 	p.fact1LavaDrained = false
+	p.fact1LadderOpened = false
 	p.fact1BridgeAlignedAt = 0
 	p.fact1BridgeSawUnaligned = false
 	p.fact1PipeSubmergedAt = 0
@@ -1414,6 +1416,12 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 		}
 	}
 	if move, ok := p.fact1LiftGalleryJump(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.ware1LowerDoorHop(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.ware1ShaftHop(s, cmd); ok {
 		return move
 	}
 	if p.planBase2PoolWalkOff(s) || p.planFact1BridgeCrestDrop(s) || p.planBunk1WestCorridorRise(s) || p.planBunk1UpperKitReturn(s) || p.planBunk1SouthShelfJump(s) || p.planWare1CubeCrateDrop(s) ||

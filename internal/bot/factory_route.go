@@ -14,6 +14,7 @@ var fact1PipeApproach = quake.Vec3{164, 416, 24.125}
 var fact1LavaBridgeSwitch = quake.Vec3{854, 680, -671.875}
 var fact1LavaBridgeBoard = quake.Vec3{864, 704, -671.875}
 var fact1LavaDrain = quake.Vec3{1088, 1232, -663.875}
+var fact1LadderSwitch = quake.Vec3{1184, 637, -783.875}
 
 const fact1LavaBridgeFarBankY = 1056.0
 
@@ -136,9 +137,24 @@ func (p *Planner) fact1LavaDrainPending(s quake.Snapshot) bool {
 	return !p.fact1LavaDrained
 }
 
+func (p *Planner) fact1LadderSwitchPending(s quake.Snapshot) bool {
+	for _, mover := range s.Movers {
+		if !mover.SolidKnown {
+			continue
+		}
+		if mover.Model == 25 && math.Abs(mover.Origin[1]) > 1 ||
+			mover.Model == 90 && (mover.Angles != (quake.Vec3{})) {
+			p.fact1LadderOpened = true
+			break
+		}
+	}
+	return !p.fact1LadderOpened
+}
+
 func (p *Planner) fact1LeaveDrainValve(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
-	if s.Map != "fact1" || p.World.Campaign == nil || p.World.Campaign.State != "disable_fact1_lasers" ||
+	if s.Map != "fact1" || p.World.Campaign == nil ||
+		(p.World.Campaign.State != "disable_fact1_lasers" && p.World.Campaign.State != "open_fact1_ladder") ||
 		p.World.Goal != "reach_level_exit" || !s.OnGround || s.Ducked || s.Health <= 0 ||
 		p.jump != nil || p.elevator != nil || !p.World.Geometry.MovementComplete() ||
 		x < 1064 || x >= 1132 || y < 1224 || y > 1260 || math.Abs(z+663.875) > 10 || len(p.World.Route) == 0 {
@@ -285,15 +301,29 @@ func (p *Planner) fact1LiftGalleryJump(s quake.Snapshot, cmd quake.UserCmd) (qua
 	route := p.World.Route
 	if s.Map != "fact1" || p.World.Campaign == nil || p.World.Campaign.State != "disable_fact1_lasers" ||
 		p.World.Goal != "reach_level_exit" || s.Health <= 0 || p.jump != nil || p.elevator != nil ||
-		x < 1331 || x > 1378 || y < 628 || y > 696 || z < -612 || z > -540 ||
-		len(route) < 2 || route[0].Kind != 5 || route[0].ToArea != 907 || route[1].ToArea != 907 {
+		len(route) == 0 {
 		return cmd, false
 	}
-	// Take off from the broad part of the shelf. Walking farther west
-	// first can break ground contact on the descending brush.
-	launch := quake.Vec3{1358, 672, -577.875}
-	landing := route[1].Position
-	landing[2] += .125
+	var launch, landing quake.Vec3
+	minImpulse := 230.
+	first := x >= 1331 && x <= 1378 && y >= 628 && y <= 696 && z >= -612 && z <= -540 &&
+		len(route) >= 2 && route[0].Kind == 5 && route[0].ToArea == 907 && route[1].ToArea == 907
+	switch {
+	case first:
+		// Take off from the broad shelf before the descending brush.
+		launch = quake.Vec3{1358, 672, -577.875}
+		landing = route[1].Position
+		landing[2] += .125
+	case x >= 1236 && x <= 1290 && y >= 652 && y <= 690 && z >= -598 && z <= -584 &&
+		(route[0].ToArea == 900 || route[0].ToArea == 901 || route[0].ToArea == 1008):
+		// Brake on the intermediate platform and jump uphill to the
+		// ladder landing. The ordinary approach runs off the ledge.
+		launch = quake.Vec3{1246, 666, -588.7}
+		landing = quake.Vec3{1216, 640, -555.84375}
+		minImpulse = 260 // lower envelope for the 25 ms jump command
+	default:
+		return cmd, false
+	}
 	if s.OnGround && !s.Ducked && quake.Horizontal(s.Self, launch) <= 9 &&
 		math.Hypot(s.SelfVelocity[0], s.SelfVelocity[1]) <= 70 {
 		below := landing
@@ -301,7 +331,7 @@ func (p *Planner) fact1LiftGalleryJump(s quake.Snapshot, cmd quake.UserCmd) (qua
 		g := p.World.Geometry
 		floor := g.TracePlayerWithEntities(landing, below, false, s.Movers, s.CollisionBodies)
 		if floor.Valid && !floor.StartSolid && floor.Fraction < 1 && floor.Normal[2] >= .7 &&
-			!g.PlayerTouchesHazard(landing) && campaignJumpArcClear(g, s, s.Self, landing) {
+			!g.PlayerTouchesHazard(landing) && campaignJumpArcClear(g, s, s.Self, landing, minImpulse) {
 			p.jump = &jumpFlight{from: s.Self, landing: landing, frame: s.Frame, phase: 2,
 				speed: quake.Horizontal(s.Self, landing) / .55, motionMsec: 25, steerVelocity: true}
 			return p.jumpCommand(cmd)
@@ -312,7 +342,7 @@ func (p *Planner) fact1LiftGalleryJump(s quake.Snapshot, cmd quake.UserCmd) (qua
 	cmd.Forward, cmd.Side, cmd.Up = 0, 0, 0
 	p.World.Command.MoveSource = "fact1_lift_gallery_align"
 	align := launch
-	if y < 660 {
+	if first && y < 660 {
 		// Follow the wider east side until clear of the south corner.
 		// Cutting diagonally adds westward input while the player is
 		// already sliding west off the shelf.
@@ -330,6 +360,36 @@ func (p *Planner) fact1LiftGalleryJump(s quake.Snapshot, cmd quake.UserCmd) (qua
 	probe.Self[2] += .125
 	move, _ := p.bunk1SupportedRouteMoveAtSpeed(probe, cmd, align, "fact1_lift_gallery_align", false, 120)
 	return move, true
+}
+
+func (p *Planner) fact1ClimbGalleryLadder(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	g := p.World.Geometry
+	if s.Map != "fact1" || p.World.Campaign == nil || p.World.Campaign.State != "disable_fact1_lasers" ||
+		p.World.Goal != "reach_level_exit" || s.Health <= 0 || p.jump != nil || p.elevator != nil ||
+		x < 1178 || x > 1230 || y < 390 || y > 417 || z < -561 || z > -25 || !g.MovementComplete() {
+		return cmd, false
+	}
+	if x < 1208 {
+		if !s.OnGround || len(p.World.Route) == 0 || p.World.Route[0].Kind != 6 {
+			return cmd, false
+		}
+		// The ladder reach is above the floor, across a beveled approach.
+		// Follow the supporting floor before turning into the ladder.
+		move, _ := p.bunk1SupportedRouteMoveAtSpeed(s, cmd, quake.Vec3{1216, y, z}, "fact1_gallery_ladder_approach", false, 90)
+		return move, true
+	}
+	contents, known := g.StaticPointContents(quake.Vec3{x, 383, z})
+	const ladderContents = 0x20000000
+	if !known || contents&ladderContents == 0 {
+		return cmd, false
+	}
+	cmd.Yaw = -16384 - s.DeltaAngles[1]
+	cmd.Pitch = -8192 - s.DeltaAngles[0]
+	cmd.Forward, cmd.Side, cmd.Up = 150, 0, 0
+	cmd.Buttons &^= 1
+	p.World.Command.MoveSource, p.World.Command.AimSource = "fact1_gallery_ladder", "route"
+	return cmd, true
 }
 
 func (p *Planner) fact1EnterPipe(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
@@ -530,6 +590,10 @@ func (p *Planner) factoryExitButtonMove(s quake.Snapshot, cmd quake.UserCmd) (qu
 	case s.Map == "fact1" && d.State == "open_fact1_pipe":
 		if quake.Horizontal(s.Self, fact1PipeSwitch) <= 24 && math.Abs(s.Self[2]-fact1PipeSwitch[2]) <= 4 {
 			return p.campaignTouchButtonModel(s, cmd, 77, "fact1_pipe_switch", true)
+		}
+	case s.Map == "fact1" && d.State == "open_fact1_ladder":
+		if quake.Horizontal(s.Self, fact1LadderSwitch) <= 24 && math.Abs(s.Self[2]-fact1LadderSwitch[2]) <= 4 {
+			return p.campaignTouchButtonModel(s, cmd, 25, "fact1_ladder_switch", true)
 		}
 	case s.Map == "fact1" && d.State == "disable_fact1_lasers":
 		if quake.Horizontal(s.Self, fact1LaserSwitch) <= 24 && math.Abs(s.Self[2]-fact1LaserSwitch[2]) <= 4 {
