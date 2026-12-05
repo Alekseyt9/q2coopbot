@@ -7,6 +7,25 @@ import (
 	"q2coopbot/internal/quake"
 )
 
+func removePower2SealedPipeReaches(nav *quake.Navigator, g *quake.MapInfo) {
+	if !g.MovementComplete() || len(nav.Edges) <= 1374 {
+		return
+	}
+	for _, entity := range g.Entities {
+		if entity.Class != "func_wall" || entity.Model != 63 || entity.TargetName != "t164" || entity.SpawnFlags&4 == 0 {
+			continue
+		}
+		// The AAS walks across the sealed pipe before the map's trigger
+		// chain opens it. The authored route around it uses other areas.
+		for _, area := range [...]int{1370, 1373, 1374} {
+			nav.Edges[area] = slices.DeleteFunc(nav.Edges[area], func(edge quake.Edge) bool {
+				return edge.To == 1367 && edge.Kind == 2
+			})
+		}
+		return
+	}
+}
+
 func removePower1BlockedKeyReach(nav *quake.Navigator, g *quake.MapInfo) {
 	if !g.MovementComplete() || len(nav.Edges) <= 2240 {
 		return
@@ -285,16 +304,29 @@ func (p *Planner) power1StairMove(s quake.Snapshot, cmd quake.UserCmd) (quake.Us
 	return p.bunk1SupportedRouteMoveAtSpeed(s, cmd, quake.Vec3{384, 675, -103.875}, "power1_stair_descent", false, 120)
 }
 
-func (p *Planner) power2CoolingStairMove(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+func (p *Planner) power2CoolingStairMove(s quake.Snapshot, cmd quake.UserCmd, keepAim bool) (quake.UserCmd, bool) {
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
 	if s.Map != "power2" || p.campaignDestination != "cool1" || p.World.Goal != "reach_level_exit" ||
 		!s.OnGround || s.Health <= 0 || !p.World.Geometry.MovementComplete() ||
-		p.jump != nil || p.elevator != nil || x < -326 || x > -270 || y < 553 || y > 619 || z < 70 || z > 90 {
+		p.jump != nil || p.elevator != nil {
+		return cmd, false
+	}
+	route := p.World.Route
+	if p.campaignTransition == "cool1$cool1b" &&
+		x >= -690 && x <= -620 && y > 2104 && y <= 2340 && z < -95 && z >= -223 &&
+		len(route) > 0 && route[0].Kind == 2 && route[0].Position[1] < y &&
+		(route[0].ToArea == 2959 || route[0].ToArea == 2956) {
+		// Follow the continuous slope when the route probe looks beyond
+		// the next tread and mistakes the cumulative descent for a drop.
+		target := quake.Vec3{x, 2092, z}
+		return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, "power2_lower_cooling_stair", 105)
+	}
+	if x < -326 || x > -270 || y < 553 || y > 619 || z < 70 || z > 90 {
 		return cmd, false
 	}
 	// The route crosses a low ceiling at the top tread. Use the east
 	// side of the stair, which clears the crouched hull down to the floor.
-	move := worldMove(cmd, s, -286-x, 624-y, 100, false)
+	move := worldMove(cmd, s, -286-x, 624-y, 100, keepAim)
 	move.Up = -200
 	probe := move
 	probe.Msec = 100
@@ -309,9 +341,23 @@ func (p *Planner) power2CoolingStairMove(s quake.Snapshot, cmd quake.UserCmd) (q
 func (p *Planner) power2CoolingApproachCorner(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
 	if s.Map != "power2" || p.campaignTransition != "cool1$cool1b" || p.World.Goal != "reach_level_exit" ||
-		!s.OnGround || s.Ducked || s.Health <= 0 || !p.World.Geometry.MovementComplete() ||
-		p.jump != nil || p.elevator != nil || x < -278 || x > -170 || y < 388 || y > 512 ||
+		!s.OnGround || s.Health <= 0 || !p.World.Geometry.MovementComplete() ||
+		p.jump != nil || p.elevator != nil ||
 		math.Abs(z-88.125) > 2 {
+		return cmd, false
+	}
+	route := p.World.Route
+	if x >= 350 && x <= 380 && y >= 317 && y <= 343 &&
+		len(route) > 0 && route[0].Kind == 2 && route[0].ToArea == 2817 {
+		// The eastbound reach grazes the wall. Step north first onto
+		// the adjacent walkable area before asking AAS for a new route.
+		move, ok := p.bunk1SupportedCombatMoveAtSpeed(s, cmd, quake.Vec3{x, 350, z}, "power2_cooling_east_corner", 110)
+		if ok {
+			p.routeKnown = false
+		}
+		return move, ok
+	}
+	if s.Ducked || x < -278 || x > -170 || y < 388 || y > 512 {
 		return cmd, false
 	}
 	// The AAS waypoint grazes the corner. Use the clear lane south of
@@ -323,18 +369,36 @@ func (p *Planner) power2CoolingApproachCorner(s quake.Snapshot, cmd quake.UserCm
 	return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, "power2_cooling_approach_corner", 145)
 }
 
+func power2CoolingDetourPoint(s quake.Snapshot) (quake.Vec3, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "power2" || !s.OnGround || x < 708 || x > 724 || y < 987 || y > 1012 || math.Abs(z+263.875) > 2 {
+		return quake.Vec3{}, false
+	}
+	return quake.Vec3{736, y, -263.875}, true
+}
+
 func (p *Planner) power2RejoinCoolingRoute(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
 	g := p.World.Geometry
 	if s.Map != "power2" || p.campaignDestination != "cool1" || p.World.Goal != "reach_level_exit" ||
-		p.World.Navigation != "unreachable" || !s.OnGround || s.Health <= 0 ||
-		p.Nav == nil || p.jump != nil || p.elevator != nil || !g.MovementComplete() ||
-		x < -334 || x > -300 || y < 306 || y > 338 || math.Abs(z-88.125) > 2 {
+		!s.OnGround || s.Health <= 0 ||
+		p.Nav == nil || p.jump != nil || p.elevator != nil || !g.MovementComplete() {
 		return cmd, false
 	}
 	// The platform boundary can leave the player outside the AAS.
 	// Route from the adjoining floor to the reachable cooling entrance.
-	landing := quake.Vec3{-294, 338, 88.125}
+	var landing quake.Vec3
+	switch {
+	case p.World.Navigation == "unreachable" && x >= -334 && x <= -300 && y >= 306 && y <= 338 && math.Abs(z-88.125) <= 2:
+		landing = quake.Vec3{-294, 338, 88.125}
+	default:
+		// The detour around the sealed pipe can leave the bot against
+		// the west wall of the lower aisle. Rejoin the aisle eastward.
+		var ok bool
+		if landing, ok = power2CoolingDetourPoint(s); !ok || p.Nav.ExactAreaFor(s.Self) > 0 {
+			return cmd, false
+		}
+	}
 	for _, exit := range g.Exits() {
 		if exit.Destination != "cool1$cool1b" {
 			continue

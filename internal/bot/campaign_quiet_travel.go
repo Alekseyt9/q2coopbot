@@ -117,7 +117,10 @@ func campaignOcclusionTravel(w World) bool {
 		return w.Campaign.State == "approach_exit"
 	}
 	if s.Map == "jail2" {
-		return w.Campaign.State == "collect_jail2_blue_key" || w.Campaign.State == "unlock_jail2_blue_doors"
+		_, eastOpen := w.Campaign.RememberedOpenDoors[49]
+		_, westOpen := w.Campaign.RememberedOpenDoors[50]
+		return w.Campaign.State == "collect_jail2_blue_key" || w.Campaign.State == "unlock_jail2_blue_doors" ||
+			w.Campaign.State == "approach_exit" && eastOpen && westOpen
 	}
 	if s.Map == "mine1" {
 		return w.Campaign.State == "start_mine1_operations" || w.Campaign.State == "approach_exit"

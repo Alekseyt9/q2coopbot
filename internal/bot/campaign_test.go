@@ -109,6 +109,13 @@ func TestCampaignReplaysPreviousLegAfterUnexpectedReturn(t *testing.T) {
 	if _, ok := p.campaignGoal(s); ok || p.World.Campaign.State != "unexpected_map_change" || p.campaignRouteIndex != 0 {
 		t.Fatalf("a skipped level advanced the campaign: %+v", p.World.Campaign)
 	}
+	g.Entities[0].Map = "base2$base1"
+	p.CampaignRoute = []string{"base1", "base2", "base3"}
+	p.campaignRouteIndex = 1
+	s.Map = "base1"
+	if _, ok := p.campaignGoal(s); !ok || p.campaignRouteIndex != 0 || p.campaignDestination != "base2" {
+		t.Fatalf("expected the return to replay base1: %+v", p.World.Campaign)
+	}
 }
 
 func TestCampaignBase1HatchAndContact(t *testing.T) {

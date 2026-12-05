@@ -406,24 +406,38 @@ func (p *Planner) campaignTouchButtonModel(s quake.Snapshot, cmd quake.UserCmd, 
 // The two leaves permanently slide in opposite directions. A diagonal
 // probe from the original approach can still meet an opened leaf.
 func (p *Planner) confirmBunk1DoorPair(s quake.Snapshot, d *CampaignDependency) bool {
-	if s.Map != "bunk1" || d.Activation.Trigger.Class != "func_button" ||
-		d.Activation.Trigger.Model != 126 || (d.DoorModel != 125 && d.DoorModel != 135) {
+	if s.Map != "bunk1" || d.Activation.Trigger.Class != "func_button" {
 		return false
 	}
-	var left, right *quake.Mover
+	var negativeModel, positiveModel, axis int
+	switch {
+	case d.Activation.Trigger.Model == 126 && (d.DoorModel == 125 || d.DoorModel == 135):
+		negativeModel, positiveModel = 125, 135
+	case bunk1TriggerDoorPair(d):
+		// The enabled floor trigger opens a pair that slides along Y.
+		// A probe made during combat may still intersect a parked leaf.
+		negativeModel, positiveModel, axis = 124, 134, 1
+	default:
+		return false
+	}
+	var negative, positive *quake.Mover
 	for i := range s.Movers {
 		mover := &s.Movers[i]
 		switch {
-		case mover.Model == 125 && mover.Origin[0] <= -48:
-			left = mover
-		case mover.Model == 135 && mover.Origin[0] >= 48:
-			right = mover
+		case mover.Model == negativeModel && mover.Origin[axis] <= -48:
+			negative = mover
+		case mover.Model == positiveModel && mover.Origin[axis] >= 48:
+			positive = mover
 		}
 	}
-	if left == nil || right == nil {
+	if negative == nil || positive == nil {
 		return false
 	}
-	p.rememberCampaignDoor(*left)
-	p.rememberCampaignDoor(*right)
+	p.rememberCampaignDoor(*negative)
+	p.rememberCampaignDoor(*positive)
 	return true
+}
+
+func bunk1TriggerDoorPair(d *CampaignDependency) bool {
+	return d.Activation.Trigger.Model == 115 && (d.DoorModel == 124 || d.DoorModel == 134)
 }

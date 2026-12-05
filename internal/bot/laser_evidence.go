@@ -88,6 +88,7 @@ func (p *Planner) observeLasers(previous, s quake.Snapshot) {
 	}
 	fuseTransition := p.ware1FuseLaserTransition(previous, s)
 	base3Transition := p.base3KeyLaserTransition(previous, s)
+	yellowLaserOff := p.prisonYellowLaserEvidence(s)
 	for _, origin := range p.World.Geometry.StaticLethalLaserOrigins() {
 		continuous := previous.Map == s.Map && previous.Frame > 0 && s.Frame == previous.Frame+1 &&
 			previous.Suppressed == 0 && s.Suppressed == 0 && sameNearbyMovers(previous.Movers, s.Movers, s.Self, origin)
@@ -107,6 +108,8 @@ func (p *Planner) observeLasers(previous, s quake.Snapshot) {
 			memory.offReason = ""
 			state = "on"
 			reason = "network_beam"
+		} else if yellowLaserOff[origin] {
+			state, reason = "off", "jail2_yellow_laser_switch"
 		} else if fuseTransition[origin] || base3Transition[origin] || memory.offReason != "" {
 			if fuseTransition[origin] {
 				memory.offReason = "ware1_fuse_relay"
@@ -146,6 +149,39 @@ func (p *Planner) laserOffOrigins(frame int) []quake.Vec3 {
 		if memory.offReason != "" || memory.offUntil >= frame && memory.offUntil > 0 {
 			off = append(off, origin)
 		}
+	}
+	for _, evidence := range p.World.LaserEvidence {
+		if evidence.Frame == frame && evidence.State == "off" && evidence.Reason == "jail2_yellow_laser_switch" {
+			off = append(off, evidence.Origin)
+		}
+	}
+	return off
+}
+
+func (p *Planner) prisonYellowLaserEvidence(s quake.Snapshot) map[quake.Vec3]bool {
+	if !p.jail2YellowSwitchPressed || !p.campaignActive(s) || s.Map != "jail2" && s.Map != "jail3" {
+		return nil
+	}
+	// The native cross-level targets run after the beams spawn. Keep the
+	// ordinary hazard guard during the first second of the destination map.
+	if s.Map == "jail3" && s.Frame < 24 {
+		return nil
+	}
+	off := make(map[quake.Vec3]bool)
+	for _, entity := range p.World.Geometry.Entities {
+		if entity.Class != "target_laser" || entity.SpawnFlags&1 == 0 {
+			continue
+		}
+		targeted := s.Map == "jail2" && entity.TargetName == "t149" ||
+			s.Map == "jail3" && (entity.TargetName == "t68" || entity.TargetName == "t69")
+		if !targeted {
+			continue
+		}
+		if _, on := beamAt(s.Beams, entity.Origin); on {
+			p.jail2YellowSwitchPressed = false
+			return nil
+		}
+		off[entity.Origin] = true
 	}
 	return off
 }

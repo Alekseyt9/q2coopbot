@@ -75,6 +75,16 @@ func TestJail1CanalSwimClimbsWhileFollowingUnderwaterReach(t *testing.T) {
 	if move, ok = p.jail1CanalSwim(s, cmd); !ok || move.Up <= 0 || move.Buttons != cmd.Buttons {
 		t.Fatalf("expected the basin exit command while aiming during recovery, got %+v %t", move, ok)
 	}
+	s.Self = quake.Vec3{-1071.875, -2048, -124.25}
+	p.World.Goal = "reach_level_exit"
+	p.World.Route = []quake.Waypoint{{Position: quake.Vec3{-1295, -2038.625, -160}, Kind: 8, ToArea: 4376}}
+	if move, ok = p.jail1CanalSwim(s, cmd); !ok || move.Up >= 0 || move.Side >= 0 || move.Buttons != cmd.Buttons || move.Yaw != cmd.Yaw {
+		t.Fatalf("expected to dive north toward the divider opening, got %+v %t", move, ok)
+	}
+	s.Self = quake.Vec3{-1071.875, -2016, -160}
+	if move, ok = p.jail1CanalSwim(s, cmd); !ok || move.Up != 0 || move.Forward >= 0 {
+		t.Fatalf("expected to swim west through the divider, got %+v %t", move, ok)
+	}
 }
 
 func TestJail1RejoinsRouteFromSpawnAlcove(t *testing.T) {

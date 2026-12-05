@@ -159,9 +159,29 @@ func (p *Planner) bunk1WarehouseLiftMove(s quake.Snapshot, cmd quake.UserCmd, ke
 		s.Health <= 0 || !s.OnGround || !keepAim && campaignConfirmedThreat(s) {
 		return cmd, false
 	}
+	route := p.World.Route
+	warehouseRoute := progress.powered || (p.World.Campaign != nil && p.World.Campaign.State == "insert_warehouse_power_cube")
+	if warehouseRoute && p.World.Goal == "reach_level_exit" && p.jump == nil && p.elevator == nil &&
+		len(route) > 0 && route[0].Kind == 2 && (route[0].ToArea == 2044 || route[0].ToArea == 2039) &&
+		x >= -2880 && x <= -2805 && y >= 1436 && y <= 1490 && z >= 150 && z <= 176 {
+		// Returning through the warehouse exit or respawning there can
+		// leave the player beside the ramp. Align before going uphill.
+		target := quake.Vec3{x, 1463, z}
+		if math.Abs(y-target[1]) <= 4 {
+			target[0] += 24
+		}
+		const source = "bunk1_warehouse_return_ramp"
+		if keepAim {
+			return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, source, 90)
+		}
+		return p.bunk1SupportedRouteMoveAtSpeed(s, cmd, target, source, false, 90)
+	}
 	if !progress.powered {
-		if keepAim || p.World.Goal != "reach_level_exit" || p.World.Campaign == nil ||
+		if p.World.Goal != "reach_level_exit" || p.World.Campaign == nil ||
 			p.World.Campaign.State != "insert_warehouse_power_cube" {
+			return cmd, false
+		}
+		if keepAim {
 			return cmd, false
 		}
 		// The AAS arrival radius can stop short of the narrow trigger.
@@ -193,7 +213,7 @@ func (p *Planner) bunk1WarehouseLiftMove(s quake.Snapshot, cmd quake.UserCmd, ke
 		target[0] = -855
 		speed = 50
 	} else {
-		if x < -872 || x > -710 || math.Abs(y-1732) > 52 || z < 294 || z > 986 {
+		if x < -872 || x > -710 || z < 294 || z > 986 {
 			return cmd, false
 		}
 		var lift quake.Mover
@@ -206,6 +226,8 @@ func (p *Planner) bunk1WarehouseLiftMove(s quake.Snapshot, cmd quake.UserCmd, ke
 		if lift.Model == 0 {
 			return cmd, false
 		}
+		// Native footing also covers the roof's outer strip, beyond
+		// the alignment window used to board from the lower floor.
 		riding := bunk1WarehouseLiftFooting(s, g, lift)
 		if !riding && (keepAim || x > -774 || math.Abs(y-1732) > 18 || z > 932) {
 			return cmd, false
@@ -302,11 +324,15 @@ func (p *Planner) bunk1WarehouseLandingBrake(s quake.Snapshot, cmd quake.UserCmd
 	ground.Forward, ground.Side = 0, 0
 	if brake, ok := brakeGroundCoast(s, ground, g); ok {
 		ground = brake
-	} else if x >= -986 && y <= 1680 {
+	} else if y <= 1680 {
 		// The south edge may already read as uneven by the time the
 		// combat guard cuts acceleration. Counter the remaining coast
 		// with a checked step back toward the gallery.
-		move := worldMove(ground, s, -1024-x, 1684-y, 180, true)
+		targetX, speed := x, 120.0
+		if x >= -986 {
+			targetX, speed = -1024, 180
+		}
+		move := worldMove(ground, s, targetX-x, 1686-y, speed, true)
 		probe := move
 		probe.Msec = 100
 		if p.ware1GroundMoveClear(s, probe, s.Movers) {

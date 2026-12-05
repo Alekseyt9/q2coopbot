@@ -41,3 +41,24 @@ func TestBunk1ButtonRetainsDisabledTriggerInActivationChain(t *testing.T) {
 		t.Fatal("an unrelated trigger was accepted")
 	}
 }
+
+func TestConfirmBunk1FloorTriggerDoorPairUsesBothParkedLeaves(t *testing.T) {
+	p := &Planner{World: World{Geometry: &quake.MapInfo{Entities: []quake.MapEntity{
+		{Model: 124, Class: "func_door", Wait: -1},
+		{Model: 134, Class: "func_door", Wait: -1},
+	}}}}
+	d := &CampaignDependency{DoorModel: 124, Activation: quake.Activation{
+		Trigger: quake.MapEntity{Class: "func_button", Model: 115},
+	}}
+	s := quake.Snapshot{Map: "bunk1", Movers: []quake.Mover{
+		{Model: 124, Origin: quake.Vec3{0, -58, 0}},
+		{Model: 134, Origin: quake.Vec3{0, 0, 0}},
+	}}
+	if p.confirmBunk1DoorPair(s, d) || len(p.campaignOpenedDoors) != 0 {
+		t.Fatal("one parked leaf must not confirm the floor trigger")
+	}
+	s.Movers[1].Origin[1] = 58
+	if !p.confirmBunk1DoorPair(s, d) || len(p.campaignOpenedDoors) != 2 {
+		t.Fatal("both parked leaves should confirm the opening")
+	}
+}

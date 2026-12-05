@@ -10,6 +10,7 @@ import (
 // A short jump owns movement until landing; airborne AAS areas need not have
 // outgoing walking reaches. All timings use server frames (10 Hz).
 type jumpFlight struct {
+	base3SouthDeck    bool
 	from, landing     quake.Vec3
 	frame             int
 	airborne          bool

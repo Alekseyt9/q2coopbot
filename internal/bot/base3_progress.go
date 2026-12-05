@@ -53,6 +53,34 @@ func (p *Planner) base3GateApproachStep(s quake.Snapshot, cmd quake.UserCmd, tar
 	return move, true
 }
 
+// On this reach the navigation probe sees the combined height of the ramp.
+// Check the actual next grounded step along the ramp instead.
+func (p *Planner) base3KeyGateDescent(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	d, route := p.World.Campaign, p.World.Route
+	if s.Map != "base3" || d == nil || (d.State != "activate_base3_key_gate" && !base3OpenedKeyExit(p.World)) ||
+		p.World.Goal != "reach_level_exit" || !s.OnGround || s.Health <= 0 ||
+		p.Nav == nil || p.Nav.ExactAreaFor(s.Self) != 1624 ||
+		len(route) == 0 || route[0].Kind != 2 || route[0].ToArea != 1549 {
+		return cmd, false
+	}
+	move := worldMove(cmd, s, 1, 0, 115, cmd.Buttons&1 != 0)
+	move.Up = 0
+	probe := move
+	probe.Msec = 100
+	step := predictCombatGroundStep(s, probe)
+	if step == nil {
+		return cmd, false
+	}
+	velocity := step.Velocity
+	velocity[2] = -80
+	next, ok := p.bunk1SupportedRouteStep(s.Self, velocity, p.campaignDoorMovers(s), s.CollisionBodies)
+	if !ok || next[0] <= s.Self[0] || next[2] < s.Self[2]-18 {
+		return cmd, false
+	}
+	p.World.Command.MoveSource = "base3_key_gate_descent"
+	return move, true
+}
+
 func (p *Planner) base3ProgressGoal(s quake.Snapshot) (quake.Vec3, string, bool) {
 	g := p.World.Geometry
 	if p.Nav == nil || g == nil || !s.InventoryKnown || s.Health <= 0 {
@@ -200,6 +228,53 @@ func base3KeyRouteActive(w World) bool {
 		w.Campaign.State == "collect_base3_blue_key"
 }
 
+func (p *Planner) planBase3SouthDeckDescent(s quake.Snapshot) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	g, route := p.World.Geometry, p.World.Route
+	if !base3KeyRouteActive(p.World) || p.World.Goal != "reach_level_exit" || !s.OnGround ||
+		s.Health <= 0 || p.jump != nil || p.elevator != nil || p.Nav == nil || !g.MovementComplete() ||
+		x < 1148 || x > 1165 || y < -928 || y > -913 || math.Abs(z+447.875) > 2 ||
+		len(route) == 0 || route[0].Kind != 2 || route[0].ToArea != 2026 {
+		return
+	}
+	// Leave the edge of the barrel and land on the deck north of it.
+	landing := quake.Vec3{x, -880, -483.875}
+	above := quake.Vec3{x, landing[1], z}
+	path := g.TracePlayerWithEntities(s.Self, above, false, s.Movers, s.CollisionBodies)
+	floor := landing
+	floor[2] -= 2
+	drop := g.TracePlayerWithEntities(above, floor, false, s.Movers, s.CollisionBodies)
+	if !path.Valid || path.AllSolid || path.Fraction < 1 || !drop.Valid || drop.StartSolid ||
+		drop.Fraction >= 1 || drop.Normal[2] < .7 || math.Abs(drop.End[2]-landing[2]) > 1 ||
+		g.PlayerTouchesHazard(landing) || g.LaserMoveHazard(s.Self, above) || g.LaserMoveHazard(above, landing) {
+		return
+	}
+	damage := estimatedDropDamage(z-landing[2], s.SelfVelocity[2], s.Gravity)
+	if !affordableDrop(s.Health, damage) {
+		return
+	}
+	if _, ok := p.Nav.Route(landing, p.goalPoint); !ok {
+		return
+	}
+	p.jump = &jumpFlight{from: s.Self, landing: landing, frame: s.Frame, phase: 2, speed: 100, drop: true, expectedDamage: damage, base3SouthDeck: true}
+}
+
+func (p *Planner) base3SouthDeckDescentCommand(s quake.Snapshot, cmd quake.UserCmd) quake.UserCmd {
+	p.planBase3SouthDeckDescent(s)
+	if p.jump == nil || !p.jump.base3SouthDeck {
+		return cmd
+	}
+	// The learned combat command can be blocked on the barrel.
+	// Apply the verified descent for both ground departure and landing.
+	cmd.Forward, cmd.Side, cmd.Up = 0, 0, 0
+	cmd.Buttons &^= 1
+	move, _ := p.jumpCommand(cmd)
+	if move.Forward != 0 || move.Side != 0 {
+		p.World.Command.MoveSource = "base3_south_deck_descent"
+	}
+	return move
+}
+
 func base3OpenedKeyExit(w World) bool {
 	d := w.Campaign
 	if w.Snapshot.Map != "base3" || w.Snapshot.Teammate != nil || d == nil ||
@@ -216,7 +291,7 @@ func (p *Planner) rejoinBase3ExitLedge(s quake.Snapshot, cmd quake.UserCmd) (qua
 	g := p.World.Geometry
 	if !base3OpenedKeyExit(p.World) || p.World.Goal != "reach_level_exit" ||
 		!s.OnGround || s.Health <= 0 || p.Nav == nil || g == nil || !g.MovementComplete() ||
-		math.Abs(s.Self[0]-2159.875) > 8 || s.Self[1] < 574 || s.Self[1] > 618 || math.Abs(s.Self[2]+447.875) > 1 {
+		math.Abs(s.Self[0]-2159.875) > 8 || s.Self[1] < 573.75 || s.Self[1] > 618 || math.Abs(s.Self[2]+447.875) > 1 {
 		return cmd, false
 	}
 	route := p.World.Route

@@ -8,6 +8,44 @@ import (
 	"q2coopbot/internal/quake"
 )
 
+func TestBunk1LeavesLadderUnderClosedHatch(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/bunk1.aas"); os.IsNotExist(err) {
+		t.Skip("requires bunk1 BSP")
+	}
+	g, err := quake.LoadMap(root, "bunk1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "bunk1", Self: quake.Vec3{-1736.125, -3.875, 103.75}, Health: 38,
+		Movers: []quake.Mover{{Model: 27, Solid: 31, SolidKnown: true, Origin: quake.Vec3{-1728, 44, 148}}}}
+	p := Planner{Campaign: true, campaignDestination: "ware1", routeKnown: true, World: World{Geometry: &g}}
+	cmd := quake.UserCmd{Up: 200, Msec: 100}
+	move, ok := p.bunk1ClosedHatchRejoin(s, cmd)
+	if !ok || move.Yaw != 16384 || move.Forward <= 0 || move.Up != 0 || p.routeKnown {
+		t.Fatalf("expected northward release from the blocked ladder, got %+v (%t)", move, ok)
+	}
+	s.Self[2], s.OnGround = 24.125, true
+	p.World.Route = []quake.Waypoint{{Kind: 6, ToArea: 4341}}
+	if _, ok := p.bunk1ClosedHatchRejoin(s, cmd); !ok {
+		t.Fatal("expected to avoid starting the climb under the closed hatch")
+	}
+	p.Nav, err = quake.LoadAAS(root + "/maps/bunk1.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Self = quake.Vec3{-1741, 9.5, 24.125}
+	goal := quake.Vec3{-3128, 1464, 152.125}
+	short := []quake.Waypoint{{Kind: 6, ToArea: 4341, Position: quake.Vec3{-1735, -5, 312}}}
+	if route, ok := p.bunk1RouteAroundClosedHatch(s, goal, short, p.Nav); !ok || len(route) == 0 || route[0].Position[1] < 40 {
+		t.Fatalf("expected the north corridor around the closed hatch, got %+v (%t)", route[:min(3, len(route))], ok)
+	}
+	s.Movers[0].Solid = 0
+	if _, ok := p.bunk1ClosedHatchRejoin(s, cmd); ok {
+		t.Fatal("an unobstructed hatch must leave normal climbing available")
+	}
+}
+
 func TestBunk1BridgeCrossingDoesNotChasePitKit(t *testing.T) {
 	t.Setenv("Q2_BUNK1_LIFT_RETURN", "1")
 	p := Planner{campaignDestination: "ware1"}
@@ -1502,6 +1540,18 @@ func TestBunk1UpperEastShelfWalkOffRejoinsLowerShelf(t *testing.T) {
 	if p.jump == nil || n.ExactAreaFor(p.jump.landing) != 4006 || p.jump.expectedDamage != 0 {
 		t.Fatalf("want a safe second drop onto the return-lift floor, got %+v", p.jump)
 	}
+	s.Self, p.jump = quake.Vec3{-242.875, 159.375, -103.875}, nil
+	p.World.Snapshot = s
+	move, ok = p.bunk1EastShelfApproach(s, quake.UserCmd{Msec: 100})
+	if !ok || move.Forward <= 0 || p.World.Command.LimitReason != "bunk1_east_shelf_passage" {
+		t.Fatalf("want to leave the disconnected shelf through its north passage, got %+v (%t)", move, ok)
+	}
+	s.Self[1] = 198
+	p.World.Snapshot = s
+	p.planBunk1EastShelfWalkOff(s)
+	if p.jump == nil || p.jump.expectedDamage != 0 {
+		t.Fatalf("want the north passage to lead to the verified westward descent, got %+v", p.jump)
+	}
 }
 
 func TestBunk1OpenBridgeSupersedesUnreachablePitLift(t *testing.T) {
@@ -1530,6 +1580,22 @@ func TestBunk1OpenBridgeSupersedesUnreachablePitLift(t *testing.T) {
 	}
 	if move, ok := p.bunk1BridgeTraverse(s, quake.UserCmd{Msec: 100}); !ok || move.Forward <= 0 {
 		t.Fatalf("want to resume the bridge crossing, got %+v and %t", move, ok)
+	}
+	nav, err := quake.LoadAAS(assets + "/maps/bunk1.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Self = quake.Vec3{-525.625, 321.75, 16.125}
+	p.Nav, p.World.Navigation = nav, "unreachable"
+	p.campaignDependency = &CampaignDependency{
+		DoorModel: 93, Goal: quake.Vec3{-1280, 906, 24.125}, State: "activation_route_unavailable",
+	}
+	if move, ok := p.bunk1BridgeTraverse(s, quake.UserCmd{Msec: 100}); !ok || move.Forward <= 0 ||
+		p.World.Command.LimitReason != "bunk1_bridge_cross" {
+		t.Fatalf("want a supported crossing while the panel remains the goal, got %+v and %t", move, ok)
+	}
+	if p.campaignDependency == nil {
+		t.Fatal("crossing the bridge must leave the panel dependency active")
 	}
 }
 
@@ -1735,6 +1801,16 @@ func TestBunk1WarehouseLandingMovesAwayFromShaftEdge(t *testing.T) {
 		move.Yaw != fire.Yaw || move.Pitch != fire.Pitch || move.Buttons != fire.Buttons {
 		t.Fatalf("want to counter momentum toward the shaft while firing, got %+v", move)
 	}
+	s.Self = quake.Vec3{-1083.25, 1666.375, 920.125}
+	s.SelfVelocity = quake.Vec3{}
+	fire.Yaw = -11176
+	fire.Forward, fire.Side = -250, 140
+	move = p.bunk1WarehouseLandingBrake(s, fire)
+	step = predictCombatGroundStep(s, move)
+	if step == nil || step.Displacement[1] <= 0 ||
+		move.Yaw != fire.Yaw || move.Pitch != fire.Pitch || move.Buttons != fire.Buttons {
+		t.Fatalf("want a supported recovery from the west rim while firing, got %+v", move)
+	}
 }
 
 func TestBunk1WarehouseLiftRoofDropsToGallery(t *testing.T) {
@@ -1768,6 +1844,20 @@ func TestBunk1WarehouseLiftRoofDropsToGallery(t *testing.T) {
 	if !ok || step == nil || step.Displacement[0] >= 0 ||
 		move.Yaw != fire.Yaw || move.Pitch != fire.Pitch || move.Buttons != fire.Buttons {
 		t.Fatalf("want to continue the walk-off while aiming and firing, got %+v (%t)", move, ok)
+	}
+	s.Self = quake.Vec3{-804, 1679.625, 977.125}
+	p.World.Snapshot, p.jump = s, nil
+	if _, ok := p.bunk1WarehouseLiftMove(s, quake.UserCmd{Msec: 100}, false); !ok ||
+		p.jump == nil || p.jump.expectedDamage != 0 {
+		t.Fatalf("want the platform's outer strip to allow the same verified drop, got %+v", p.jump)
+	}
+	s.Self = quake.Vec3{-2859.875, 1441.375, 153.625}
+	p.World.Snapshot, p.jump = s, nil
+	p.World.Goal = "reach_level_exit"
+	p.World.Route = []quake.Waypoint{{Kind: 2, ToArea: 2044}}
+	move, ok = p.bunk1WarehouseLiftMove(s, quake.UserCmd{Msec: 100}, false)
+	if !ok || move.Forward <= 0 || p.World.Command.LimitReason != "bunk1_warehouse_return_ramp" {
+		t.Fatalf("want to realign on the return ramp after respawning with power on, got %+v and %t", move, ok)
 	}
 }
 

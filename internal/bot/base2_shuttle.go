@@ -2,9 +2,29 @@ package bot
 
 import (
 	"math"
+	"slices"
 
 	"q2coopbot/internal/quake"
 )
+
+func removeBase2UnsupportedLedgeReaches(nav *quake.Navigator, g *quake.MapInfo) {
+	if !g.MovementComplete() || len(nav.Edges) <= 1278 {
+		return
+	}
+	// Both reaches land over the same empty strip of the east ledge.
+	// The lower floor is too far below their AAS landing height.
+	for _, from := range [...]int{1275, 1278} {
+		nav.Edges[from] = slices.DeleteFunc(nav.Edges[from], func(edge quake.Edge) bool {
+			if edge.To != 1292 || (edge.Kind != 5 && edge.Kind != 7) {
+				return false
+			}
+			above := edge.End
+			above[2] += 2
+			_, supported := g.GroundDrop(above, 18)
+			return !supported
+		})
+	}
+}
 
 func (p *Planner) base2ShuttleGoal(s quake.Snapshot) (quake.Vec3, string) {
 	for _, mover := range s.Movers {
@@ -55,9 +75,11 @@ func (p *Planner) base2ShuttleCombatStep(s quake.Snapshot, cmd quake.UserCmd) qu
 	d := p.World.Campaign
 	if s.Map != "base2" || d == nil || d.State != "release_base2_shuttle_doors" ||
 		s.Self[0] < -112 || s.Self[0] > 128 || s.Self[1] < -864 || s.Self[1] > -727 || math.Abs(s.Self[2]-8.125) > 2 ||
-		len(p.World.Route) == 0 || p.World.Route[0].Position[0] < -112 || campaignConfirmedThreat(s) {
+		len(p.World.Route) == 0 || p.World.Route[0].Position[0] < -112 {
 		return cmd
 	}
+	// The checked fallback retains the active shot and rejects nearby
+	// threats. A distant visible enemy alone must not pin us to the wall.
 	return p.checkedBlockedCombatRouteStep(s, cmd, "base2_shuttle_combat_step")
 }
 

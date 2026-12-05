@@ -232,6 +232,17 @@ func TestJail2KeyNavigationResumesWhenTankIsOccluded(t *testing.T) {
 	if !gate.ready(w, 1) {
 		t.Fatal("want to approach the key trigger while the tank is occluded")
 	}
+	w.Campaign.State = "approach_exit"
+	w.Campaign.RememberedOpenDoors = map[int]quake.Mover{49: {Model: 49}, 50: {Model: 50}}
+	w.Snapshot.Frame++
+	if !gate.ready(w, 1) {
+		t.Fatal("want to continue through the prison after the blue doors open")
+	}
+	clear = true
+	w.Snapshot.Frame++
+	if gate.ready(w, 1) {
+		t.Fatal("a visible tank must interrupt the exit route")
+	}
 }
 
 func TestBunk1CombatPressureFallsBackOnlyAfterSustainedLoss(t *testing.T) {

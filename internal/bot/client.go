@@ -235,6 +235,7 @@ func (c *Client) reconnect() error {
 	c.lastHandshake = ""
 	c.handshakeAt = time.Now()
 	c.finaleReady, c.finalCinematic = false, false
+	c.planner.jail2YellowSwitchPressed = false
 	c.planner.setMap("", c.root)
 	// Re-read the persisted rendezvous after clearing the planner. The same
 	// map generation may still be active; matching guards reject stale files.
@@ -1318,6 +1319,7 @@ func (c *Client) run(ctx context.Context) error {
 						if move, ok := c.planner.base3KeyLedgeRejoin(c.planner.World.Snapshot, cmd); ok {
 							cmd = move
 						}
+						cmd = c.planner.base3SouthDeckDescentCommand(c.planner.World.Snapshot, cmd)
 						cmd = c.planner.bunk1CrateLaneBrake(c.planner.World.Snapshot, cmd)
 						if move, ok := c.planner.bunk1PitShelfDescent(c.planner.World.Snapshot, cmd); ok {
 							cmd = move
@@ -1459,6 +1461,8 @@ func (c *Client) run(ctx context.Context) error {
 						}
 						if move, ok := c.planner.ware1ClimbRouteLadder(c.planner.World.Snapshot, cmd); ok {
 							cmd = move
+						} else if move, ok := c.planner.ware1StairDescent(c.planner.World.Snapshot, cmd); ok {
+							cmd = move
 						}
 					}
 				}
@@ -1466,9 +1470,15 @@ func (c *Client) run(ctx context.Context) error {
 				cmd = c.planner.guardBunk1DelayedBarrelShot(c.planner.World.Snapshot, cmd)
 				cmd = c.planner.guardBunk1WarehouseReturn(c.planner.World.Snapshot, cmd)
 				cmd = c.planner.guardJail3ReturnExit(c.planner.World.Snapshot, cmd)
+				cmd = c.planner.guardJail5ReturnExit(c.planner.World.Snapshot, cmd)
 				cmd = c.planner.guardMine1ReturnExit(c.planner.World.Snapshot, cmd)
 				cmd = c.planner.guardPower2ReturnExit(c.planner.World.Snapshot, cmd)
 				cmd = c.planner.guardPower2CoolingCliff(c.planner.World.Snapshot, cmd)
+				if directCombat {
+					if move, ok := c.planner.power2CoolingStairMove(c.planner.World.Snapshot, cmd, true); ok {
+						cmd = move
+					}
+				}
 				if move, ok := c.planner.power2CoolingApproachCorner(c.planner.World.Snapshot, cmd); ok {
 					cmd = move
 				}
@@ -1562,12 +1572,19 @@ func (c *Client) run(ctx context.Context) error {
 				if move, ok := c.planner.jail2EscapeHallRecess(c.planner.World.Snapshot, cmd); ok {
 					cmd = move
 				}
+				if move, ok := c.planner.jail2BlueKeyRamp(c.planner.World.Snapshot, cmd, true); ok {
+					cmd = move
+				}
 				if move, ok := c.planner.jail2TouchBlueGateTrigger(c.planner.World.Snapshot, cmd); ok {
+					cmd = move
+				}
+				if move, ok := c.planner.jail2CrossOpeningBlueGate(c.planner.World.Snapshot, cmd); ok {
 					cmd = move
 				}
 				if move, ok := c.planner.jail2StepOverWestDoor(c.planner.World.Snapshot, cmd); ok {
 					cmd = move
 				}
+				cmd = c.planner.jail5EntryDoorStep(c.planner.World.Snapshot, cmd)
 			}
 			snapshot := c.planner.World.Snapshot
 			const pmFreeze, buttonAny = 4, 128

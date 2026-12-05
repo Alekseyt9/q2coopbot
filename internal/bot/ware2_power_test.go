@@ -72,6 +72,33 @@ func TestWare2RecognizesConsoleFusesBeforeInventoryRefresh(t *testing.T) {
 	}
 }
 
+func TestWare2CargoConsoleWalkPreservesCombatAim(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/ware2.aas"); os.IsNotExist(err) {
+		t.Skip("requires ware2 BSP")
+	}
+	g, err := quake.LoadMap(root, "ware2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "ware2", Self: quake.Vec3{951.5, 565.625, -487.875},
+		SelfVelocity: quake.Vec3{160.5, -171.25, 0}, OnGround: true, Health: 63}
+	p := Planner{campaignDestination: "jail1", goalPoint: quake.Vec3{972, 568, -487.875},
+		World: World{Geometry: &g, Goal: "reach_level_exit", Navigation: "ready", Snapshot: s,
+			Campaign: &CampaignDecision{State: "unlock_ware2_cargo_doors"}}}
+	cmd := quake.UserCmd{Pitch: 1000, Yaw: 5000, Buttons: 1, Msec: 50}
+	move, ok := p.ware2ConsoleCombatMove(s, cmd)
+	step := predictCombatGroundStep(s, move)
+	if !ok || step == nil || step.Displacement[0] <= 0 || p.World.Command.MoveSource != "ware2_cargo_console" ||
+		move.Pitch != cmd.Pitch || move.Yaw != cmd.Yaw || move.Buttons != cmd.Buttons || move.Up != 0 {
+		t.Fatalf("expected an eastward walk to the switch with aim and fire preserved, got %+v (%t)", move, ok)
+	}
+	p.goalPoint[2] += 128
+	if _, ok := p.ware2ConsoleCombatMove(s, cmd); ok {
+		t.Fatal("an elevated switch must keep its ordinary route")
+	}
+}
+
 func TestWare2CargoStairsCancelJumpRunup(t *testing.T) {
 	root := os.Getenv("Q2_SEARCH_SCAN_ROOT")
 	if root == "" {

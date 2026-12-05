@@ -619,6 +619,14 @@ func (p *Planner) bunk1SideHallRejoin(s quake.Snapshot, cmd quake.UserCmd) (quak
 // The shelves east of the bridge have no outgoing AAS route to the exit.
 // Their west edges overlook the floor leading to the return lift button.
 func (p *Planner) bunk1EastShelfApproach(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	if p.bunk1EastShelfRecovery(s) && p.Nav.ExactAreaFor(s.Self) == 3984 {
+		// The lower shelf is disconnected from the AAS route at this
+		// end. Follow its floor to the westward descent in area 3983.
+		target := quake.Vec3{s.Self[0], 198, s.Self[2]}
+		if p.Nav.ExactAreaFor(target) == 3983 {
+			return p.bunk1SupportedRouteMoveAtSpeed(s, cmd, target, "bunk1_east_shelf_passage", false, 90)
+		}
+	}
 	if !p.bunk1UpperEastShelf(s) || s.Self[0] <= -250 {
 		return cmd, false
 	}
@@ -1113,6 +1121,82 @@ func (p *Planner) bunk1BridgeLipRejoin(s quake.Snapshot, cmd quake.UserCmd) (qua
 	return move, true
 }
 
+func bunk1ObservedHatch(s quake.Snapshot) (quake.Mover, bool) {
+	for _, mover := range s.Movers {
+		if mover.Model == 27 && mover.SolidKnown && mover.Solid != 0 {
+			return mover, true
+		}
+	}
+	return quake.Mover{}, false
+}
+
+func (p *Planner) bunk1RouteAroundClosedHatch(s quake.Snapshot, goal quake.Vec3, route []quake.Waypoint, base *quake.Navigator) ([]quake.Waypoint, bool) {
+	g := p.World.Geometry
+	if s.Map != "bunk1" || !p.campaignActive(s) || p.campaignDestination != "ware1" ||
+		base == nil || !g.MovementComplete() {
+		return nil, false
+	}
+	hatch, observed := bunk1ObservedHatch(s)
+	if !observed {
+		return nil, false
+	}
+	for _, step := range route {
+		at := step.Position
+		if step.Kind != 6 || math.Abs(at[0]+1728) > 60 || math.Abs(at[1]) > 28 || at[2] <= 24 {
+			continue
+		}
+		if g.MoverHullClear(hatch, quake.Vec3{at[0], at[1], 24.125}, at) {
+			continue
+		}
+		nav := *base
+		nav.Edges = make([][]quake.Edge, len(base.Edges))
+		for i, edges := range base.Edges {
+			for _, edge := range edges {
+				if edge.Kind != 6 || bunk1LadderHatchClear(g, hatch, nav.Areas[i].Min[2], edge) {
+					nav.Edges[i] = append(nav.Edges[i], edge)
+				}
+			}
+		}
+		return nav.Route(s.Self, goal)
+	}
+	return nil, false
+}
+
+func (p *Planner) bunk1ClosedHatchRejoin(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "bunk1" || !p.campaignActive(s) || p.campaignDestination != "ware1" || s.Teammate != nil ||
+		s.Health <= 0 || !p.World.Geometry.MovementComplete() || p.jump != nil || p.elevator != nil ||
+		x < -1768 || x > -1704 || y < -10 || y > 24 || z < 22 || z > 108 {
+		return cmd, false
+	}
+	climbing := len(p.World.Route) > 0 && p.World.Route[0].Kind == 6 && p.World.Route[0].ToArea == 4341
+	if !climbing && (s.OnGround || z < 44 || math.Abs(s.SelfVelocity[2]) > 12) {
+		return cmd, false
+	}
+	g := p.World.Geometry
+	hatch, observed := bunk1ObservedHatch(s)
+	if !observed || g.MoverHullClear(hatch, quake.Vec3{-1735, -5, 24.125}, quake.Vec3{-1735, -5, 312}) {
+		return cmd, false
+	}
+	// Release the ladder by moving away from its south wall. The AAS may
+	// already be following waypoints on the floor while we are still attached.
+	probe := quake.Vec3{x, y + 8, z}
+	path := g.TracePlayerWithEntities(s.Self, probe, false, s.Movers, s.CollisionBodies)
+	floor := g.TracePlayerWithEntities(probe, quake.Vec3{x, y + 8, z - 104}, false, s.Movers, s.CollisionBodies)
+	if !path.Valid || path.StartSolid || path.Fraction < 1 || !floor.Valid || floor.StartSolid ||
+		floor.Fraction == 1 || floor.Normal[2] < .7 || g.PlayerTouchesHazard(floor.End) {
+		return cmd, false
+	}
+	if p.healthActive && climbing {
+		p.abandonHealthGoal(s, p.healthTarget)
+	}
+	p.routeKnown = false
+	move := worldMove(cmd, s, 0, 1, 150, false)
+	move.Up = 0
+	p.World.Command.MoveSource = "bunk1_closed_hatch_rejoin"
+	return move, true
+}
+
 func (p *Planner) bunk1BridgeHealthDropRoute(s quake.Snapshot, route []quake.Waypoint) bool {
 	return os.Getenv("Q2_BUNK1_BRIDGE_HEALTH_DROP") == "1" && bunk1ReturnEnabled() &&
 		s.Map == "bunk1" && s.Teammate == nil && p.campaignDestination == "ware1" &&
@@ -1298,10 +1382,23 @@ func (p *Planner) bunk1PitLiftSuperseded(s quake.Snapshot, d *CampaignDependency
 }
 
 func (p *Planner) bunk1BridgeTraverse(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
-	if p.World.Goal != "reach_level_exit" || p.jump != nil || p.campaignDependency != nil || !p.onBunk1BridgeDeck(s) {
+	if p.World.Goal != "reach_level_exit" || p.jump != nil || !p.onBunk1BridgeDeck(s) {
 		return cmd, false
 	}
-	return p.bunk1SupportedRouteMove(s, cmd, quake.Vec3{-512, 447, 24.125}, "bunk1_bridge_cross")
+	target := quake.Vec3{-512, 447, 24.125}
+	if d := p.campaignDependency; d != nil {
+		if d.DoorModel != 93 || d.State != "activation_route_unavailable" ||
+			p.World.Navigation != "unreachable" || campaignConfirmedThreat(s) || p.Nav == nil {
+			return cmd, false
+		}
+		// The panel remains the goal. The open bridge lets the bot
+		// get to the far bank, where its route to the panel resumes.
+		target[1] = 450
+		if _, ok := p.campaignDependencyNavigator(s).Route(target, d.Goal); !ok {
+			return cmd, false
+		}
+	}
+	return p.bunk1SupportedRouteMove(s, cmd, target, "bunk1_bridge_cross")
 }
 
 // Combat can push the player onto the lower strips beside the bridge.

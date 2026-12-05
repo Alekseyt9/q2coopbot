@@ -8,7 +8,7 @@ import (
 	"q2coopbot/internal/quake"
 )
 
-func TestWare1StorageStairDescentUsesSupportedTread(t *testing.T) {
+func TestWare1StairDescentUsesSupportedTreads(t *testing.T) {
 	const root = "../../workspace/runtime/q2go/baseq2"
 	if _, err := os.Stat(root + "/maps/ware1.aas"); os.IsNotExist(err) {
 		t.Skip("requires ware1 BSP/AAS")
@@ -22,9 +22,17 @@ func TestWare1StorageStairDescentUsesSupportedTread(t *testing.T) {
 	p := Planner{World: World{Geometry: &g, Goal: "reach_level_exit", Route: []quake.Waypoint{
 		{Position: quake.Vec3{640, -1072.9, -104}, Kind: 2, ToArea: 2218},
 	}}, ware1Cubes: ware1CubeProgress{thirdCubePicked: true}}
-	move, ok := p.ware1StorageStairDescent(s, quake.UserCmd{Msec: 100})
+	move, ok := p.ware1StairDescent(s, quake.UserCmd{Msec: 100})
 	if !ok || move.Side >= 0 || move.Up != 0 {
 		t.Fatalf("wanted a supported northward step, got %+v", move)
+	}
+	s.Self = quake.Vec3{-327.25, -1315.75, -15.875}
+	p.World.Route[0] = quake.Waypoint{Position: quake.Vec3{-340, -1304.9, -16}, Kind: 2, ToArea: 2327}
+	fire := quake.UserCmd{Msec: 100, Buttons: 1}
+	move, ok = p.ware1StairDescent(s, fire)
+	if !ok || move.Side >= 0 || move.Up != 0 || move.Buttons != fire.Buttons ||
+		p.World.Command.MoveSource != "ware1_vent_stair_descent" {
+		t.Fatalf("wanted a supported vent stair step while preserving fire, got %+v", move)
 	}
 }
 
@@ -373,6 +381,13 @@ func TestWare1ResumesExtendedLadderFromUnderpass(t *testing.T) {
 		move.Yaw != fire.Yaw || move.Pitch != fire.Pitch || move.Buttons != fire.Buttons {
 		t.Fatalf("want to align with the extended ladder while keeping fire, got %+v and %+v", move, p.World.Command)
 	}
+	s.Self = quake.Vec3{159.875, -1969.875, -327.875}
+	s.SelfVelocity = quake.Vec3{.875, 69.875, 0}
+	s.Enemies = nil
+	move, ok = p.ware1TrackLadder(s, quake.UserCmd{Msec: 100}, false)
+	if !ok || move.Pitch >= 0 || move.Up != 0 || p.World.Command.MoveSource != "ware1_ladder_climb" {
+		t.Fatalf("want to start climbing from the last crouched step, got %+v and %+v", move, p.World.Command)
+	}
 }
 
 func TestWare1StepsOffRaisedTrackLadder(t *testing.T) {
@@ -531,6 +546,22 @@ func TestWare1EastFloorRoutesToReleaseButton(t *testing.T) {
 	if !ok || len(route) == 0 || route[0].Position[1] >= s.Self[1] {
 		t.Fatalf("want the south detour around the closed door, got %v %t", route, ok)
 	}
+	west := s
+	west.Self = quake.Vec3{-960.125, -1407.875, -167.875}
+	west.Movers = []quake.Mover{{Model: 68}}
+	p.World.Snapshot = west
+	if goal, ok := p.ware1CubeGoal(); !ok || goal != ware1WestDoorDetour {
+		t.Fatalf("want the north passage from the west corridor, got %v %t", goal, ok)
+	}
+	route, ok = p.ware1CubeRoute(west, ware1WestDoorDetour)
+	if !ok || len(route) == 0 || route[0].Position[0] >= west.Self[0] {
+		t.Fatalf("want to leave the closed one-way door through the west corridor, got %v %t", route, ok)
+	}
+	p.World.Snapshot.Self = ware1WestDoorDetour
+	if goal, ok := p.ware1CubeGoal(); !ok || goal != ware1FloorDoorApproach {
+		t.Fatalf("want the floor release after the north passage, got %v %t", goal, ok)
+	}
+	p.World.Snapshot = s
 	p.ware1Cubes.floorDoorActivated = true
 	if goal, ok := p.ware1CubeGoal(); !ok || goal != ware1TrainEntrance {
 		t.Fatalf("want to resume the train route after activation, got %v %t", goal, ok)

@@ -7,6 +7,33 @@ import (
 	"q2coopbot/internal/quake"
 )
 
+func TestBase2CampaignRouteAvoidsUnsupportedEastLedge(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	const aas = root + "/maps/base2.aas"
+	if _, err := os.Stat(aas); os.IsNotExist(err) {
+		t.Skip("requires base2 BSP/AAS")
+	}
+	g, err := quake.LoadMap(root, "base2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nav, err := quake.LoadAAS(aas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	removeBase2UnsupportedLedgeReaches(nav, &g)
+	from, exit := quake.Vec3{465.125, 361.5, 20.125}, quake.Vec3{-132, -784, 8.125}
+	route, ok := nav.Route(from, exit)
+	if !ok || len(route) == 0 || route[0].ToArea != 1293 {
+		t.Fatalf("want the route toward the supported west ledge, got %v (%t)", route, ok)
+	}
+	for _, step := range route {
+		if step.ToArea == 1292 {
+			t.Fatalf("route still crosses the unsupported east ledge: %v", step)
+		}
+	}
+}
+
 func TestBase2ShuttleRouteAndButtons(t *testing.T) {
 	const assets = "../../workspace/runtime/q2go/baseq2"
 	const aas = assets + "/maps/base2.aas"
@@ -48,6 +75,10 @@ func TestBase2ShuttleRouteAndButtons(t *testing.T) {
 	s.Enemies = []quake.Object{{ID: 217, Class: "monster_infantry", Origin: quake.Vec3{120, -759, 8}, ClearShot: &clear}}
 	if got := p.base2ShuttleCombatStep(s, blocked); got != blocked {
 		t.Fatalf("route step displaced a visible fight, got %+v", got)
+	}
+	s.Enemies[0].Origin = quake.Vec3{400, -759, 8}
+	if got := p.base2ShuttleCombatStep(s, blocked); got == blocked || got.Pitch != blocked.Pitch || got.Yaw != blocked.Yaw || got.Buttons != blocked.Buttons {
+		t.Fatalf("distant enemy prevented a checked step with aim and fire preserved: %+v", got)
 	}
 	s.Enemies = nil
 	cmd := quake.UserCmd{Msec: 100, Buttons: 1}

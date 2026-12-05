@@ -200,7 +200,7 @@ func (p *Planner) ware2ConsoleCombatMove(s quake.Snapshot, cmd quake.UserCmd) (q
 		return cmd, false
 	}
 	if d == nil {
-		if move, ok := p.ware2DetentionConsoleMove(s, cmd); ok {
+		if move, ok := p.ware2PowerConsoleMove(s, cmd); ok {
 			return move, true
 		}
 		return p.ware2LowerWestCombatMove(s, cmd)
@@ -307,17 +307,30 @@ func (p *Planner) ware2LeaveUpperPowerLift(s quake.Snapshot, cmd quake.UserCmd) 
 	return cmd, false
 }
 
-// Once the last console is in reach, take its supported approach while
-// firing at the enemies behind the player. Retreating away from the
-// console at this point sends the player back through the same hallway.
-func (p *Planner) ware2DetentionConsoleMove(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
-	if p.World.Campaign == nil || p.World.Campaign.State != "open_ware2_detention_route" ||
-		p.World.Navigation != "ready" || s.Health < 32 || !p.World.Geometry.MovementComplete() ||
+// Walk the short, supported approach to the console while preserving aim.
+func (p *Planner) ware2PowerConsoleMove(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	if s.Map != "ware2" || p.campaignDestination != "jail1" || p.World.Campaign == nil ||
+		p.World.Goal != "reach_level_exit" || p.World.Navigation != "ready" || !s.OnGround ||
+		p.jump != nil || p.elevator != nil || s.Health < 32 || !p.World.Geometry.MovementComplete() ||
 		math.Abs(s.Self[2]-p.goalPoint[2]) > 1 {
 		return cmd, false
 	}
+	source, near, far, speed := "ware2_detention_console_combat", 8.0, 120.0, 270.0
+	switch p.World.Campaign.State {
+	case "unlock_ware2_cargo_doors":
+		// In the lower cargo bay AAS can point back toward the lift even
+		// when the switch is a few steps away across the same floor.
+		if s.Self[2] > -486 || p.goalPoint[0] < 968 || p.goalPoint[0] > 1000 ||
+			p.goalPoint[1] < 528 || p.goalPoint[1] > 624 {
+			return cmd, false
+		}
+		source, near, far, speed = "ware2_cargo_console", 3, 64, 200
+	case "open_ware2_detention_route":
+	default:
+		return cmd, false
+	}
 	distance := quake.Horizontal(s.Self, p.goalPoint)
-	if distance < 8 || distance > 120 {
+	if distance < near || distance > far {
 		return cmd, false
 	}
 	path := p.World.Geometry.TracePlayerWithEntities(s.Self, p.goalPoint, false, s.Movers, s.CollisionBodies)
@@ -328,7 +341,7 @@ func (p *Planner) ware2DetentionConsoleMove(s quake.Snapshot, cmd quake.UserCmd)
 	if !coverWalkClear(p.World, s.Self, mid) || !coverWalkClear(p.World, mid, p.goalPoint) {
 		return cmd, false
 	}
-	return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, p.goalPoint, "ware2_detention_console_combat", 270)
+	return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, p.goalPoint, source, speed)
 }
 
 func (p *Planner) ware2LowerWestCombatMove(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
@@ -614,6 +627,28 @@ func (p *Planner) ware2CargoDescent(s quake.Snapshot, cmd quake.UserCmd) (quake.
 		return cmd, false
 	}
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	route := p.World.Route
+	if x >= 980 && x <= 1020 && y >= 452 && y < 490 && z >= -110 && z <= -101 &&
+		len(route) > 0 && (route[0].ToArea == 1533 || route[0].ToArea == 1547) {
+		// The cargo approach has a shallow raised lip. Use the same
+		// step-slide check as the native hull before descending the shaft.
+		move := worldMove(cmd, s, max(-8, min(8, 1009-x)), 24, 90, false)
+		move.Up = 0
+		probe := move
+		probe.Msec = 100
+		step := predictCombatGroundStep(s, probe)
+		if step == nil {
+			return cmd, false
+		}
+		velocity := step.Velocity
+		velocity[2] = -80
+		next, ok := p.bunk1SupportedRouteStep(s.Self, velocity, s.Movers, s.CollisionBodies)
+		if !ok || next[1] <= y || next[2] < z-2 {
+			return cmd, false
+		}
+		p.World.Command.MoveSource = "ware2_cargo_descent_approach"
+		return move, true
+	}
 	if x < 980 || x > 1020 || y < 490 || y > 510 || math.Abs(z+103.875) > 2 {
 		return cmd, false
 	}

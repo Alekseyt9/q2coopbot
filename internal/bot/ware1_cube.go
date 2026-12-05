@@ -18,8 +18,17 @@ func (p *Planner) ware1EntryRampRejoin(s quake.Snapshot, cmd quake.UserCmd) (qua
 	route := p.World.Route
 	if !p.ware1CubeRequired(s) || p.World.Goal != "reach_level_exit" || !p.World.Geometry.MovementComplete() ||
 		p.jump != nil || p.elevator != nil || !s.OnGround || s.Health <= 0 ||
-		x < -2448 || x > -2318 || y < -49 || y > 24 || z < -222 || z > -204 ||
-		len(route) == 0 || route[0].Kind != 2 || (route[0].ToArea != 1901 && route[0].ToArea != 1903) {
+		len(route) == 0 || route[0].Kind != 2 {
+		return cmd, false
+	}
+	if route[0].ToArea == 2057 && x >= -2860 && x <= -2750 && y >= -636 && y < -620 &&
+		math.Abs(z-24.125) <= 1 && cmd.Forward == 0 && cmd.Side == 0 {
+		// Retrace the supported strip toward the center of the entrance
+		// before turning east, clear of the wall along its south edge.
+		return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, quake.Vec3{x, -590, z}, "ware1_west_entry_rejoin", 105)
+	}
+	if x < -2448 || x > -2318 || y < -49 || y > 24 || z < -222 || z > -204 ||
+		(route[0].ToArea != 1901 && route[0].ToArea != 1903) {
 		return cmd, false
 	}
 	target := quake.Vec3{-2328, y, z}
@@ -266,7 +275,10 @@ type ware1CubeProgress struct {
 	cargoTrainSeenAt       int
 }
 
-var ware1FloorDoorApproach = quake.Vec3{-624, -1530, -231.875}
+var (
+	ware1FloorDoorApproach = quake.Vec3{-624, -1530, -231.875}
+	ware1WestDoorDetour    = quake.Vec3{-980, -1216, -167.875}
+)
 
 func (p *Planner) ware1CubeGoal() (quake.Vec3, bool) {
 	s := p.World.Snapshot
@@ -308,11 +320,17 @@ func (p *Planner) ware1CubeGoal() (quake.Vec3, bool) {
 			}
 		}
 	}
+	onReleaseApproach := x >= -1024 && x <= -600 && y >= -1472 && y <= -1184 && z >= -234 && z <= -164
 	if progress.fusePicked && !progress.floorDoorActivated && !progress.thirdCubePicked &&
-		math.Abs(s.Self[2]-ware1FloorDoorApproach[2]) <= 4 &&
-		quake.Horizontal(s.Self, ware1FloorDoorApproach) <= 460 {
-		// The shortest route to the cube from the east aisle crosses
-		// a closed door. Reach the floor release from the south first.
+		onReleaseApproach && x <= -948 && y < -1224 && math.Abs(z+167.875) <= 4 {
+		// The one-way door is closed from this side. Use the parallel
+		// passage to the north to reach the release for the train room.
+		return ware1WestDoorDetour, p.Nav.ExactAreaFor(ware1WestDoorDetour) > 0
+	}
+	nearFloorRelease := math.Abs(z-ware1FloorDoorApproach[2]) <= 4 && quake.Horizontal(s.Self, ware1FloorDoorApproach) <= 460
+	if progress.fusePicked && !progress.floorDoorActivated && !progress.thirdCubePicked &&
+		(nearFloorRelease || onReleaseApproach) {
+		// Reach the floor release before taking the route through the train room.
 		if p.Nav.ExactAreaFor(ware1FloorDoorApproach) > 0 &&
 			g.PlayerMoveClear(ware1FloorDoorApproach, ware1FloorDoorApproach) {
 			return ware1FloorDoorApproach, true

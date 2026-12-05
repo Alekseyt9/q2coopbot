@@ -113,17 +113,25 @@ func (p *Planner) ware1RaisedCubeCommand(s quake.Snapshot, cmd quake.UserCmd) (q
 func (p *Planner) ware1LeaveRaisedCube(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
 	g := p.World.Geometry
-	if !ware1CubeTrial(s) || !p.ware1Cubes.secondCubePicked || g == nil || !s.OnGround ||
+	if !ware1CubeTrial(s) || !p.ware1Cubes.secondCubePicked || p.goalPoint != ware1TrackSwitch ||
+		p.Nav == nil || !g.MovementComplete() || !s.OnGround ||
 		s.Health <= 0 || campaignConfirmedThreat(s) || math.Abs(x+164) > 24 ||
-		y < -2317 || y > -2270 || math.Abs(z+181.875) > 2 {
+		y < -2324 || y >= -2218 || math.Abs(z+181.875) > 2 {
 		return cmd, false
 	}
-	move := worldMove(cmd, s, -164-x, -2322-y, 75, false)
+	// The south edge leads back under the platform and repeats the jump.
+	// Use the north tread, which joins the corridor to the track switch.
+	landing := quake.Vec3{min(x, -164), -2210, -199.875}
+	if _, ok := p.Nav.Route(landing, ware1TrackSwitch); !ok {
+		return cmd, false
+	}
+	move := worldMove(cmd, s, landing[0]-x, landing[1]-y, 85, false)
 	probe := move
 	probe.Msec = 100
 	if !p.ware1GroundMoveClear(s, probe, s.Movers) {
 		return cmd, false
 	}
+	p.routeKnown = false
 	p.World.Command.MoveSource = "ware1_leave_raised_cube"
 	return move, true
 }
@@ -530,7 +538,8 @@ func (p *Planner) ware1TrackLadder(s quake.Snapshot, cmd quake.UserCmd, keepAim 
 	}
 	center := (model.Min[0]+model.Max[0])/2 + ladder.Origin[0]
 	front := model.Min[1] + ladder.Origin[1] - 16
-	if y < front-1 || math.Abs(x-center) > 4 {
+	// Switch to climbing before a full walking step would clip the face.
+	if y < front-2 || math.Abs(x-center) > 4 {
 		if !s.OnGround {
 			return cmd, false
 		}
@@ -819,27 +828,38 @@ var (
 	ware1HoistStaging        = quake.Vec3{625, -444, -487.875}
 )
 
-func (p *Planner) ware1StorageStairDescent(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+func (p *Planner) ware1StairDescent(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
 	route := p.World.Route
 	if !ware1CubeTrial(s) || !p.ware1Cubes.thirdCubePicked || p.ware1Cubes.flagPicked ||
 		p.World.Geometry == nil || p.World.Goal != "reach_level_exit" || !s.OnGround || s.Ducked || s.Health <= 0 ||
-		p.jump != nil || p.elevator != nil || x < 608 || x > 672 || y < -1096 || y > -850 ||
-		z < -234 || z > -101 || len(route) == 0 || route[0].Kind != 2 ||
-		math.Abs(route[0].Position[0]-640) > 2 || route[0].Position[1] < y-8 || route[0].Position[1] > -842 {
+		p.jump != nil || p.elevator != nil || len(route) == 0 || route[0].Kind != 2 {
 		return cmd, false
 	}
-	// The treads descend in 16-unit steps. Check one standing hull
-	// move, including support below the lip, before continuing north.
-	nextX := math.Max(-8, math.Min(8, 640-x))
-	move := worldMove(cmd, s, nextX, 20, 115, true)
+	first := route[0]
+	var centerX, speed float64
+	var source string
+	switch {
+	case x >= 608 && x <= 672 && y >= -1096 && y <= -850 && z >= -234 && z <= -101 &&
+		math.Abs(first.Position[0]-640) <= 2 && first.Position[1] >= y-8 && first.Position[1] <= -842:
+		centerX, speed, source = 640, 115, "ware1_storage_stair_descent"
+	case x >= -352 && x <= -318 && y >= -1320 && y <= -1292 && z >= -26 && z <= -14 &&
+		(first.ToArea == 2327 || first.ToArea == 2319):
+		// The two vent steps are close together. Move slowly enough to
+		// check each tread before reaching the next drop.
+		centerX, speed, source = -340, 65, "ware1_vent_stair_descent"
+	default:
+		return cmd, false
+	}
+	nextX := math.Max(-8, math.Min(8, centerX-x))
+	move := worldMove(cmd, s, nextX, 20, speed, true)
 	move.Up = 0
 	probe := move
 	probe.Msec = 100
 	if !p.ware1GroundMoveClear(s, probe, s.Movers) {
 		return cmd, false
 	}
-	p.World.Command.MoveSource = "ware1_storage_stair_descent"
+	p.World.Command.MoveSource = source
 	return move, true
 }
 

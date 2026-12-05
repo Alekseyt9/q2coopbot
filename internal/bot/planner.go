@@ -71,6 +71,7 @@ type Planner struct {
 	ware2Power                  ware2PowerProgress
 	jail1Turbine                jail1TurbineProgress
 	jail1Gate                   jail1GateProgress
+	jail2YellowSwitchPressed    bool
 	mintroStairsClimbed         bool
 	mine2Switches               [2]bool
 	boss1Switches               [2]bool
@@ -309,6 +310,9 @@ func (p *Planner) setMap(name, root string) {
 	p.ware2Power = ware2PowerProgress{}
 	p.jail1Turbine = jail1TurbineProgress{}
 	p.jail1Gate = jail1GateProgress{}
+	if name != "" && name != "jail2" && name != "jail3" && name != "jail4" && name != "jail5" {
+		p.jail2YellowSwitchPressed = false
+	}
 	p.mintroStairsClimbed = false
 	p.mine2Switches = [2]bool{}
 	p.boss1Switches = [2]bool{}
@@ -426,8 +430,14 @@ func (p *Planner) setMap(name, root string) {
 		log.Printf("map=%s AAS unavailable: %v", name, e)
 		return
 	}
+	if p.Campaign && name == "base2" {
+		removeBase2UnsupportedLedgeReaches(n, p.World.Geometry)
+	}
 	if p.Campaign && name == "power1" {
 		removePower1BlockedKeyReach(n, p.World.Geometry)
+	}
+	if p.Campaign && name == "power2" {
+		removePower2SealedPipeReaches(n, p.World.Geometry)
 	}
 	if p.Campaign && name == "bunk1" {
 		removeBunk1BlockedWallReaches(n, p.World.Geometry)
@@ -812,6 +822,11 @@ func (p *Planner) update(s quake.Snapshot, root string) {
 		if r, task, ok := p.deployedBridgeRoute(); ok && (!p.routeOK || routeLength(s.Self, r, goal) < routeLength(s.Self, p.route, goal)) {
 			p.route, p.routeOK, p.bridgeLink = r, true, task
 		}
+		if p.routeOK && p.bridgeLink == nil && p.campaignDependency == nil {
+			if route, ok := p.bunk1RouteAroundClosedHatch(s, goal, p.route, p.Nav); ok {
+				p.route = route
+			}
+		}
 	}
 	if p.routeOK {
 		for p.routeIndex < len(p.route) && p.route[p.routeIndex].Kind != 11 && quake.Horizontal(s.Self, p.route[p.routeIndex].Position) <= 10 {
@@ -956,7 +971,7 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	if move, active := p.power1RedKeyGateApproach(s, cmd); active {
 		return move
 	}
-	if move, active := p.power2CoolingStairMove(s, cmd); active {
+	if move, active := p.power2CoolingStairMove(s, cmd, false); active {
 		return move
 	}
 	if move, active := p.bunk1ReturnLiftCommand(s, cmd); active {
@@ -1060,6 +1075,7 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	p.planBunk1EastShelfWalkOff(s)
 	p.planBunk1NorthLiftDescent(s)
 	p.planBunk1CrateDeckRejoin(s)
+	p.planBase3SouthDeckDescent(s)
 	p.planPower1ReactorShaft()
 	if flight, active := p.jumpCommand(cmd); active {
 		return flight
@@ -1247,6 +1263,9 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	if move, ok := p.rejoinBase3KeyGateRamp(s, cmd); ok {
 		return move
 	}
+	if move, ok := p.base3KeyGateDescent(s, cmd); ok {
+		return move
+	}
 	if move, ok := p.rejoinBase3ExitLedge(s, cmd); ok {
 		return move
 	}
@@ -1268,10 +1287,13 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	if move, ok := p.jail1StepOverEntryDoor(s, cmd); ok {
 		return move
 	}
-	if move, ok := p.jail2BlueKeyRamp(s, cmd); ok {
+	if move, ok := p.jail2BlueKeyRamp(s, cmd, false); ok {
 		return move
 	}
 	if move, ok := p.jail3GalleryCorner(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.jail3BypassInmate(s, cmd); ok {
 		return move
 	}
 	if move, ok := p.securityExitDeckWalk(s, cmd); ok {
@@ -1421,7 +1443,7 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	if move, ok := p.ware1StorageHoistStair(s, cmd); ok {
 		return move
 	}
-	if move, ok := p.ware1StorageStairDescent(s, cmd); ok {
+	if move, ok := p.ware1StairDescent(s, cmd); ok {
 		return move
 	}
 	if move, ok := p.ware1StorageLowerLift(s, cmd, false); ok {
@@ -1461,6 +1483,9 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 		return move
 	}
 	if move, ok := p.ware2CargoDescent(s, cmd); ok {
+		return move
+	}
+	if move, ok := p.ware2PowerConsoleMove(s, cmd); ok {
 		return move
 	}
 	if move, ok := p.ware1LeaveReturnAirlock(s, cmd); ok {
@@ -1537,6 +1562,9 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 		target = escape
 		jump = false
 		p.World.Command.Skill = "route_corner_escape"
+	}
+	if move, ok := p.bunk1ClosedHatchRejoin(s, cmd); ok {
+		return move
 	}
 	contactButton := p.button != nil && p.button.campaign && p.button.phase == "touch"
 	if !contactButton && p.planBase3EntryWalkOff(s) {

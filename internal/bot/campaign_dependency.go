@@ -210,7 +210,8 @@ func (p *Planner) campaignDependencyGoal(s quake.Snapshot) (quake.Vec3, bool, bo
 		if bunk1Return && d.DoorModel == 99 && mover.Model == 99 && mover.Origin[1] > -247 {
 			continue
 		}
-		if !returnLift && !poolLift && !routeButton && !ware1ReturnDoorPair(s, d) && !ware2ExitStairsTask(s, d) &&
+		if !returnLift && !poolLift && !routeButton && !(bunk1Return && bunk1TriggerDoorPair(d)) &&
+			!ware1ReturnDoorPair(s, d) && !ware2ExitStairsTask(s, d) &&
 			mover.Model == d.DoorModel && quake.Distance(mover.Origin, d.initial) > 1 && p.campaignDependencyPassable(s, d, mover) {
 			if ware1CubeTrial(s) && d.DoorModel == 53 && d.Activation.Trigger.Model == 51 {
 				p.ware1Cubes.floorDoorActivated = true
@@ -401,6 +402,9 @@ func (p *Planner) campaignDependencyRoute(s quake.Snapshot, goal quake.Vec3) ([]
 	}
 	if route, ok := n.Route(s.Self, goal); ok {
 		p.campaignDependency.State = "approach_activation"
+		if detour, ok := p.bunk1RouteAroundClosedHatch(s, goal, route, n); ok {
+			return detour, true
+		}
 		return route, true
 	}
 	if route, ok := p.checkedCampaignGroundRoute(s, goal); ok {

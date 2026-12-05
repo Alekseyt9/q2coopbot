@@ -319,4 +319,52 @@ func TestBase2ExitFollowsLowStairTreads(t *testing.T) {
 	if !ok || step == nil || step.Displacement[0] >= 0 || p.World.Command.LimitReason != "base2_exit_stair_step" {
 		t.Fatalf("expected a short supported step down the stairs: %+v %t", move, ok)
 	}
+	s.Self = quake.Vec3{31.125, 598.375, 8.125}
+	p.World.Route[0] = quake.Waypoint{Position: quake.Vec3{16.9, 585, 8}, Kind: 2, ToArea: 1157}
+	p.World.Route[1] = quake.Waypoint{Position: quake.Vec3{12, 585, -8}, Kind: 2, ToArea: 1157}
+	move, ok = p.base2ExitStairStep(s, quake.UserCmd{Msec: 100})
+	step = predictCombatGroundStep(s, move)
+	if !ok || step == nil || step.Displacement[0] >= 0 {
+		t.Fatalf("expected to enter the same stairs from the upper tread: %+v %t", move, ok)
+	}
+}
+func TestBase2ClosedGateRecoveryUsesKitOnReachableSide(t *testing.T) {
+	root := os.Getenv("Q2_SEARCH_SCAN_ROOT")
+	if root == "" {
+		t.Skip("requires base2 BSP/AAS")
+	}
+	g, err := quake.LoadMap(root, "base2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := quake.LoadAAS(root + "/maps/base2.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{
+		Map: "base2", Frame: 2401, Self: quake.Vec3{83.375, -215.5, 8.125},
+		Health: 18, OnGround: true,
+		Movers:  []quake.Mover{{Model: 53, Solid: 31, SolidKnown: true}},
+		Pickups: []quake.Object{{Class: "item_health", Origin: quake.Vec3{32, -376, -.875}, HealthAmount: 10}},
+	}
+	p := &Planner{Campaign: true, campaignDestination: "base3", Nav: n,
+		World: World{Geometry: &g, Snapshot: s, Goal: "recover_health"},
+	}
+	goal, ok := p.healthGoal(s)
+	if !ok || goal[0] != 152 || goal[1] != -8 {
+		t.Fatalf("recovery selected %v, found %t", goal, ok)
+	}
+	p.campaignDependency = &CampaignDependency{DoorModel: 53}
+	if route, ok := p.campaignDependencyRoute(s, goal); !ok || len(route) == 0 || route[0].Position[1] <= s.Self[1] {
+		t.Fatalf("no route away from the closed gate: %v", route)
+	}
+	p.abandonHealthGoal(s, goal)
+	if _, ok := p.base2ClosedGateHealth(s); ok {
+		t.Fatal("abandoned kit immediately retried")
+	}
+	s.Frame += 200
+	s.Movers[0].Origin[2] = 100
+	if _, ok := p.base2ClosedGateHealth(s); ok {
+		t.Fatal("open gate triggered the recovery detour")
+	}
 }

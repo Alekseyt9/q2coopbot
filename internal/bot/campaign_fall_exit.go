@@ -1,6 +1,10 @@
 package bot
 
-import "q2coopbot/internal/quake"
+import (
+	"math"
+
+	"q2coopbot/internal/quake"
+)
 
 // Follow the low stair treads when the ordinary forward probe spans
 // several steps and mistakes their combined descent for a drop.
@@ -9,7 +13,7 @@ func (p *Planner) base2ExitStairStep(s quake.Snapshot, cmd quake.UserCmd) (quake
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
 	if s.Map != "base2" || d == nil || d.Exit == nil || d.Exit.Model != 38 ||
 		p.World.Goal != "reach_level_exit" || !s.OnGround || s.Health <= 0 ||
-		x < -150 || x > -55 || y < 576 || y > 611 || z < -90 || z > -37 ||
+		x < -150 || x > 42 || y < 576 || y > 611 || z < -90 || z > 10 ||
 		len(r) < 2 || r[0].Kind != 2 || r[1].Kind != 2 || r[1].ToArea != r[0].ToArea ||
 		r[1].Position[0] >= x || z-r[1].Position[2] <= 0 || z-r[1].Position[2] > 18 {
 		return cmd, false
@@ -282,6 +286,58 @@ func (p *Planner) planBase2AlternateExit(s quake.Snapshot, destination string, c
 		}
 		return
 	}
+}
+
+// The kits visible south of the closed gate may be closer on the map, but
+// the gate cuts off their walking routes. At critical health, check the
+// original kit in the corridor behind us before attempting the lower exit.
+func (p *Planner) base2ClosedGateHealth(s quake.Snapshot) (quake.Vec3, bool) {
+	if s.Map != "base2" || p.campaignDestination != "base3" || !p.campaignActive(s) ||
+		s.Health <= 0 || s.Health >= 28 || !s.OnGround || p.Nav == nil {
+		return quake.Vec3{}, false
+	}
+	gate := quake.Mover{Model: 53}
+	for _, mover := range s.Movers {
+		if mover.Model == gate.Model && (mover.Origin != gate.Origin || mover.SolidKnown && mover.Solid == 0) {
+			return quake.Vec3{}, false
+		}
+	}
+	g := p.World.Geometry
+	if !g.HasCollision() || s.Self[0] < -32 || s.Self[0] > 208 ||
+		s.Self[1] < -232 || s.Self[1] > 56 || math.Abs(s.Self[2]-8) > 24 {
+		return quake.Vec3{}, false
+	}
+	for _, entity := range g.Entities {
+		if entity.Class != "item_health_large" || entity.Origin != (quake.Vec3{152, -8, 8}) {
+			continue
+		}
+		at := entity.Origin
+		at[2] += 24
+		drop, ok := g.GroundDrop(at, 64)
+		if !ok {
+			break
+		}
+		at[2] -= drop - .25
+		for _, item := range s.Pickups {
+			if item.Class == "item_health" && quake.Horizontal(item.Origin, at) < 1 &&
+				math.Abs(healthStand(item.Origin)[2]-at[2]) < 4 {
+				at = healthStand(item.Origin)
+				break
+			}
+		}
+		origin := at
+		origin[2] -= 9.125
+		if !p.healthAllowed(origin, s.Frame) {
+			break
+		}
+		probe := *p
+		probe.Nav = p.campaignNavigatorAvoiding([]quake.Mover{gate}, 0)
+		if _, ok := probe.resourceRoute(s.Self, at); ok {
+			return at, true
+		}
+		break
+	}
+	return quake.Vec3{}, false
 }
 
 func (p *Planner) tryCampaignFallExit(s quake.Snapshot, destination string, n *quake.Navigator, blocker *CampaignDependency) bool {

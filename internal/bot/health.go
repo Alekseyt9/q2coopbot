@@ -68,6 +68,9 @@ func (p *Planner) healthGoal(s quake.Snapshot) (quake.Vec3, bool) {
 		p.healthActive = false
 		return quake.Vec3{}, false
 	}
+	if at, ok := p.base2ClosedGateHealth(s); ok {
+		return at, true
+	}
 	if p.healthActive {
 		for _, item := range s.Pickups {
 			if item.Class == "item_health" && healthRecoveryUseful(s, item) && healthStand(item.Origin) == p.healthTarget && p.healthAllowed(item.Origin, s.Frame) && p.exitHealthAllowed(s, item, false) {

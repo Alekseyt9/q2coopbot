@@ -181,6 +181,14 @@ func TestBase3CampaignUsesBlueKeyBeforeExit(t *testing.T) {
 	if _, ok := p.campaignGoal(s); !ok || p.World.Campaign.State != "activate_base3_key_gate" {
 		t.Fatalf("expected gate objective, got %+v", p.World.Campaign)
 	}
+	s.Self = quake.Vec3{1193.625, -50.125, -428.375}
+	s.OnGround = true
+	p.World.Goal = "reach_level_exit"
+	p.World.Route = []quake.Waypoint{{Position: quake.Vec3{1295.1, -48, -476}, Kind: 2, ToArea: 1549}}
+	if move, ok := p.base3KeyGateDescent(s, quake.UserCmd{Msec: 100, Buttons: 1}); !ok ||
+		move.Forward <= 0 || move.Up != 0 || move.Buttons != 1 {
+		t.Fatalf("expected a supported ramp descent while retaining aim and fire, got %+v and %t", move, ok)
+	}
 	s.Inventory = nil
 	s.Self = quake.Vec3{1586.5, 326.625, -463.875}
 	s.Movers = []quake.Mover{{Model: 43, Origin: quake.Vec3{0, -120, 0}}}
@@ -232,7 +240,7 @@ func TestBase3CampaignUsesBlueKeyBeforeExit(t *testing.T) {
 	if !ok || move.Forward != 0 || move.Side >= 0 || move.Up >= 0 || move.Buttons != cmd.Buttons || p.routeKnown {
 		t.Fatalf("expected a checked crouch movement back into the exit route, got %+v and %t", move, ok)
 	}
-	s.Self = quake.Vec3{2159.875, 575.125, -447.875}
+	s.Self = quake.Vec3{2159.875, 573.75, -447.875}
 	p.World.Snapshot = s
 	move, ok = p.rejoinBase3ExitLedge(s, cmd)
 	if !ok || move.Side >= 0 || move.Up >= 0 || move.Buttons != cmd.Buttons {

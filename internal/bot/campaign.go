@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"q2coopbot/internal/quake"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -28,6 +29,27 @@ type CampaignDecision struct {
 // route ownership. The default campaign still yields to a present teammate.
 func (p *Planner) campaignActive(s quake.Snapshot) bool {
 	return p.Campaign && (p.CampaignLeader || s.Teammate == nil)
+}
+
+func (p *Planner) campaignPlacedItemGoal(class string) (quake.Vec3, bool) {
+	g := p.World.Geometry
+	if g == nil || p.Nav == nil {
+		return quake.Vec3{}, false
+	}
+	for _, entity := range g.Entities {
+		if entity.Class != class {
+			continue
+		}
+		at := entity.Origin
+		at[2] += 24
+		if drop, ok := g.GroundDrop(at, 96); ok {
+			at[2] -= drop - .25
+			if p.Nav.ExactAreaFor(at) > 0 && g.PlayerMoveClear(at, at) {
+				return at, true
+			}
+		}
+	}
+	return quake.Vec3{}, false
 }
 
 // A route explicitly resolves forward exits, including maps with return exits.
@@ -125,10 +147,12 @@ func (p *Planner) campaignGoal(s quake.Snapshot) (quake.Vec3, bool) {
 			switch {
 			case forward:
 				index++
-			case index > 0 && index+1 < len(p.CampaignRoute) && s.Map == "ware1" &&
-				p.CampaignRoute[index-1] == "ware1" && p.CampaignRoute[index] == "bunk1" && p.CampaignRoute[index+1] == "ware2":
-				// Combat can push the player back to the warehouse on the second
-				// visit to the bunker. Re-enter through the same native exit.
+			case index > 0 && s.Map == p.CampaignRoute[index-1] && slices.ContainsFunc(p.World.Geometry.Exits(), func(exit quake.MapExit) bool {
+				destination, endsUnit := campaignExitDestination(exit.Destination)
+				return !endsUnit && destination == p.CampaignRoute[index]
+			}):
+				// A retreat can touch the previous map's transition. Replay
+				// the leg when the map has a native path back.
 				index--
 			default:
 				d.State = "unexpected_map_change"
@@ -238,6 +262,11 @@ func (p *Planner) campaignGoal(s quake.Snapshot) (quake.Vec3, bool) {
 	if len(p.CampaignRoute) > 0 && matching > 1 {
 		best := 1e30
 		power2Transit := s.Map == "power2" && (destination == "waste1" || destination == "cool1")
+		routeStart := s.Self
+		if landing, ok := power2CoolingDetourPoint(s); destination == "cool1" && ok {
+			// Compare the exits from the walkable aisle next to the wall.
+			routeStart = landing
+		}
 		var previous *quake.MapExit
 		for i := range exits {
 			x := &exits[i]
@@ -248,9 +277,9 @@ func (p *Planner) campaignGoal(s quake.Snapshot) (quake.Vec3, bool) {
 			if x.Destination == p.campaignTransition {
 				previous = x
 			}
-			if at, ok := p.campaignExitContact(*x, s.Self); ok {
+			if at, ok := p.campaignExitContact(*x, routeStart); ok {
 				if unitTravel || power2Transit {
-					if _, reachable := p.campaignDependencyNavigator(s).Route(s.Self, at); !reachable {
+					if _, reachable := p.campaignDependencyNavigator(s).Route(routeStart, at); !reachable {
 						continue
 					}
 				}
@@ -350,12 +379,37 @@ func (p *Planner) campaignGoal(s quake.Snapshot) (quake.Vec3, bool) {
 		}
 	}
 	if !unitTravel && s.Map == "jail2" && destination == "jail3" {
-		if goal, state, ok := p.jail2BlueKeyGoal(s); ok {
+		redKeyTrip := p.campaignRouteIndex > 0 && p.campaignRouteIndex < len(p.CampaignRoute) &&
+			p.CampaignRoute[p.campaignRouteIndex-1] == "jail3"
+		var goal quake.Vec3
+		var state string
+		var ok bool
+		if redKeyTrip {
+			goal, state, ok = p.jail2YellowLaserGoal(s)
+		} else {
+			goal, state, ok = p.jail2BlueKeyGoal(s)
+		}
+		if ok {
 			d.State = state
 			return goal, true
 		}
 	}
-	if s.Map == "jail3" && destination == "security" {
+	if !unitTravel && s.Map == "jail5" && destination == "jail3" && s.Teammate == nil &&
+		s.Health > 0 && inventoryCount(s, "Pyramid Key") == 0 {
+		if at, ok := p.campaignPlacedItemGoal("key_pyramid"); ok {
+			d.State = "collect_jail5_pyramid_key"
+			return at, true
+		}
+	}
+	if !unitTravel && s.Map == "jail3" && destination == "jail2" && s.Teammate == nil && s.Health > 0 &&
+		p.campaignRouteIndex+2 < len(p.CampaignRoute) && p.CampaignRoute[p.campaignRouteIndex+2] == "jail3" &&
+		inventoryCount(s, "Red Key") == 0 {
+		if at, ok := p.campaignPlacedItemGoal("key_red_key"); ok {
+			d.State = "collect_jail3_red_key"
+			return at, true
+		}
+	}
+	if s.Map == "jail3" && destination == "security" || s.Map == "jail5" && destination == "jail3" {
 		// The trigger's center sits outside the accessible floor area.
 		if at, ok := p.campaignExitContact(*selected, s.Self); ok {
 			contact = &at
