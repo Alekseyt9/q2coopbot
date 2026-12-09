@@ -9,6 +9,29 @@ import (
 	"q2coopbot/internal/quake"
 )
 
+func TestFact1LaserLedgeDropRejoinsTheSwitchRoute(t *testing.T) {
+	const assets = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(assets + "/maps/fact1.aas"); os.IsNotExist(err) {
+		t.Skip("requires fact1 BSP/AAS")
+	}
+	g, err := quake.LoadMap(assets, "fact1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nav, err := quake.LoadAAS(assets + "/maps/fact1.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "fact1", Self: quake.Vec3{1528.25, -274.5, -77.375}, Health: 100, Gravity: 800, OnGround: true}
+	goal := quake.Vec3{224, 598, 24.125}
+	p := Planner{Nav: nav, goalPoint: goal,
+		World: World{Geometry: &g, Goal: "reach_level_exit", Snapshot: s, Campaign: &CampaignDecision{State: "disable_fact1_lasers"},
+			Route: []quake.Waypoint{{Kind: 7, ToArea: 2694, Position: quake.Vec3{1449, -281, -72}}}}}
+	if !p.planFact1LaserLedgeDrop(s) || p.jump == nil || p.jump.landing[0] <= s.Self[0] || p.jump.expectedDamage != 0 {
+		t.Fatalf("expected a verified drop east of the recess, got %+v", p.jump)
+	}
+}
+
 func TestFact1UpperLaserDeckRequiresParkedPlatform(t *testing.T) {
 	root := os.Getenv("Q2_SEARCH_SCAN_ROOT")
 	if root == "" {
@@ -54,6 +77,24 @@ func TestFact1GalleryPlatformBoardsAtObservedLowerStop(t *testing.T) {
 	if !ok || move.Forward != 0 || move.Side != 0 || move.Buttons != 1 || p.World.Command.MoveSource != "fact1_gallery_platform_ride" {
 		t.Fatalf("wanted to hold position and preserve the shot while riding, got %+v", move)
 	}
+	s.Self = quake.Vec3{1711.625, 506.625, -95.875}
+	p.World.Route = []quake.Waypoint{{Kind: 2, ToArea: 23, Position: quake.Vec3{1679, 817.1, -88}}}
+	cmd := quake.UserCmd{Msec: 100, Buttons: 1}
+	move, ok = p.fact1GalleryPlatformRide(s, cmd)
+	if !ok || move.Forward >= 0 || move.Side >= 0 || move.Buttons != cmd.Buttons ||
+		p.World.Command.MoveSource != "fact1_east_gallery_rejoin" {
+		t.Fatalf("wanted a supported northwest movement off the bevel, got %+v (%t)", move, ok)
+	}
+	p.World.Campaign.State = "approach_fact1_exit_bridge"
+	if _, ok := p.fact1GalleryPlatformRide(s, cmd); !ok {
+		t.Fatal("expected the same recovery when returning after the lasers are off")
+	}
+	s.Self = quake.Vec3{1487.5, 656.25, -96}
+	p.World.Route[0] = quake.Waypoint{Kind: 2, ToArea: 95, Position: quake.Vec3{1521, 817.1, -88}}
+	move, ok = p.fact1GalleryPlatformRide(s, cmd)
+	if !ok || move.Forward <= 0 || move.Side >= 0 || move.Buttons != cmd.Buttons {
+		t.Fatalf("wanted a supported northeast move on the inside bevel, got %+v (%t)", move, ok)
+	}
 }
 
 func TestFact1DrainedDetourAvoidsCoveredDrop(t *testing.T) {
@@ -80,6 +121,55 @@ func TestFact1DrainedDetourAvoidsCoveredDrop(t *testing.T) {
 		if step.Kind == 7 && step.ToArea == 2620 {
 			t.Fatalf("route used the covered drop: %+v", step)
 		}
+	}
+}
+
+func TestFact1LaserRouteAvoidsObservedGalleryWall(t *testing.T) {
+	root := os.Getenv("Q2_SEARCH_SCAN_ROOT")
+	if root == "" {
+		t.Skip("assets")
+	}
+	g, err := quake.LoadMap(root, "fact1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := quake.LoadAAS(filepath.Join(root, "maps", "fact1.aas"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wall := quake.Mover{Model: 20, Solid: 31, SolidKnown: true}
+	s := quake.Snapshot{Map: "fact1", Self: quake.Vec3{1599.75, 263.875, -103.875}, Movers: []quake.Mover{wall}}
+	p := Planner{Nav: n, World: World{Geometry: &g}, fact1LavaDrained: true, fact1LadderOpened: true}
+	route, ok := p.fact1HazardDetour(s, fact1LaserSwitch)
+	if !ok || len(route) == 0 || route[0].ToArea == 2614 || !g.MoverHullClear(wall, s.Self, route[0].Position) {
+		t.Fatalf("expected a route away from the closed north gallery, got %+v", route[:min(3, len(route))])
+	}
+	s.Self = quake.Vec3{1599.5, 312.125, -87.875}
+	p.World.Campaign = &CampaignDecision{State: "ride_fact1_gallery_platform"}
+	route, ok = p.fact1HazardDetour(s, fact1GalleryPlatformDock)
+	if !ok || len(route) == 0 || route[0].Position[1] <= s.Self[1] || !g.MoverHullClear(wall, s.Self, route[0].Position) {
+		t.Fatalf("expected the return to the dock to start away from the wall, got %+v", route[:min(3, len(route))])
+	}
+}
+
+func TestFact1GalleryCatwalkCompletesPlatformApproach(t *testing.T) {
+	root := os.Getenv("Q2_SEARCH_SCAN_ROOT")
+	if root == "" {
+		t.Skip("assets")
+	}
+	g, err := quake.LoadMap(root, "fact1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := quake.LoadAAS(filepath.Join(root, "maps", "fact1.aas"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "fact1", Self: quake.Vec3{1252.125, 933, -23.875}, OnGround: true}
+	p := Planner{Nav: n, World: World{Geometry: &g}, fact1GalleryPlatformsCalled: true,
+		fact1LadderOpened: true, fact1LavaDrained: true, routeKnown: true, jump: &jumpFlight{phase: 0}}
+	if p.fact1GalleryPlatformRidePending(s) || !p.fact1GalleryReached || p.routeKnown || p.jump != nil {
+		t.Fatal("expected the connected westbound catwalk to finish the platform approach")
 	}
 }
 
@@ -408,6 +498,17 @@ func TestFact1RoutesToLaserSwitchBeforeTakingFactoryExit(t *testing.T) {
 	}
 	p.jump = nil
 	p.World.Route = []quake.Waypoint{{Kind: 2, ToArea: 901, Position: quake.Vec3{1240.9, 679, -590.85}}}
+	s.Self = quake.Vec3{1199, 678.125, -587.875}
+	s.SelfVelocity = quake.Vec3{}
+	movers := s.Movers
+	s.Movers = []quake.Mover{{Model: 90, SolidKnown: true, Solid: 31,
+		Origin: quake.Vec3{1216, 644, -632}, Angles: quake.Vec3{0, 0, 270}}}
+	p.World.Snapshot = s
+	align, ok = p.fact1LiftGalleryJump(s, quake.UserCmd{Msec: 100})
+	if !ok || align.Forward <= 0 || align.Up != 0 || p.jump != nil {
+		t.Fatalf("wanted an eastward walk from the west end of the shelf, got %+v (%t), command %+v", align, ok, p.World.Command)
+	}
+	s.Movers = movers
 	s.Self = quake.Vec3{1270.125, 676, -590.125}
 	s.SelfVelocity = quake.Vec3{-77, 37.875, -4.625}
 	p.World.Snapshot = s
@@ -433,6 +534,26 @@ func TestFact1RoutesToLaserSwitchBeforeTakingFactoryExit(t *testing.T) {
 	s.Movers[0].Origin[1] = 4
 	if goal, ok = p.campaignGoal(s); !ok || goal == fact1LaserSwitch {
 		t.Fatalf("expected the factory exit after observing the switch pressed, got %v", goal)
+	}
+}
+
+func TestFact1PipeShelfUsesSupportedRejoin(t *testing.T) {
+	root := os.Getenv("Q2_SEARCH_SCAN_ROOT")
+	if root == "" {
+		t.Skip("assets")
+	}
+	g, err := quake.LoadMap(root, "fact1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "fact1", Self: quake.Vec3{408, 301.125, -551.875}, OnGround: true, Health: 86}
+	p := Planner{World: World{Geometry: &g, Goal: "reach_level_exit",
+		Campaign: &CampaignDecision{State: "call_fact1_lava_bridge"},
+		Route:    []quake.Waypoint{{Kind: 2, ToArea: 3035, Position: quake.Vec3{394, 303, -551.875}}}}}
+	cmd := quake.UserCmd{Msec: 100, Buttons: 1}
+	move, ok := p.fact1PipeShelfRejoin(s, cmd)
+	if !ok || move.Forward >= 0 || move.Side >= 0 || move.Up != 0 || move.Buttons != cmd.Buttons {
+		t.Fatalf("expected to walk toward the supported floor with the shot preserved, got %+v (%t)", move, ok)
 	}
 }
 
@@ -587,6 +708,60 @@ func TestFact1RespawnRepeatsPipeWhenLaserDoorIsLocked(t *testing.T) {
 	}
 }
 
+func TestFact1DrainLiftCompletesOnSouthSlope(t *testing.T) {
+	const assets = "../../workspace/runtime/q2go/baseq2"
+	aas := filepath.Join(assets, "maps", "fact1.aas")
+	if _, err := os.Stat(aas); os.IsNotExist(err) {
+		t.Skip("requires fact1 BSP/AAS")
+	}
+	g, err := quake.LoadMap(assets, "fact1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nav, err := quake.LoadAAS(aas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	board := quake.Waypoint{Model: 87, Rise: 122, ToArea: 822, ElevatorPhase: "board", Position: quake.Vec3{1431.7157, 744, -671}}
+	exit := board
+	exit.ElevatorPhase, exit.Position = "exit", quake.Vec3{1376, 670, -549}
+	s := quake.Snapshot{Map: "fact1", Self: quake.Vec3{1373.875, 632.125, -561.875}, OnGround: true, Health: 46}
+	p := Planner{Nav: nav, route: []quake.Waypoint{board, exit}, goalPoint: fact1LavaBridgeSwitch,
+		elevator: &elevatorRide{model: board.Model, toArea: board.ToArea, exit: exit.Position, stage: "landing_probe"},
+		World: World{Geometry: &g, Goal: "reach_level_exit", Snapshot: s,
+			Campaign: &CampaignDecision{State: "call_fact1_lava_bridge"}}}
+	p.elevatorCommand(quake.UserCmd{Msec: 100}, board)
+	if p.elevator != nil || len(p.World.Route) == 0 || p.World.Route[0].Model == board.Model {
+		t.Fatalf("expected the new route to continue off the grounded slope, got %s, %+v", p.World.Elevator, p.World.Route)
+	}
+}
+
+func TestFact1GalleryRampWalkReplacesPrematureRunup(t *testing.T) {
+	root := os.Getenv("Q2_SEARCH_SCAN_ROOT")
+	if root == "" {
+		t.Skip("assets")
+	}
+	g, err := quake.LoadMap(root, "fact1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "fact1", Self: quake.Vec3{1170.25, 368.125, -71.875}, OnGround: true, Health: 100}
+	p := Planner{jump: &jumpFlight{phase: 0}, World: World{Geometry: &g, Goal: "reach_level_exit",
+		Campaign: &CampaignDecision{State: "call_fact1_gallery_platforms"},
+		Route:    []quake.Waypoint{{Kind: 2, ToArea: 755, Position: quake.Vec3{1216, 336.9, -72}}}}}
+	cmd := quake.UserCmd{Msec: 100, Buttons: 1}
+	move, ok := p.fact1GalleryRampWalk(s, cmd)
+	step := predictCombatGroundStep(s, move)
+	if !ok || p.jump != nil || step == nil || step.Displacement[0] <= 0 || step.Displacement[1] >= 0 ||
+		move.Up != 0 || move.Buttons != cmd.Buttons || move.Yaw != cmd.Yaw {
+		t.Fatalf("expected a walk down the ramp with aim and fire preserved, got %+v (%t)", move, ok)
+	}
+	s.Self = quake.Vec3{1205.75, 339, -71.875}
+	if _, ok := p.fact1GalleryRampWalk(s, cmd); !ok {
+		t.Fatal("expected to continue past the upper edge of the bevel")
+	}
+}
+
 func TestFact1GalleryLadderApproachesAndFacesBrush(t *testing.T) {
 	root := os.Getenv("Q2_SEARCH_SCAN_ROOT")
 	if root == "" {
@@ -603,6 +778,11 @@ func TestFact1GalleryLadderApproachesAndFacesBrush(t *testing.T) {
 	move, ok := p.fact1ClimbGalleryLadder(s, quake.UserCmd{Msec: 100})
 	if !ok || move.Forward <= 0 || move.Yaw != 0 || move.Up != 0 {
 		t.Fatalf("want a grounded approach to the ladder, got %+v", move)
+	}
+	s.Self = quake.Vec3{1174.625, 423.5, -520.5}
+	move, ok = p.fact1ClimbGalleryLadder(s, quake.UserCmd{Msec: 100})
+	if !ok || move.Forward <= 0 || move.Yaw >= 0 || move.Up != 0 {
+		t.Fatalf("want a grounded southeast approach from the west slope, got %+v", move)
 	}
 	for _, start := range []quake.Vec3{{1248.375, 400.125, -529.5}, {1252, 402.125, -525.75}} {
 		s.Self = start
@@ -642,5 +822,45 @@ func TestFact2FirstMachineWaitsForRaisedPlatformAndAlignsEast(t *testing.T) {
 	move, ok := p.fact2LeaveFirstMachine(s, fire)
 	if !ok || move.Forward <= 0 || move.Side != 0 || move.Up != 0 || move.Buttons != fire.Buttons || move.Msec != 35 {
 		t.Fatalf("want a short step east onto the approach lane, got %+v", move)
+	}
+	s.Self = quake.Vec3{1496.625, -1127.75, -39.875}
+	move, ok = p.fact2LeaveFirstMachine(s, fire)
+	if !ok || move.Forward >= 0 || move.Side <= 0 || move.Buttons != fire.Buttons || move.Msec != 35 {
+		t.Fatalf("want a supported southwest rejoin from the north edge of the lane, got %+v", move)
+	}
+	s.Self = quake.Vec3{1448.75, -1453.125, -39.875}
+	p.World.Navigation = "unreachable"
+	move, ok = p.fact2LeaveFirstMachine(s, fire)
+	if !ok || move.Forward >= 0 || move.Up != 0 || move.Buttons != fire.Buttons ||
+		p.World.Command.MoveSource != "fact2_first_machine_south_rejoin" {
+		t.Fatalf("want a supported westward step from the south floor, got %+v", move)
+	}
+}
+
+func TestFact2RejoinsFirstMachineAfterRespawn(t *testing.T) {
+	t.Setenv("Q2_FACT2_ENTRY_ROUTE", "1")
+	p := Planner{fact2EntryLasersDisabled: true, fact2EntryLiftRidden: true, fact2EntryButtons: 7}
+	s := quake.Snapshot{Map: "fact2", Health: 100, OnGround: true,
+		Self: quake.Vec3{605, -686.375, -167.875}}
+	d := &CampaignDecision{}
+	if goal, ok := p.fact2EntryGoal(s, d); !ok || d.State != "ride_fact2_entry_lift" || goal != fact2EntryLiftDock {
+		t.Fatalf("want another lift ride from the entry floor, got %v, %q, %t", goal, d.State, ok)
+	}
+	s.Self = quake.Vec3{642.75, -686.375, 24.125}
+	if goal, ok := p.fact2EntryGoal(s, d); !ok || d.State != "rejoin_fact2_first_machine" ||
+		goal != (quake.Vec3{1448, -1172, -39.875}) {
+		t.Fatalf("want the machine lane without returning to a pressed switch, got %v, %q, %t", goal, d.State, ok)
+	}
+	s.Self = quake.Vec3{1448, -1172, -39.875}
+	if goal, ok := p.fact2EntryGoal(s, d); !ok || d.State != "approach_fact2_second_machine" || goal != fact2Controls[3].stand {
+		t.Fatalf("want the second machine from the lower lane, got %v, %q, %t", goal, d.State, ok)
+	}
+	if p.fact2EntryButtons != 7 {
+		t.Fatalf("respawn changed observed switch state: %b", p.fact2EntryButtons)
+	}
+	p.fact2EntryLiftRidden = false
+	s.Self = quake.Vec3{1448.75, -1453.125, -39.875}
+	if goal, ok := p.fact2EntryGoal(s, d); !ok || d.State != "approach_fact2_second_machine" || goal != fact2Controls[3].stand {
+		t.Fatalf("want the second machine after landing on its approach, got %v, %q, %t", goal, d.State, ok)
 	}
 }

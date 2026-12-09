@@ -6,6 +6,29 @@ import (
 	"q2coopbot/internal/quake"
 )
 
+func (p *Planner) base1ExitCrouchedTread(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	d, route := p.World.Campaign, p.World.Route
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "base1" || d == nil || d.Exit == nil || d.Exit.Model != 27 ||
+		p.World.Goal != "reach_level_exit" || !s.OnGround || s.Health <= 0 ||
+		!p.World.Geometry.MovementComplete() || p.jump != nil || p.elevator != nil ||
+		x < -1773 || x > -1755 || y < 1732 || y > 1744 || math.Abs(z+7.875) > 2 ||
+		len(route) == 0 || route[0].Kind != 2 || route[0].ToArea != 1343 {
+		return cmd, false
+	}
+	// The crouched hull fits directly north onto the next tread. The
+	// diagonal reach brushes the side of the recess before the step.
+	move := worldMove(cmd, s, 0, 1, 90, true)
+	move.Up = -200
+	probe := move
+	probe.Msec = 100
+	if !p.ware1GroundMoveClear(s, probe, s.Movers) {
+		return cmd, false
+	}
+	p.World.Command.MoveSource = "base1_exit_crouched_tread"
+	return move, true
+}
+
 // Follow the low stair treads when the ordinary forward probe spans
 // several steps and mistakes their combined descent for a drop.
 func (p *Planner) base2ExitStairStep(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
@@ -13,7 +36,7 @@ func (p *Planner) base2ExitStairStep(s quake.Snapshot, cmd quake.UserCmd) (quake
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
 	if s.Map != "base2" || d == nil || d.Exit == nil || d.Exit.Model != 38 ||
 		p.World.Goal != "reach_level_exit" || !s.OnGround || s.Health <= 0 ||
-		x < -150 || x > 42 || y < 576 || y > 611 || z < -90 || z > 10 ||
+		x < -150 || x > 42 || y < 576 || y > 625 || z < -90 || z > 10 ||
 		len(r) < 2 || r[0].Kind != 2 || r[1].Kind != 2 || r[1].ToArea != r[0].ToArea ||
 		r[1].Position[0] >= x || z-r[1].Position[2] <= 0 || z-r[1].Position[2] > 18 {
 		return cmd, false
@@ -98,15 +121,21 @@ func (p *Planner) rejoinBase2LowerExit(s quake.Snapshot, cmd quake.UserCmd) (qua
 		p.Nav == nil || p.World.Geometry == nil {
 		return cmd, false
 	}
-	switch p.Nav.ExactAreaFor(s.Self) {
-	case 1770:
+	area := p.Nav.ExactAreaFor(s.Self)
+	switch area {
+	case 1732, 1770:
 		x, y, z := s.Self[0], s.Self[1], s.Self[2]
-		if x < -482 || x > -432 || y < 112 || y > 126 || z < -145 || z > -129 {
+		dx, dy := 0.0, -1.0
+		if area == 1732 {
+			if x < -448 || x > -424 || y < 294 || y > 319 || z < -148 || z > -128 {
+				return cmd, false
+			}
+			dx, dy = 1, 0
+		} else if x < -482 || x > -432 || y < 112 || y > 126 || z < -145 || z > -129 {
 			return cmd, false
 		}
-		// The south edge of this bevel drops less than one stair tread
-		// onto the connected floor. Check the actual hull step and route.
-		landing, clear := p.bunk1SupportedRouteStep(s.Self, quake.Vec3{0, -130, -80}, s.Movers, s.CollisionBodies)
+		// Check the supported hull step off the bevel and the exit route from its landing.
+		landing, clear := p.bunk1SupportedRouteStep(s.Self, quake.Vec3{130 * dx, 130 * dy, -80}, s.Movers, s.CollisionBodies)
 		if !clear || s.Self[2]-landing[2] > 18 {
 			return cmd, false
 		}
@@ -114,7 +143,7 @@ func (p *Planner) rejoinBase2LowerExit(s quake.Snapshot, cmd quake.UserCmd) (qua
 		if _, ok := p.campaignDependencyNavigator(s).Route(landing, p.goalPoint); !ok {
 			return cmd, false
 		}
-		move := worldMove(cmd, s, 0, -1, 130, true)
+		move := worldMove(cmd, s, dx, dy, 130, true)
 		move.Up = 0
 		p.routeKnown = false
 		p.World.Command.MoveSource = "base2_lower_exit_rejoin"
@@ -318,16 +347,26 @@ func (p *Planner) base2ClosedGateHealth(s quake.Snapshot) (quake.Vec3, bool) {
 			break
 		}
 		at[2] -= drop - .25
+		observed := false
 		for _, item := range s.Pickups {
 			if item.Class == "item_health" && quake.Horizontal(item.Origin, at) < 1 &&
 				math.Abs(healthStand(item.Origin)[2]-at[2]) < 4 {
 				at = healthStand(item.Origin)
+				observed = true
 				break
 			}
 		}
 		origin := at
 		origin[2] -= 9.125
-		if !p.healthAllowed(origin, s.Frame) {
+		if observed {
+			p.base2GateKitMissing = false
+		} else if quake.Distance(s.Self, at) <= 24 && g.ClearShot(s.EyePoint(), origin) &&
+			!g.DoorShotBlocked(s.Movers, s.EyePoint(), origin) {
+			// An authored spawn can outlive a consumed kit. A failed close
+			// visit must not send the bot to the same point on every lap.
+			p.base2GateKitMissing = true
+		}
+		if p.base2GateKitMissing || !p.healthAllowed(origin, s.Frame) {
 			break
 		}
 		probe := *p

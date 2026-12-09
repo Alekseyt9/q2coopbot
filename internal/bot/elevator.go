@@ -39,10 +39,41 @@ func (p *Planner) elevatorCommand(cmd quake.UserCmd, board quake.Waypoint) quake
 		}
 		p.World.Elevator = ride.stage
 	}
+	if bunk1ReturnEnabled() && s.Map == "bunk1" && p.campaignDestination == "ware1" && ride.model == 100 && s.OnGround &&
+		(ride.stage == "exit" || ride.stage == "landing_probe" || ride.stage == "landing_unconfirmed") &&
+		s.Self[2] < ride.exit[2]-32 && quake.Horizontal(s.Self, ride.exit) > 256 {
+		// Combat or a fall can carry the bot to a different floor long after boarding.
+		p.elevator = nil
+		p.routeKnown = false
+		p.World.Elevator = "replan_from_lower_floor"
+		return cmd
+	}
 	model, ok := p.World.Geometry.Model(ride.model)
 	if !ok {
 		setStage("missing_model")
 		return cmd
+	}
+	if s.Map == "fact1" && ride.model == 87 && s.OnGround && p.Nav != nil &&
+		(ride.stage == "exit" || ride.stage == "landing_probe" || ride.stage == "landing_unconfirmed") &&
+		s.Self[1] < model.Min[1]-16 && p.Nav.ExactAreaFor(s.Self) == ride.toArea {
+		// The south landing slopes away from the lift. The AAS exit is
+		// uphill of the actual contact point and the route goal is far below it.
+		below := s.Self
+		below[2] -= 3
+		floor := p.World.Geometry.TracePlayerWithEntities(s.Self, below, false, nil, nil)
+		if floor.Valid && !floor.StartSolid && floor.Fraction < 1 && floor.Normal[2] >= .7 {
+			if route, found := p.fact1HazardDetour(s, p.goalPoint); found && len(route) > 0 && route[0].Model != ride.model {
+				p.completeElevator(cmd, ride, s)
+				p.route, p.routeOK, p.routeIndex = route, true, 0
+				p.World.Route = route
+				return cmd
+			}
+		}
+	}
+	if ride.model == 117 {
+		if move, ok := p.ware2CargoLiftStairRejoin(s, cmd); ok {
+			return move
+		}
 	}
 	probe := quake.Vec3{
 		math.Max(model.Min[0]+20, math.Min(model.Max[0]-20, ride.gate[0])),
@@ -82,6 +113,35 @@ func (p *Planner) elevatorCommand(cmd quake.UserCmd, board quake.Waypoint) quake
 	inside := s.Self[0] > model.Min[0]+mover.Origin[0]+12 && s.Self[0] < model.Max[0]+mover.Origin[0]-12 &&
 		s.Self[1] > model.Min[1]+mover.Origin[1]+12 && s.Self[1] < model.Max[1]+mover.Origin[1]-12
 	bottom := mover.Origin[2] <= model.Origin[2]-float64(board.Rise)+16
+	if s.Map == "mine4" && ride.model == 67 && !bottom && s.OnGround &&
+		s.Self[2] < 60 && s.Self[0] > model.Min[0]-24 && s.Self[0] < model.Min[0]+22 {
+		// After a respawn, approaching underneath the raised platform can
+		// keep it from descending. Wait west of its swept hull.
+		setStage("wait_bottom")
+		wait := quake.Vec3{model.Min[0] - 33, s.Self[1], s.Self[2]}
+		if move, ok := p.bunk1SupportedCombatMoveAtSpeed(s, cmd, wait, "mine4_exit_lift_clear", 110); ok {
+			return move
+		}
+		return cmd
+	}
+	if s.Map == "mine4" && ride.model == 67 && (ride.stage == "exit" || ride.stage == "landing_probe" || ride.stage == "landing_unconfirmed") {
+		if !s.OnGround || s.Self[2] < 270 || mover.Origin[2] < model.Origin[2]-.125 {
+			return cmd
+		}
+		// The perimeter can support the player at the correct height on
+		// several sides. Only the east landing leads into the exit hall.
+		if s.Self[0] >= 2728 && math.Abs(s.Self[1]-880) <= 35 && elevatorHullClear(s.Self, model, mover.Origin) {
+			return p.completeElevator(cmd, ride, s)
+		}
+		target := quake.Vec3{2742, 880, 280.125}
+		if math.Abs(s.Self[1]-880) > 22 {
+			target[0] = s.Self[0]
+		}
+		if move, ok := p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, "mine4_exit_lift_east_landing", 125); ok {
+			return move
+		}
+		return cmd
+	}
 	if !bottom && ride.stage == "approach" && ride.model == 100 {
 		if move, active := p.bunk1MainLiftLowerApproach(s, cmd, false); active {
 			p.World.Elevator = "approach_around_raised_lift"
@@ -97,6 +157,16 @@ func (p *Planner) elevatorCommand(cmd quake.UserCmd, board quake.Waypoint) quake
 		}
 	}
 	if !bottom && (ride.stage == "approach" || ride.stage == "wait_bottom") {
+		if move, ok := p.ware1ClearCubeLiftDescent(s, cmd, model, *mover); ok {
+			setStage("wait_bottom")
+			p.World.Elevator = "clear_platform_descent"
+			return move
+		}
+		if move, ok := p.jail5ClearLiftDescent(s, cmd, ride, model, *mover); ok {
+			setStage("wait_bottom")
+			p.World.Elevator = "clear_platform_descent"
+			return move
+		}
 		if move, ok := p.boss2WaitForArenaLift(s, cmd, ride, model, *mover); ok {
 			setStage("wait_bottom")
 			return move
@@ -123,13 +193,18 @@ func (p *Planner) elevatorCommand(cmd quake.UserCmd, board quake.Waypoint) quake
 		}
 		return cmd
 	}
-	if s.Map == "ware2" && ride.model == 93 && !inside && !bottom &&
+	if s.Map == "ware2" && ride.model == 93 && !bottom && s.OnGround &&
 		(ride.stage == "approach" || ride.stage == "wait_bottom") &&
-		math.Abs(s.Self[2]-ride.gate[2]) < 8 && quake.Horizontal(s.Self, ride.gate) < 70 {
+		math.Abs(s.Self[2]-ride.gate[2]) < 8 &&
+		(!elevatorHullClear(s.Self, model, mover.Origin) || quake.Horizontal(s.Self, ride.gate) < 70) {
 		// The lowered platform fills its shaft. Stop outside its swept
-		// hull, including enough room for the player's inherited velocity.
+		// hull. Combat can leave the player underneath the raised deck,
+		// where an immediate turn toward the boarding point hits the shaft.
 		wait := ride.gate
 		wait[0] = model.Min[0] + mover.Origin[0] - 25
+		if s.Self[0] > wait[0]+4 {
+			wait[1] = s.Self[1]
+		}
 		setStage("wait_bottom")
 		distance := quake.Horizontal(s.Self, wait)
 		if distance <= 2 {
@@ -179,11 +254,23 @@ func (p *Planner) elevatorCommand(cmd quake.UserCmd, board quake.Waypoint) quake
 	if !landed {
 		landingRoute, landed = p.power1LiftLandingRoute(s, ride, model, *mover)
 	}
+	if !landed {
+		landingRoute, landed = p.jail5KeyLiftLandingRoute(s, ride)
+	}
+	if !landed {
+		landingRoute, landed = p.mine1OperationsLiftLanding(s, ride, model, *mover)
+	}
 	if landed {
 		p.completeElevator(cmd, ride, s)
 		p.route, p.routeOK, p.routeIndex = landingRoute, true, 0
 		p.World.Route = landingRoute
 		return cmd
+	}
+	if bottom && ride.model == 143 {
+		if move, ok := p.bunk1SpawnLiftReboard(s, cmd, model, *mover); ok {
+			setStage("board")
+			return move
+		}
 	}
 	if move, active := p.bunk1SpawnLiftExit(s, cmd, ride, *mover); active {
 		return move
@@ -262,6 +349,19 @@ func (p *Planner) elevatorCommand(cmd quake.UserCmd, board quake.Waypoint) quake
 		if s.Map == "security" && ride.model == 13 && mover.Origin[2] < model.Origin[2]-.125 {
 			// The corridor is at the upper stop. Leaving during ascent
 			// drops the bot back onto the lower floor.
+			return cmd
+		}
+		if s.Map == "security" && ride.model == 29 && ride.exit[1] < model.Min[1] && mover.Origin[2] < model.Origin[2]-.125 {
+			// The south landing toward the grid button is accessible only at the upper stop.
+			return cmd
+		}
+		if s.Map == "mine1" && ride.model == 21 && p.goalPoint == mine1OperationsSwitch && mover.Origin[2] < model.Origin[2]-24 {
+			// Keep aboard until the platform is close to the upper control-room corridor.
+			return cmd
+		}
+		if s.Map == "mine4" && ride.model == 67 && mover.Origin[2] < model.Origin[2]-.125 {
+			// The exit is on the upper floor. Stay on the deck until it
+			// reaches the top, even though its AAS reach allows an early exit.
 			return cmd
 		}
 		if s.Map == "jail1" && ride.model == 64 && mover.Origin[2] < model.Origin[2]-.125 {

@@ -8,6 +8,106 @@ import (
 	"q2coopbot/internal/quake"
 )
 
+func TestMine2EntryLedgeRejoinsHealthRoute(t *testing.T) {
+	g, err := quake.LoadMap("../../workspace/runtime/q2go/baseq2", "mine2")
+	if err != nil {
+		t.Skipf("requires mine2 BSP: %v", err)
+	}
+	p := Planner{goalPoint: quake.Vec3{1388, -264, -91.75}, World: World{Geometry: &g, Goal: "recover_health",
+		Campaign: &CampaignDecision{State: "activate_mine2_machinery"}}}
+	s := quake.Snapshot{Map: "mine2", Self: quake.Vec3{1104.625, -196.125, -63.875}, Health: 16, OnGround: true}
+	cmd := quake.UserCmd{Msec: 100, Buttons: 1}
+	if move, ok := p.mine2EntryLedge(s, cmd); !ok || move.Forward <= 0 || move.Buttons != cmd.Buttons || move.Yaw != cmd.Yaw {
+		t.Fatalf("expected a supported step toward health while keeping aim, got %+v (%t)", move, ok)
+	}
+	s.Self = quake.Vec3{1052.875, -195, -63.875}
+	if move, ok := p.mine2EntryLedge(s, cmd); !ok || move.Forward != 0 || move.Side <= 0 {
+		t.Fatalf("expected to align beside the west end of the ledge, got %+v (%t)", move, ok)
+	}
+	p.goalPoint[0] = 900
+	if _, ok := p.mine2EntryLedge(s, cmd); ok {
+		t.Fatal("an item behind the player should retain its own route")
+	}
+}
+
+func TestMine2EastGalleryDescendsOnSupportedTreads(t *testing.T) {
+	g, err := quake.LoadMap("../../workspace/runtime/q2go/baseq2", "mine2")
+	if err != nil {
+		t.Skipf("requires mine2 BSP: %v", err)
+	}
+	p := Planner{World: World{Geometry: &g, Goal: "reach_level_exit",
+		Campaign: &CampaignDecision{State: "activate_mine2_machinery"}}}
+	s := quake.Snapshot{Map: "mine2", Self: quake.Vec3{2204.25, 800.5, -287.875}, Health: 100, OnGround: true}
+	if move, ok := p.mine2EastGalleryStairs(s, quake.UserCmd{Msec: 100}); !ok || move.Side >= 0 || move.Up != 0 {
+		t.Fatalf("expected a supported northbound descent, got %+v (%t)", move, ok)
+	}
+}
+
+func TestMine2LowerGalleryLipRejoinsSwitchRoute(t *testing.T) {
+	g, err := quake.LoadMap("../../workspace/runtime/q2go/baseq2", "mine2")
+	if err != nil {
+		t.Skipf("requires mine2 BSP: %v", err)
+	}
+	p := Planner{World: World{Geometry: &g, Goal: "reach_level_exit",
+		Campaign: &CampaignDecision{State: "activate_mine2_machinery"}}}
+	s := quake.Snapshot{Map: "mine2", Self: quake.Vec3{1623.5, 1248.375, -551.375}, Health: 51, OnGround: true}
+	cmd := quake.UserCmd{Msec: 100}
+	if move, ok := p.mine2LowerGalleryLip(s, cmd); !ok || move.Side <= 0 || move.Up != 0 {
+		t.Fatalf("expected a supported descent past the lip, got %+v (%t)", move, ok)
+	}
+	s.Self = quake.Vec3{1628, 1196, -568.8}
+	if move, ok := p.mine2LowerGalleryLip(s, cmd); !ok || move.Forward >= 0 || move.Up != 0 {
+		t.Fatalf("expected to move west on the lower side of the lip, got %+v (%t)", move, ok)
+	}
+	s.Self = quake.Vec3{1304.125, 997.625, -531.875}
+	if move, ok := p.mine2GalleryRampDescent(s, cmd); !ok || move.Side <= 0 || move.Up != 0 {
+		t.Fatalf("expected to descend south from the lower gallery ledge, got %+v (%t)", move, ok)
+	}
+}
+
+func TestMine2LowerLiftRealignsAtTheLowestStop(t *testing.T) {
+	g, err := quake.LoadMap("../../workspace/runtime/q2go/baseq2", "mine2")
+	if err != nil {
+		t.Skipf("requires mine2 BSP: %v", err)
+	}
+	p := Planner{World: World{Geometry: &g, Goal: "reach_level_exit",
+		Campaign: &CampaignDecision{State: "descend_mine2_lower_lift"}}}
+	s := quake.Snapshot{Map: "mine2", Self: quake.Vec3{487, -434.25, -521.75}, Health: 100, OnGround: true,
+		Movers: []quake.Mover{{Model: 1, Origin: quake.Vec3{97, -511, -577.875}, SolidKnown: true, Solid: 31}}}
+	fire := quake.UserCmd{Pitch: 300, Buttons: 1, Msec: 100}
+	if move, ok := p.mine2LiftMove(s, fire); !ok || move.Forward >= 0 || move.Buttons != fire.Buttons || move.Pitch != fire.Pitch {
+		t.Fatalf("want to align west across the lowered platform while firing, got %+v (%t)", move, ok)
+	}
+	s.Self = quake.Vec3{229, -425.75, -522.875}
+	s.Movers[0].Origin[2] = -579
+	if move, ok := p.mine2LiftMove(s, fire); !ok || move.Forward <= 0 || move.Buttons != fire.Buttons {
+		t.Fatalf("want to recover east from the confirmed platform after a combat strafe, got %+v (%t)", move, ok)
+	}
+	s.Self = quake.Vec3{309.375, -400.125, -326.875}
+	s.Movers[0].Origin[2] = -383
+	if move, ok := p.mine2LiftMove(s, fire); !ok || move.Side <= 0 || move.Buttons != fire.Buttons {
+		t.Fatalf("want to step south away from the adjacent upper-stop button, got %+v (%t)", move, ok)
+	}
+}
+
+func TestMine2MiddleLiftRealignsAfterOvershootingOpening(t *testing.T) {
+	g, err := quake.LoadMap("../../workspace/runtime/q2go/baseq2", "mine2")
+	if err != nil {
+		t.Skipf("requires mine2 BSP: %v", err)
+	}
+	p := Planner{World: World{Geometry: &g, Goal: "reach_level_exit",
+		Campaign: &CampaignDecision{State: "return_mine2_lift"}}}
+	s := quake.Snapshot{Map: "mine2", Self: quake.Vec3{16.125, -735.25, -325.5}, Health: 100, OnGround: true,
+		Movers: []quake.Mover{{Model: 1, Solid: 31, SolidKnown: true, Origin: quake.Vec3{97, -511, mine2LiftMiddleZ}}}}
+	if move, ok := p.mine2LiftMove(s, quake.UserCmd{Msec: 100}); !ok || move.Side != -50 || move.Forward != 0 {
+		t.Fatalf("expected a slow northward alignment on the lift, got %+v (%t)", move, ok)
+	}
+	s.Self = quake.Vec3{8.125, -571.875, -325.5}
+	if move, ok := p.mine2LiftMove(s, quake.UserCmd{Msec: 100}); !ok || move.Forward != 50 || move.Side != 0 {
+		t.Fatalf("expected to clear the rail from the north side of the lift, got %+v (%t)", move, ok)
+	}
+}
+
 func TestMine2RoutesToBothMachinerySwitches(t *testing.T) {
 	root := os.Getenv("Q2_SEARCH_SCAN_ROOT")
 	if root == "" {
@@ -94,6 +194,15 @@ func TestMine2RoutesToBothMachinerySwitches(t *testing.T) {
 	}
 	if _, ok := nav.Route(s.Self, goal); !ok {
 		t.Fatalf("exit %v must be reachable from the middle landing", goal)
+	}
+	p.mine2LiftExited = false
+	s.Self = quake.Vec3{-299.25, -715.625, -335.875}
+	goal, ok = p.campaignGoal(s)
+	if !ok || !p.mine2LiftExited || goal == mine2LiftDock {
+		t.Fatalf("want to resume the exit route from the wider fixed landing, got %v", goal)
+	}
+	if _, ok := nav.Route(s.Self, goal); !ok {
+		t.Fatalf("exit %v must be reachable from the wider middle landing", goal)
 	}
 	p.mine2Switches = [2]bool{}
 	s.Self = mine2LiftDock

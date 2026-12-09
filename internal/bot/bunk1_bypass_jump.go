@@ -135,7 +135,7 @@ func (p *Planner) bunk1BypassJumpCommand(s quake.Snapshot, cmd quake.UserCmd) (q
 	level := math.Abs(s.Self[2]-start[2]) <= 8
 	switch {
 	case landing.ToArea == 848:
-		if level && distance <= 12 && p.planBunk1DeckJump(s, 848) {
+		if level && distance <= 3 && p.planBunk1DeckJump(s, 848) {
 			return p.jumpCommand(cmd)
 		}
 		if distance <= 1.5 {
@@ -311,7 +311,7 @@ func (p *Planner) planBunk1DeckJump(s quake.Snapshot, area int) bool {
 		// The AAS landing intersects the corner brush. Land on the same
 		// ledge a few units farther south, where the full hull clears it.
 		landing = bunk1PoolJumpLanding
-		runup, radius, motionMsec = 42, 3, 25
+		runup, radius, motionMsec = 42, 2, 10
 		minDistance, maxDistance = 203, 214
 	case 2241:
 		// The closed bridge provides a landing just before the vertical lip.

@@ -18,6 +18,10 @@ type ResourceRisk struct {
 }
 
 func (p *Planner) resourceDetourAllowed(s quake.Snapshot, item quake.Object, at quake.Vec3, fromMemory bool) bool {
+	if p.mine3ResourceTouchesReturn(s, at) {
+		p.World.ResourceRisk = &ResourceRisk{Entity: item.ID, Class: item.Class, State: "deferred", Reason: "campaign_return_trigger", Position: at}
+		return false
+	}
 	// Picking up a useful visible item already beside us is not a long detour.
 	if len(s.Enemies) == 0 || !fromMemory && quake.Distance(s.Self, at) <= 96 {
 		return true

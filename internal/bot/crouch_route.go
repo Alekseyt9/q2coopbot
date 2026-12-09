@@ -99,3 +99,28 @@ func (p *Planner) jail1StepOverEntryDoor(s quake.Snapshot, cmd quake.UserCmd) (q
 	}
 	return cmd, false
 }
+
+func (p *Planner) crouchedCampaignRouteRejoin(s quake.Snapshot, cmd quake.UserCmd, landing quake.Vec3, source string) (quake.UserCmd, bool) {
+	g := p.World.Geometry
+	if p.Nav.ExactAreaFor(landing) <= 0 || g.PlayerTouchesHazard(landing) {
+		return cmd, false
+	}
+	if _, reachable := p.campaignDependencyNavigator(s).Route(landing, p.goalPoint); !reachable {
+		return cmd, false
+	}
+	movers := p.campaignDoorMovers(s)
+	path := g.TracePlayerWithEntities(s.Self, landing, true, movers, s.CollisionBodies)
+	if !path.Valid || path.StartSolid || path.Fraction < 1 {
+		return cmd, false
+	}
+	move := worldMove(cmd, s, landing[0]-s.Self[0], landing[1]-s.Self[1], 80, cmd.Buttons&1 != 0)
+	move.Up = -200
+	probe := move
+	probe.Msec = max(100, move.Msec)
+	if !p.ware1GroundMoveClear(s, probe, movers) {
+		return cmd, false
+	}
+	p.routeKnown = false
+	p.World.Command.MoveSource = source
+	return move, true
+}

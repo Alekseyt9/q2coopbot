@@ -248,17 +248,81 @@ func (p *Planner) bunk1PoolCrateDetour(s quake.Snapshot, target quake.Vec3) (qua
 	return quake.Vec3{}, false
 }
 
-func (p *Planner) bunk1PoolStepCommand(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+func (p *Planner) bunk1PoolNorthShelfJump(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	const source = "bunk1_pool_north_shelf_jump"
+	if p.jump != nil {
+		if p.jump.factoryCrossing == source {
+			return p.factoryCrossingCommand(s, cmd)
+		}
+		return cmd, false
+	}
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	g, route := p.World.Geometry, p.World.Route
+	if s.Map != "bunk1" || !p.bunk1PoolGateReady() || p.World.Goal != "reach_level_exit" ||
+		!s.OnGround || s.Ducked || s.Health <= 0 || !g.MovementComplete() || len(route) == 0 || route[0].Kind != 8 ||
+		x < -575 || x > -530 || y < 1364 || y > 1390 || math.Abs(z+39.875) > 2 {
+		return cmd, false
+	}
+	contents, known := g.StaticPointContents(s.Self)
+	if !known || contents&56 != 0 {
+		return cmd, false
+	}
+	// This position is dry even though the next AAS reach is a swim.
+	// Jump directly to the higher east shelf and resume the stair route.
+	landing := quake.Vec3{-432, 1336, -8}
+	if !p.planJumpAlongRoute(40, []quake.Waypoint{{Position: landing}}, p.goalPoint, 16, 24) {
+		return cmd, false
+	}
+	// The default takeoff radius exceeds this short run-up. Reach the
+	// planned launch point with forward momentum before jumping.
+	p.jump.takeoffRadius, p.jump.preciseTakeoff = 2, true
+	// Split flight commands so discrete gravity leaves enough height
+	// to clear the 32-unit face at the edge of the destination shelf.
+	p.jump.motionMsec = 25
+	p.jump.factoryCrossing = source
+	return p.factoryCrossingCommand(s, cmd)
+}
+
+func (p *Planner) bunk1PoolStepCommand(s quake.Snapshot, cmd quake.UserCmd, keepAim bool) (quake.UserCmd, bool) {
+	const jumpSource = "bunk1_pool_stair_jump"
+	if p.jump != nil {
+		if keepAim && p.jump.factoryCrossing == jumpSource {
+			return p.factoryCrossingCommand(s, cmd)
+		}
+		return cmd, false
+	}
 	g := p.World.Geometry
-	if !p.bunk1PoolGateReady() || s.Map != "bunk1" || p.World.Goal != "reach_level_exit" || p.jump != nil ||
-		g == nil || !s.OnGround || s.Self[0] < -523 || s.Self[0] > -415 || s.Self[1] < 1258 || s.Self[1] > 1378 {
+	if !p.bunk1PoolGateReady() || s.Map != "bunk1" || p.World.Goal != "reach_level_exit" ||
+		g == nil || !s.OnGround || s.Health <= 0 {
+		return cmd, false
+	}
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if x >= -438 && x < -338 && y >= 1258 && y <= 1282 && math.Abs(z-88.125) <= 2 {
+		// The next reach cuts through the side of the staircase. Leave
+		// the landing along the tread before turning into the corridor.
+		target := quake.Vec3{-336, y, z}
+		if keepAim {
+			return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, "bunk1_pool_stair_landing", 170)
+		}
+		return p.bunk1SupportedRouteMoveAtSpeed(s, cmd, target, "bunk1_pool_stair_landing", false, 170)
+	}
+	if route := p.World.Route; x >= -350 && x < -278 && y >= 1258 && y <= 1380 && math.Abs(z-88.125) <= 2 &&
+		len(route) > 0 && route[0].Kind == 2 && route[0].ToArea == 577 && keepAim {
+		// Keep moving into the corridor under fire until the pool rim is
+		// behind the bot. The first reach is now on the same floor.
+		return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, route[0].Position, "bunk1_pool_stair_corridor", 170)
+	}
+	cameOffUpperTread := y >= 1240 && y < 1258 && x >= -466 && x <= -415 && math.Abs(z-56.125) <= 2
+	if x < -523 || x > -415 || (y < 1258 && !cameOffUpperTread) || y > 1378 {
 		return cmd, false
 	}
 
 	var takeoff, landing quake.Vec3
 	switch {
 	case math.Abs(s.Self[2]+7.875) <= 2:
-		takeoff, landing = quake.Vec3{-500, 1310, -7.875}, quake.Vec3{-500, 1280, 24.125}
+		// Leave the full run-up on the shelf; three units farther north
+		// puts its end over the water.
+		takeoff, landing = quake.Vec3{-500, 1307, -7.875}, quake.Vec3{-500, 1280, 24.125}
 		// The southwest corner of the lower shelf overhangs the pool.
 		// Follow the shelf to the corner, then go west around the riser.
 		// At the corner the native hull can stall on a straight south step.
@@ -266,6 +330,9 @@ func (p *Planner) bunk1PoolStepCommand(s quake.Snapshot, cmd quake.UserCmd) (qua
 			align := quake.Vec3{s.Self[0], 1312, takeoff[2]}
 			if s.Self[1] <= 1324 {
 				align[0], align[1] = -482, s.Self[1]
+			}
+			if keepAim {
+				return p.bunk1SupportedCombatMove(s, cmd, align, "bunk1_pool_step_corner")
 			}
 			return p.bunk1SupportedRouteMove(s, cmd, align, "bunk1_pool_step_corner")
 		}
@@ -277,6 +344,9 @@ func (p *Planner) bunk1PoolStepCommand(s quake.Snapshot, cmd quake.UserCmd) (qua
 		return cmd, false
 	}
 	if quake.Horizontal(s.Self, takeoff) > 3 {
+		if keepAim {
+			return p.bunk1SupportedCombatMove(s, cmd, takeoff, "bunk1_pool_step_align")
+		}
 		return p.bunk1SupportedRouteMove(s, cmd, takeoff, "bunk1_pool_step_align")
 	}
 
@@ -311,7 +381,10 @@ func (p *Planner) bunk1PoolStepCommand(s quake.Snapshot, cmd quake.UserCmd) (qua
 		previous = at
 	}
 	p.jump = &jumpFlight{from: s.Self, landing: landing, frame: s.Frame, speed: distance / duration,
-		runup: runup, takeoffRadius: 2, motionMsec: 25, preciseTakeoff: true}
+		runup: runup, takeoffRadius: 2, motionMsec: 25, preciseTakeoff: true, factoryCrossing: jumpSource}
+	if keepAim {
+		return p.factoryCrossingCommand(s, cmd)
+	}
 	return p.jumpCommand(cmd)
 }
 
@@ -320,11 +393,25 @@ func (p *Planner) bunk1PoolStepCommand(s quake.Snapshot, cmd quake.UserCmd) (qua
 func (p *Planner) bunk1PoolShelfRejoin(s quake.Snapshot, cmd quake.UserCmd, keepAim bool) (quake.UserCmd, bool) {
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
 	g := p.World.Geometry
-	if !p.bunk1PoolGateReady() || s.Map != "bunk1" || p.World.Goal != "reach_level_exit" || p.jump != nil ||
+	if !p.bunk1PoolGateReady() || s.Map != "bunk1" || p.jump != nil ||
 		s.Health <= 0 || !s.OnGround || !g.MovementComplete() {
 		return cmd, false
 	}
 	route := p.World.Route
+	if x >= -428 && x <= -300 && y >= 1422 && y <= 1456 && math.Abs(z+7.875) <= 1 && p.Nav != nil {
+		// After a drop from the east aisle, the route starts under a low
+		// ceiling. Stay crouched until the lower shelf is connected again.
+		if p.World.Goal == "collect_item" && p.goalPoint[0] >= -370 && p.goalPoint[0] <= -330 &&
+			p.goalPoint[1] >= 1398 && p.goalPoint[1] <= 1420 && math.Abs(p.goalPoint[2]-z) <= 1 {
+			return p.crouchedCampaignRouteRejoin(s, cmd, p.goalPoint, "bunk1_pool_low_corridor_pickup")
+		}
+		if p.World.Goal == "reach_level_exit" && len(route) > 0 && route[0].Kind == 2 && route[0].Position[0] <= x+1 {
+			return p.crouchedCampaignRouteRejoin(s, cmd, quake.Vec3{-430, 1436, z}, "bunk1_pool_low_corridor_rejoin")
+		}
+	}
+	if p.World.Goal != "reach_level_exit" {
+		return cmd, false
+	}
 	// The first water-jump marker lies on a level shelf. Step out of the
 	// shallow water on that shelf before trying the rise farther east.
 	if x >= -608 && x <= -574 && y >= 1218 && y < 1240 && math.Abs(z+39.875) <= 1 &&

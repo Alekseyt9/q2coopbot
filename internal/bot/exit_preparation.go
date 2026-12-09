@@ -72,10 +72,11 @@ func (p *Planner) exitPreparationDone() bool {
 }
 
 func (p *Planner) exitHealthAllowed(s quake.Snapshot, item quake.Object, fromMemory bool) bool {
-	if !p.bunk1HealthRouteAllowed(s, healthStand(item.Origin)) {
+	at := healthStand(item.Origin)
+	if p.mine3ResourceTouchesReturn(s, at) || !p.bunk1HealthRouteAllowed(s, at) {
 		return false
 	}
-	return s.Health < 45 || p.exitPreparation == nil || !p.nearCampaignExit(s) || p.resourceDetourAllowed(s, item, healthStand(item.Origin), fromMemory)
+	return s.Health < 45 || p.exitPreparation == nil || !p.nearCampaignExit(s) || p.resourceDetourAllowed(s, item, at, fromMemory)
 }
 
 func (p *Planner) exitPickupAllowed(s quake.Snapshot, item quake.Object, at quake.Vec3, cost float64, fromMemory bool) bool {

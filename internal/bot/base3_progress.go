@@ -27,14 +27,15 @@ func (p *Planner) planBase3EntryWalkOff(s quake.Snapshot) bool {
 // the standard ground probe. Walk to that waypoint before turning uphill.
 func (p *Planner) base3GateApproachStep(s quake.Snapshot, cmd quake.UserCmd, target quake.Vec3) (quake.UserCmd, bool) {
 	d, route := p.World.Campaign, p.World.Route
-	if s.Map != "base3" || d == nil || d.State != "approach_exit" || d.Exit == nil || d.Exit.Model != 35 ||
+	if s.Map != "base3" || d == nil || d.Exit == nil || d.Exit.Model != 35 ||
+		(d.State != "approach_exit" && d.State != "activate_base3_key_gate") ||
 		len(route) < 2 || route[0].Kind != 2 {
 		return cmd, false
 	}
 	dx, dy := target[0]-s.Self[0], target[1]-s.Self[1]
 	switch {
 	case route[0].ToArea == 1538 && math.Abs(target[2]-s.Self[2]) <= 2 && quake.Horizontal(s.Self, target) <= 16:
-	case route[0].ToArea == 885 && p.Nav.ExactAreaFor(s.Self) == 959 && math.Abs(s.Self[2]+447.875) < 2:
+	case d.State == "approach_exit" && route[0].ToArea == 885 && p.Nav.ExactAreaFor(s.Self) == 959 && math.Abs(s.Self[2]+447.875) < 2:
 		// Leave the raised edge toward the lower hallway before turning east.
 		dx, dy = 0, 1
 	default:
@@ -59,8 +60,12 @@ func (p *Planner) base3KeyGateDescent(s quake.Snapshot, cmd quake.UserCmd) (quak
 	d, route := p.World.Campaign, p.World.Route
 	if s.Map != "base3" || d == nil || (d.State != "activate_base3_key_gate" && !base3OpenedKeyExit(p.World)) ||
 		p.World.Goal != "reach_level_exit" || !s.OnGround || s.Health <= 0 ||
-		p.Nav == nil || p.Nav.ExactAreaFor(s.Self) != 1624 ||
+		p.Nav == nil ||
 		len(route) == 0 || route[0].Kind != 2 || route[0].ToArea != 1549 {
+		return cmd, false
+	}
+	area := p.Nav.ExactAreaFor(s.Self)
+	if area != 1620 && area != 1624 {
 		return cmd, false
 	}
 	move := worldMove(cmd, s, 1, 0, 115, cmd.Buttons&1 != 0)
@@ -78,6 +83,61 @@ func (p *Planner) base3KeyGateDescent(s quake.Snapshot, cmd quake.UserCmd) (quak
 		return cmd, false
 	}
 	p.World.Command.MoveSource = "base3_key_gate_descent"
+	return move, true
+}
+
+func (p *Planner) base3GateGalleryRejoin(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	d, route := p.World.Campaign, p.World.Route
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "base3" || s.Teammate != nil || d == nil || d.State != "activate_base3_key_gate" ||
+		p.World.Goal != "reach_level_exit" || !s.OnGround || s.Health <= 0 ||
+		len(route) == 0 || route[0].ToArea != 1600 ||
+		x < 848 || x > 949 || y < 5 || y > 64 || math.Abs(z+423.875) > 2 {
+		return cmd, false
+	}
+	target := quake.Vec3{968, 49, z}
+	if x < 885 && y < 44 {
+		target[0] = x
+	}
+	return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, "base3_gate_gallery_rejoin", 125)
+}
+
+func (p *Planner) base3KeyGalleryWallStep(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	route, g := p.World.Route, p.World.Geometry
+	if !base3KeyRouteActive(p.World) ||
+		p.World.Goal != "reach_level_exit" || !s.OnGround || s.Health <= 0 ||
+		p.Nav == nil || !g.MovementComplete() || len(route) == 0 || route[0].Kind != 2 || route[0].ToArea != 1890 {
+		return cmd, false
+	}
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if x < 684 || x > 752 || y < -70 || y > -48 || math.Abs(z+423.875) > 2 {
+		return cmd, false
+	}
+	target := route[0].Position
+	target[2] = z
+	movers := p.campaignDoorMovers(s)
+	path := g.TracePlayerWithEntities(s.Self, target, false, movers, s.CollisionBodies)
+	if !path.Valid || path.StartSolid || path.Fraction >= 1 || path.Normal[1] > -.7 {
+		return cmd, false
+	}
+	// This reach crosses the side of the crate. Follow its face west until
+	// the walking connection opens, then let navigation resume.
+	move := worldMove(cmd, s, -.45, 1, 120, cmd.Buttons&1 != 0)
+	move.Up = 0
+	probe := move
+	probe.Msec = 100
+	step := predictCombatGroundStep(s, probe)
+	if step == nil {
+		return cmd, false
+	}
+	velocity := step.Velocity
+	velocity[2] = -80
+	next, ok := p.bunk1SupportedRouteStep(s.Self, velocity, movers, s.CollisionBodies)
+	if !ok || next[0] >= x-1 {
+		return cmd, false
+	}
+	p.routeKnown = false
+	p.World.Command.MoveSource = "base3_key_gallery_wall_step"
 	return move, true
 }
 
@@ -290,11 +350,37 @@ func base3OpenedKeyExit(w World) bool {
 func (p *Planner) rejoinBase3ExitLedge(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
 	g := p.World.Geometry
 	if !base3OpenedKeyExit(p.World) || p.World.Goal != "reach_level_exit" ||
-		!s.OnGround || s.Health <= 0 || p.Nav == nil || g == nil || !g.MovementComplete() ||
-		math.Abs(s.Self[0]-2159.875) > 8 || s.Self[1] < 573.75 || s.Self[1] > 618 || math.Abs(s.Self[2]+447.875) > 1 {
+		!s.OnGround || s.Health <= 0 || p.Nav == nil || g == nil || !g.MovementComplete() {
 		return cmd, false
 	}
 	route := p.World.Route
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if x >= 1500 && x <= 1505 && y >= 576 && y <= 649 && math.Abs(z+447.875) <= 1 &&
+		(len(route) == 0 && p.World.Navigation == "unreachable" ||
+			len(route) > 0 && route[0].Kind == 2 && route[0].ToArea == 923) {
+		// The hull can stay crouched over the single step down from the
+		// western lip, including the seam with no outgoing AAS reach.
+		move := worldMove(cmd, s, 1, 0, 100, true)
+		move.Up = -200
+		probe := move
+		probe.Msec = max(100, move.Msec)
+		if p.ware1GroundMoveClear(s, probe, p.campaignDoorMovers(s)) {
+			p.World.Command.MoveSource = "base3_exit_gallery_step_down"
+			return move, true
+		}
+	}
+	if len(route) > 0 && route[0].Kind == 2 && route[0].ToArea == 885 &&
+		math.Abs(s.Self[2]+463.875) <= 1 {
+		area := p.Nav.ExactAreaFor(s.Self)
+		if area == 951 || area == 952 {
+			// The direct reach cuts the sloped wall at the gallery mouth.
+			// Clear its corner before turning east toward the exit lift.
+			return p.crouchedCampaignRouteRejoin(s, cmd, quake.Vec3{s.Self[0], 552, s.Self[2]}, "base3_exit_gallery_rejoin")
+		}
+	}
+	if math.Abs(s.Self[0]-2159.875) > 8 || s.Self[1] < 573.75 || s.Self[1] > 618 || math.Abs(s.Self[2]+447.875) > 1 {
+		return cmd, false
+	}
 	// The AAS may select the downstairs area under the crouched player
 	// and offer a walking reach through the ledge.
 	blockedReach := len(route) > 0 && route[0].Kind == 2 && route[0].ToArea == 923
@@ -302,7 +388,7 @@ func (p *Planner) rejoinBase3ExitLedge(s quake.Snapshot, cmd quake.UserCmd) (qua
 		return cmd, false
 	}
 	landing := quake.Vec3{s.Self[0], 626, s.Self[2]}
-	return p.base3CrouchedRouteRejoin(s, cmd, landing, "base3_exit_ledge_rejoin")
+	return p.crouchedCampaignRouteRejoin(s, cmd, landing, "base3_exit_ledge_rejoin")
 }
 
 func (p *Planner) rejoinBase3UnderStairs(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
@@ -313,7 +399,7 @@ func (p *Planner) rejoinBase3UnderStairs(s quake.Snapshot, cmd quake.UserCmd) (q
 	}
 	if x >= -16 && x <= 23 && y >= 495 && y <= 514 && math.Abs(z+663.875) <= 1 {
 		// The crouched hull can move east along the tread to the standing AAS.
-		return p.base3CrouchedRouteRejoin(s, cmd, quake.Vec3{32, y, z}, "base3_under_stairs_rejoin")
+		return p.crouchedCampaignRouteRejoin(s, cmd, quake.Vec3{32, y, z}, "base3_under_stairs_rejoin")
 	}
 	route := p.World.Route
 	if math.Abs(z+839.875) <= 1 && x >= 1310 && x <= 1320 && y >= 1514 && y < 1524 &&
@@ -342,40 +428,15 @@ func (p *Planner) rejoinBase3UnderStairs(s quake.Snapshot, cmd quake.UserCmd) (q
 		len(route) > 0 && route[0].ToArea == 557 {
 		// The shortest reach clips the side of the ramp from this bank.
 		// Align with its entrance before walking west up the ramp.
-		return p.base3CrouchedRouteRejoin(s, cmd, quake.Vec3{x, 1518, z}, "base3_key_ramp_align")
+		return p.crouchedCampaignRouteRejoin(s, cmd, quake.Vec3{x, 1518, z}, "base3_key_ramp_align")
 	}
 	if math.Abs(z+807.875) <= 1 && x >= 831 && x <= 855 && y >= 1178 && y <= 1212 &&
 		len(route) > 0 && route[0].Position[1] < y && route[0].Position[0] <= x+12 {
 		// The low beam intersects the standing hull at the AAS reach.
 		// Crouch south into the open gallery before following the route.
-		return p.base3CrouchedRouteRejoin(s, cmd, quake.Vec3{x, 1167, z}, "base3_under_beam_rejoin")
+		return p.crouchedCampaignRouteRejoin(s, cmd, quake.Vec3{x, 1167, z}, "base3_under_beam_rejoin")
 	}
 	return cmd, false
-}
-
-func (p *Planner) base3CrouchedRouteRejoin(s quake.Snapshot, cmd quake.UserCmd, landing quake.Vec3, source string) (quake.UserCmd, bool) {
-	g := p.World.Geometry
-	if p.Nav.ExactAreaFor(landing) <= 0 || g.PlayerTouchesHazard(landing) {
-		return cmd, false
-	}
-	if _, reachable := p.campaignDependencyNavigator(s).Route(landing, p.goalPoint); !reachable {
-		return cmd, false
-	}
-	movers := p.campaignDoorMovers(s)
-	path := g.TracePlayerWithEntities(s.Self, landing, true, movers, s.CollisionBodies)
-	if !path.Valid || path.StartSolid || path.Fraction < 1 {
-		return cmd, false
-	}
-	move := worldMove(cmd, s, landing[0]-s.Self[0], landing[1]-s.Self[1], 80, cmd.Buttons&1 != 0)
-	move.Up = -200
-	probe := move
-	probe.Msec = max(100, move.Msec)
-	if !p.ware1GroundMoveClear(s, probe, movers) {
-		return cmd, false
-	}
-	p.routeKnown = false
-	p.World.Command.MoveSource = source
-	return move, true
 }
 
 // Walking reaches only account for the static floor. Bypass the live crate
@@ -736,9 +797,9 @@ func (p *Planner) leaveBase3ReturnLift(s quake.Snapshot, cmd quake.UserCmd) (qua
 	d := p.World.Campaign
 	if s.Map != "base3" || s.Teammate != nil || !s.OnGround || s.Health <= 0 ||
 		d == nil || d.State != "activate_base3_key_gate" || g == nil ||
-		math.Abs(s.Self[2]+231.875) > 2 || s.Self[1] < 260 || s.Self[1] > 305 ||
+		math.Abs(s.Self[2]+231.875) > 2 || s.Self[1] < 260 || s.Self[1] > 392 ||
 		len(p.World.Route) == 0 || p.World.Route[0].Position[2] > s.Self[2]-150 ||
-		quake.Horizontal(s.Self, p.World.Route[0].Position) > 35 {
+		quake.Horizontal(s.Self, p.World.Route[0].Position) > 110 {
 		return cmd, false
 	}
 	for _, mover := range s.Movers {
@@ -748,11 +809,13 @@ func (p *Planner) leaveBase3ReturnLift(s quake.Snapshot, cmd quake.UserCmd) (qua
 		if _, ok := g.MoverFooting(mover, s.Self, .5); !ok {
 			return cmd, false
 		}
-		to := quake.Vec3{s.Self[0], 259, s.Self[2]}
+		// Near the east wall, the straight south exit crosses the jamb.
+		// Aim through the middle of the opening while still on the deck.
+		to := quake.Vec3{min(s.Self[0], 864), 259, s.Self[2]}
 		if _, ok := g.GroundDrop(to, .5); !ok || !g.PlayerMoveClear(s.Self, to) {
 			return cmd, false
 		}
-		move := worldMove(cmd, s, 0, -1, 100, true)
+		move := worldMove(cmd, s, to[0]-s.Self[0], to[1]-s.Self[1], 100, true)
 		probe := move
 		probe.Msec = max(100, move.Msec)
 		if p.ware1GroundMoveClear(s, probe, s.Movers) {

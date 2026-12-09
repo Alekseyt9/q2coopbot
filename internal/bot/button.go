@@ -43,7 +43,9 @@ func (p *Planner) cancelButtonTask(frame int) {
 }
 
 func (p *Planner) validateButtonOwner(s quake.Snapshot) {
-	if p.button != nil && (s.Health <= 0 || (p.button.campaign && !p.campaignActive(s)) || (!p.button.campaign && (s.Teammate == nil || s.TeammateEntity != p.button.teammateEntity))) {
+	if p.button != nil && (s.Health <= 0 || (p.button.campaign && !p.campaignActive(s)) ||
+		(!p.button.campaign && (s.Teammate == nil || s.TeammateEntity != p.button.teammateEntity)) ||
+		p.ware1CargoHatchLowered(s, p.button.doorModel)) {
 		p.cancelButtonTask(s.Frame)
 	}
 }
@@ -69,7 +71,7 @@ func (p *Planner) selectButtonTask(s quake.Snapshot) *buttonTask {
 			}
 		}
 	}
-	if reason != "dynamic_door_blocked" {
+	if reason != "dynamic_door_blocked" || p.ware1CargoHatchLowered(s, model) {
 		return nil
 	}
 	button, action, ok := p.World.Geometry.ButtonForDoor(model)

@@ -216,12 +216,49 @@ func (p *Planner) bunk1PoolApproachJumpWithAim(s quake.Snapshot, cmd quake.UserC
 	return copyRouteMovement(cmd, move, s), true
 }
 
+func (p *Planner) bunk1PoolHealthShelfRejoin(s quake.Snapshot, cmd quake.UserCmd) quake.UserCmd {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	g := p.World.Geometry
+	if s.Map != "bunk1" || !p.bunk1PoolGateReady() || !s.OnGround || s.Health <= 0 ||
+		p.jump != nil || p.elevator != nil || !g.MovementComplete() {
+		return cmd
+	}
+	if !p.bunk1PoolLiftLanded && x >= 138 && x <= 184 && y >= 548 && y <= 585 && math.Abs(z-296.125) <= 2 {
+		// The shelf stair rejoins the fixed upper floor east of the lift.
+		// It is also a valid arrival after combat carried the bot off the deck.
+		if _, supported := g.GroundDrop(s.Self, 2); supported {
+			p.bunk1PoolLiftLanded = true
+			p.routeKnown = false
+			if p.campaignDependency != nil && p.campaignDependency.DoorModel == 79 {
+				p.campaignDependency = nil
+			}
+		}
+		return cmd
+	}
+	upperKit := p.World.Goal == "recover_health" && p.goalPoint[1] < 540 && math.Abs(p.goalPoint[2]-296.125) <= 2
+	if (p.World.Goal != "reach_level_exit" && !upperKit) ||
+		x < 70 || x > 184 || y < 585 || y > 826 || math.Abs(z-280.125) > 2 {
+		return cmd
+	}
+	// Walking south from the west half of the kit shelf goes into
+	// the shaft. Align on the east strip and follow it to the stair.
+	target := quake.Vec3{156, y, z}
+	if x >= 138 && x <= 174 {
+		target[1] = 580
+	}
+	if move, ok := p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, "bunk1_pool_health_shelf_rejoin", 135); ok {
+		return p.checkedCombatLedgeMove(s, move, true, "bunk1_pool_health_shelf_brake")
+	}
+	return p.checkedCombatLedgeMove(s, cmd, true, "bunk1_pool_health_shelf_brake")
+}
+
 // Leave the lift landing along the upper corridor while keeping the
 // combat policy's aim and attack. Retreating toward the lift exposes a drop.
 func (p *Planner) bunk1PoolLiftLandingCombatMove(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
 	route := p.World.Route
-	if !p.bunk1PoolLiftLanded || s.Map != "bunk1" || p.World.Goal != "reach_level_exit" || p.jump != nil ||
+	upperKit := p.World.Goal == "recover_health" && p.goalPoint[1] < 540 && math.Abs(p.goalPoint[2]-296.125) <= 2
+	if !p.bunk1PoolLiftLanded || s.Map != "bunk1" || (p.World.Goal != "reach_level_exit" && !upperKit) || p.jump != nil ||
 		!s.OnGround || s.Health <= 0 || !p.World.Geometry.MovementComplete() || len(route) == 0 ||
 		x < -845 || x > 180 || y < 142 || y > 510 || math.Abs(z-296.125) > 2 {
 		return cmd, false
@@ -276,7 +313,7 @@ func (p *Planner) bunk1PoolLiftLandingCombatMove(s quake.Snapshot, cmd quake.Use
 		return cmd, true
 	}
 	if move, ok := p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, source, speed); ok {
-		if southArm || next.ToArea == 2222 || next.ToArea == 2556 || next.ToArea == 2566 {
+		if upperKit || southArm || next.ToArea == 2222 || next.ToArea == 2556 || next.ToArea == 2566 {
 			return p.checkedCombatLedgeMove(s, move, true, "bunk1_upper_gallery_brake"), true
 		}
 		return move, true
@@ -324,16 +361,48 @@ func (p *Planner) bunk1PoolGalleryBypass(s quake.Snapshot, cmd quake.UserCmd, go
 
 // The gallery west of the lift borders a deep shaft. Keep enough floor
 // ahead to stop while engaging monsters on the levels below.
-func (p *Planner) bunk1UpperGalleryBrake(s quake.Snapshot, cmd quake.UserCmd) quake.UserCmd {
+func (p *Planner) bunk1UpperGalleryBrake(s quake.Snapshot, cmd quake.UserCmd, directCombat bool) quake.UserCmd {
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "bunk1" || !s.OnGround || s.Health <= 0 ||
+		p.jump != nil || p.elevator != nil || !p.World.Geometry.MovementComplete() {
+		return cmd
+	}
+	if directCombat && p.campaignDestination == "ware1" && p.World.Goal == "reach_level_exit" &&
+		x >= -248 && x <= -196 && y >= -10 && y <= 60 && math.Abs(z-32.125) < 2 {
+		// The outer aisle borders a lower basin whose floor has no exit route.
+		cmd.Up = min(cmd.Up, 0)
+		return p.checkedCombatLedgeMove(s, cmd, true, "bunk1_outer_aisle_brake")
+	}
 	approach := x >= -528 && x <= 118 && y >= 142 && y <= 410
 	westWalkway := x >= -2190 && x <= -1930 && y >= 1370 && y <= 1490
-	if !p.bunk1PoolLiftLanded || s.Map != "bunk1" || !s.OnGround || s.Health <= 0 ||
-		p.jump != nil || p.elevator != nil || !p.World.Geometry.MovementComplete() ||
-		(!approach && !westWalkway) || z < 294 || z > 306 {
+	seekingLowerHealth := p.World.Goal == "recover_health" && p.goalPoint[2] < z-64
+	crateGallery := p.bunk1CrateLiftOpened && !p.bunk1DescentDoorOpened &&
+		(p.goalPoint == bunk1DescentButtonStand || seekingLowerHealth) &&
+		x >= -1712 && x <= -1558 && y >= 1888 && y <= 2036 && math.Abs(z-296.125) <= 2
+	poolGallery := directCombat && p.bunk1PoolLiftLanded && (approach || westWalkway)
+	if (!poolGallery && !crateGallery) || z < 294 || z > 306 {
 		return cmd
 	}
 	cmd.Up = min(cmd.Up, 0)
+	if crateGallery && x <= -1646 {
+		// The west side opens into the shaft here. Follow the aisle
+		// south to its connection with the route to the descent switch.
+		target := quake.Vec3{-1612, 1880, z}
+		if y >= 1944 {
+			target[1] = 1944
+		}
+		if move, ok := p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, "bunk1_crate_gallery_west_rejoin", 190); ok {
+			return p.checkedCombatLedgeMove(s, move, true, "bunk1_upper_gallery_brake")
+		}
+	}
+	if crateGallery && y >= 1980 {
+		// Retreats along the north edge can fall to the crate room.
+		// Move back toward the gallery aisle while keeping aim and fire.
+		target := quake.Vec3{x, 1944, z}
+		if move, ok := p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, "bunk1_crate_gallery_rejoin", 135); ok {
+			return p.checkedCombatLedgeMove(s, move, true, "bunk1_upper_gallery_brake")
+		}
+	}
 	if westWalkway && y < 1410 && p.World.Goal == "reach_level_exit" {
 		// Once on the raised lip, go back toward the gallery before
 		// letting combat movement send the bot along the drop again.

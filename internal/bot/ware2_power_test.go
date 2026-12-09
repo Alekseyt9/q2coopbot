@@ -1,11 +1,60 @@
 package bot
 
 import (
+	"math"
 	"os"
 	"testing"
 
 	"q2coopbot/internal/quake"
 )
+
+func TestWare2CombatRetreatStaysInWarehouse(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/pak0.pak"); os.IsNotExist(err) {
+		t.Skip("requires ware2 BSP")
+	}
+	g, err := quake.LoadMap(root, "ware2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := Planner{campaignDestination: "jail1", World: World{Geometry: &g}}
+	s := quake.Snapshot{Map: "ware2", Health: 100, OnGround: true, Gravity: 800,
+		Self: quake.Vec3{-822, -84.75, 24.125}, SelfVelocity: quake.Vec3{-225, -90, 0}}
+	fire := quake.UserCmd{Forward: -300, Side: 50, Up: 200, Buttons: 1, Msec: 100}
+	move := p.guardWare2ReturnExit(s, fire)
+	step := predictCombatGroundStep(s, move)
+	if step == nil || step.Displacement[0] <= 0 || move.Yaw != fire.Yaw || move.Buttons != fire.Buttons ||
+		p.World.Command.MoveSource != "ware2_return_exit_egress" {
+		t.Fatalf("want to move east without changing the combat aim, got %+v", move)
+	}
+	p.campaignDestination = "bunk1"
+	if got := p.guardWare2ReturnExit(s, fire); got != fire {
+		t.Fatal("an intended return should remain available")
+	}
+}
+
+func TestWare2CloseParasiteRetreatKeepsAimAndFire(t *testing.T) {
+	const assets = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(assets + "/pak0.pak"); os.IsNotExist(err) {
+		t.Skip("requires ware2 BSP")
+	}
+	g, err := quake.LoadMap(assets, "ware2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	visible := true
+	enemy := quake.Object{Class: "monster_parasite", Origin: quake.Vec3{636, 69.875, 24}, ClearShot: &visible}
+	s := quake.Snapshot{Map: "ware2", Self: quake.Vec3{668.125, 99.875, 24.125}, OnGround: true, Health: 3,
+		Enemies: []quake.Object{enemy}}
+	p := Planner{campaignDestination: "jail1", ware2Power: ware2PowerProgress{powered: true}, World: World{Geometry: &g}}
+	cmd := quake.UserCmd{Msec: 100, Yaw: -8800, Buttons: 1}
+	move := p.ware2CloseParasiteRetreat(s, cmd)
+	step := predictCombatGroundStep(s, move)
+	if step == nil || move.Yaw != cmd.Yaw || move.Buttons != cmd.Buttons ||
+		step.Displacement[0]*(s.Self[0]-enemy.Origin[0])+step.Displacement[1]*(s.Self[1]-enemy.Origin[1]) <= 0 {
+		t.Fatalf("expected to increase distance while preserving aim and fire, got %+v and %+v", move, step)
+	}
+}
 
 func TestWare2CombatLeavesPowerLiftAtUpperStop(t *testing.T) {
 	const root = "../../workspace/runtime/q2go/baseq2"
@@ -36,6 +85,51 @@ func TestWare2CombatLeavesPowerLiftAtUpperStop(t *testing.T) {
 	if !ok || p.elevator != nil || p.routeKnown || step == nil || step.Displacement[1] <= 0 ||
 		move.Buttons != cmd.Buttons || move.Yaw != cmd.Yaw || move.Pitch != cmd.Pitch {
 		t.Fatalf("expected northward exit with aim and fire preserved, got %+v (%t)", move, ok)
+	}
+	s.Self = quake.Vec3{171.75, -1071, 216.125}
+	ride.stage = "wait_bottom"
+	p.elevator = ride
+	move, ok = p.ware2LeaveUpperPowerLift(s, cmd)
+	step = predictCombatGroundStep(s, move)
+	if !ok || p.elevator != nil || step == nil || step.Displacement[1] <= 0 {
+		t.Fatalf("expected to leave the platform from its south edge, got %+v (%t)", move, ok)
+	}
+}
+
+func TestWare2ClearsRaisedLiftShaftBeforeBoarding(t *testing.T) {
+	const assets = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(assets + "/pak0.pak"); os.IsNotExist(err) {
+		t.Skip("requires ware2 BSP")
+	}
+	g, err := quake.LoadMap(assets, "ware2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "ware2", Self: quake.Vec3{96.625, -991.5, 24.125}, OnGround: true, Health: 98,
+		Movers: []quake.Mover{{Model: 93, SolidKnown: true, Solid: 31}}}
+	gate := quake.Vec3{46.864, -1024, 25}
+	board := quake.Waypoint{Position: gate, Model: 93, Rise: 186, ToArea: 2104}
+	p := Planner{elevator: &elevatorRide{model: 93, toArea: 2104, gate: gate, stage: "wait_bottom"},
+		World: World{Geometry: &g, Snapshot: s}}
+	move := p.elevatorCommand(quake.UserCmd{Msec: 100}, board)
+	step := predictCombatGroundStep(s, move)
+	if p.World.Elevator != "wait_bottom" || step == nil || step.Displacement[0] >= 0 || math.Abs(step.Displacement[1]) > .01 {
+		t.Fatalf("expected to move straight west out from under the raised lift, got %+v and %+v", move, step)
+	}
+	s.Self = quake.Vec3{134.125, -977.25, 24.125}
+	p.World.Snapshot = s
+	move = p.elevatorCommand(quake.UserCmd{Msec: 100}, board)
+	step = predictCombatGroundStep(s, move)
+	if step == nil || step.Displacement[0] >= 0 || math.Abs(step.Displacement[1]) > .01 {
+		t.Fatalf("expected to clear the lift's northern edge before turning, got %+v and %+v", move, step)
+	}
+	s.Self[1] = -991.5
+	s.Self[0] = 47
+	p.World.Snapshot = s
+	move = p.elevatorCommand(quake.UserCmd{Msec: 100}, board)
+	step = predictCombatGroundStep(s, move)
+	if step == nil || step.Displacement[1] >= 0 {
+		t.Fatalf("expected to line up with the boarding point outside the shaft, got %+v and %+v", move, step)
 	}
 }
 
@@ -72,6 +166,93 @@ func TestWare2RecognizesConsoleFusesBeforeInventoryRefresh(t *testing.T) {
 	}
 }
 
+func TestWare2ExitRampChecksAndClearsRiser(t *testing.T) {
+	const assets = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(assets + "/maps/ware2.aas"); os.IsNotExist(err) {
+		t.Skip("requires ware2 BSP/AAS")
+	}
+	g, err := quake.LoadMap(assets, "ware2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nav, err := quake.LoadAAS(assets + "/maps/ware2.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "ware2", Self: quake.Vec3{1263.875, -783.625, 128.75}, OnGround: true, Health: 73}
+	goal := quake.Vec3{2700, 1888, -239.875}
+	route, ok := nav.Route(s.Self, goal)
+	if !ok {
+		t.Fatal("expected the authored walking reach at the riser")
+	}
+	p := Planner{Nav: nav, campaignDestination: "jail1", goalPoint: goal, ware2Power: ware2PowerProgress{exitOpened: true},
+		World: World{Geometry: &g, Goal: "reach_level_exit", Snapshot: s, Route: route}}
+	if !p.planWare2ExitRampRiser(s) {
+		t.Fatal("expected a verified landing on the upper ramp")
+	}
+	move, active := p.jumpCommand(quake.UserCmd{Msec: 100})
+	if !active || move.Up <= 0 || move.Forward != 0 || move.Side != 0 {
+		t.Fatalf("expected to clear the riser before adding horizontal movement, got %+v and %t", move, active)
+	}
+}
+
+func TestWare2DetentionLiftBoardsAndLeavesOnConveyorSide(t *testing.T) {
+	const assets = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(assets + "/maps/ware2.aas"); os.IsNotExist(err) {
+		t.Skip("requires ware2 BSP and AAS")
+	}
+	g, err := quake.LoadMap(assets, "ware2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := quake.LoadAAS(assets + "/maps/ware2.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &CampaignDecision{}
+	p := Planner{Nav: n, World: World{Geometry: &g, Campaign: d}}
+	p.ware2Power.exitOpened = true
+	s := quake.Snapshot{Map: "ware2", Self: ware2DetentionLiftDock, Health: 51,
+		OnGround: true, PMStateKnown: true, PMFlags: 4, Gravity: 800, Frame: 18}
+	if goal, ok := p.ware2DetentionLiftGoal(s, d); !ok || goal != ware2DetentionLiftDock || d.State != ware2DetentionLiftStage {
+		t.Fatalf("want route to the transport dock, got goal %v, state %s", goal, d.State)
+	}
+	fire := quake.UserCmd{Msec: 100, Buttons: 1}
+	move, ok := p.ware2DetentionLiftMove(s, fire)
+	if !ok || move.Forward >= 0 || move.Buttons != fire.Buttons || p.World.Command.MoveSource != "ware2_detention_lift_board" {
+		t.Fatalf("want supported boarding movement while firing, got %+v", move)
+	}
+	s.Self = quake.Vec3{736, -602, 85.125}
+	s.Movers = []quake.Mover{{Model: 57, Solid: 31, SolidKnown: true, Origin: quake.Vec3{1, -99, 253}}}
+	p.World.Snapshot = s
+	move, ok = p.ware2DetentionLiftMove(s, fire)
+	if !ok || move.Up <= 0 || move.Buttons != fire.Buttons || p.jump == nil ||
+		p.jump.landing != (quake.Vec3{736, -708, 24.125}) {
+		t.Fatalf("want safe jump to the conveyor bank, got %+v and flight %+v", move, p.jump)
+	}
+	s.Self = quake.Vec3{735.875, -729.875, 24.125}
+	if _, ok := p.ware2DetentionLiftGoal(s, d); ok || !p.ware2Power.conveyorReached || p.jump != nil {
+		t.Fatal("standing on the conveyor bank should resume the exit route")
+	}
+	p.campaignDestination = "jail1"
+	p.World.Goal = "recover_health"
+	move, ok = p.ware2ConveyorBankMove(s, fire)
+	step := predictCombatGroundStep(s, move)
+	if !ok || step == nil || step.Displacement[1] >= 0 || move.Buttons != fire.Buttons {
+		t.Fatalf("want to clear the landing lip before taking the health route, got %+v", move)
+	}
+	p.campaignDependency = &CampaignDependency{DoorModel: 60, Activation: quake.Activation{Trigger: quake.MapEntity{Model: 56}}}
+	p.routeKnown = true
+	s.Self = quake.Vec3{1011.875, -326.375, -167.875}
+	p.ware2RecoverDetentionLift(s)
+	if p.ware2Power.conveyorReached || p.campaignDependency != nil || p.routeKnown {
+		t.Fatal("a fall onto the lower floor should route back to the powered lift")
+	}
+	if goal, ok := p.ware2DetentionLiftGoal(s, d); !ok || goal != ware2DetentionLiftDock {
+		t.Fatalf("want the native dock after the fall, got %v (%t)", goal, ok)
+	}
+}
+
 func TestWare2CargoConsoleWalkPreservesCombatAim(t *testing.T) {
 	const root = "../../workspace/runtime/q2go/baseq2"
 	if _, err := os.Stat(root + "/maps/ware2.aas"); os.IsNotExist(err) {
@@ -96,6 +277,21 @@ func TestWare2CargoConsoleWalkPreservesCombatAim(t *testing.T) {
 	p.goalPoint[2] += 128
 	if _, ok := p.ware2ConsoleCombatMove(s, cmd); ok {
 		t.Fatal("an elevated switch must keep its ordinary route")
+	}
+	p.goalPoint[2] = -487.875
+	s.Self = quake.Vec3{623.875, 422.375, -471.875}
+	s.SelfVelocity = quake.Vec3{}
+	move, ok = p.ware2PowerConsoleMove(s, cmd)
+	step = predictCombatGroundStep(s, move)
+	if !ok || step == nil || step.Displacement[1] <= 0 ||
+		p.World.Command.MoveSource != "ware2_cargo_aisle_corner" || move.Buttons != cmd.Buttons {
+		t.Fatalf("want to follow the wall north while keeping the shot, got %+v", move)
+	}
+	s.Self[1] = 485
+	move, ok = p.ware2PowerConsoleMove(s, cmd)
+	step = predictCombatGroundStep(s, move)
+	if !ok || step == nil || step.Displacement[0] <= 0 || p.World.Command.MoveSource != "ware2_cargo_aisle_corner" {
+		t.Fatalf("want to turn east onto the lower aisle beyond the wall, got %+v", move)
 	}
 }
 
@@ -131,6 +327,29 @@ func TestWare2CargoStairsCancelJumpRunup(t *testing.T) {
 	}
 }
 
+func TestWare2CargoLiftRejoinsFromBelowTheDock(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	g, err := quake.LoadMap(root, "ware2")
+	if err != nil {
+		t.Skipf("requires ware2 BSP: %v", err)
+	}
+	n, err := quake.LoadAAS(root + "/maps/ware2.aas")
+	if err != nil {
+		t.Skipf("requires ware2 AAS: %v", err)
+	}
+	s := quake.Snapshot{Map: "ware2", Health: 68, OnGround: true,
+		Self:   quake.Vec3{528.125, 375.875, -487.875},
+		Movers: []quake.Mover{{Model: 117, Solid: 31, SolidKnown: true, Origin: quake.Vec3{0, 0, -296}}}}
+	p := Planner{Nav: n, campaignDestination: "jail1", World: World{Geometry: &g, Snapshot: s},
+		elevator: &elevatorRide{model: 117, toArea: 1568, stage: "board"}}
+	cmd := quake.UserCmd{Msec: 100}
+	move := p.elevatorCommand(cmd, quake.Waypoint{Model: 117, ToArea: 1568, Rise: 296})
+	step := predictCombatGroundStep(s, move)
+	if step == nil || step.Displacement[0] <= 0 || p.World.Elevator != "cargo_lift_stair_rejoin" {
+		t.Fatalf("want to move east around the wall below the lift, got %+v and %q", move, p.World.Elevator)
+	}
+}
+
 func TestWare2NorthStairsKeepCombatAim(t *testing.T) {
 	root := os.Getenv("Q2_SEARCH_SCAN_ROOT")
 	if root == "" {
@@ -163,9 +382,9 @@ func TestWare2NorthStairsKeepCombatAim(t *testing.T) {
 }
 
 func TestWare2SouthRampKeepsCombatOnUpperRoute(t *testing.T) {
-	root := os.Getenv("Q2_SEARCH_SCAN_ROOT")
-	if root == "" {
-		t.Skip("assets")
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/pak0.pak"); os.IsNotExist(err) {
+		t.Skip("requires ware2 BSP")
 	}
 	g, err := quake.LoadMap(root, "ware2")
 	if err != nil {
@@ -175,6 +394,15 @@ func TestWare2SouthRampKeepsCombatOnUpperRoute(t *testing.T) {
 	s := quake.Snapshot{Map: "ware2", Health: 90, OnGround: true,
 		Self: quake.Vec3{806, -771.25, 24.125}}
 	fire := quake.UserCmd{Yaw: 12345, Pitch: 150, Buttons: 1, Msec: 100}
+	p.ware2Power.conveyorReached = true
+	s.Self = quake.Vec3{796.75, -690.75, 24.125}
+	rejoin, active := p.ware2SouthRampMove(s, fire, true)
+	rejoinStep := predictCombatGroundStep(s, rejoin)
+	if !active || rejoinStep == nil || rejoinStep.Displacement[1] >= 0 ||
+		p.World.Command.MoveSource != "ware2_conveyor_bank" || rejoin.Yaw != fire.Yaw || rejoin.Buttons != fire.Buttons {
+		t.Fatalf("want to leave the landing edge while preserving aim and fire, got %+v and %t", rejoin, active)
+	}
+	s.Self = quake.Vec3{806, -771.25, 24.125}
 	move, ok := p.ware2SouthRampMove(s, fire, true)
 	step := predictCombatGroundStep(s, move)
 	if !ok || step == nil || step.Displacement[1] >= 0 ||
@@ -197,9 +425,9 @@ func TestWare2SouthRampKeepsCombatOnUpperRoute(t *testing.T) {
 }
 
 func TestWare2UpperExitRoutesToWallConsole(t *testing.T) {
-	root := os.Getenv("Q2_SEARCH_SCAN_ROOT")
-	if root == "" {
-		t.Skip("assets")
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/ware2.aas"); os.IsNotExist(err) {
+		t.Skip("requires ware2 BSP and AAS")
 	}
 	g, err := quake.LoadMap(root, "ware2")
 	if err != nil {
@@ -239,6 +467,32 @@ func TestWare2UpperExitRoutesToWallConsole(t *testing.T) {
 	}
 	if ware2UpperExitBlastPending(s, d) {
 		t.Fatal("wall verification was still blocked after the sequence")
+	}
+	p.campaignDependency = d
+	s.Self = quake.Vec3{1064.625, -233.625, 152.125}
+	s.Weapon = "Blaster"
+	s.Movers = []quake.Mover{
+		{ID: 60, Model: 60, Solid: 31, SolidKnown: true},
+		{ID: 118, Model: 118, Solid: 31, SolidKnown: true},
+	}
+	cmd := quake.UserCmd{Forward: 180, Msec: 100}
+	if shot, ok := p.ware2ShootExitCharge(s, cmd); !ok || shot.Buttons&1 == 0 || shot.Forward != 0 ||
+		p.World.Command.AimSource != "ware2_exit_charge" {
+		t.Fatalf("want to shoot the live charge without approaching it, got %+v and %t", shot, ok)
+	}
+	s.Movers = s.Movers[:1]
+	if _, ok := p.ware2ShootExitCharge(s, cmd); ok {
+		t.Fatal("the bot should wait until the charge is present")
+	}
+	p.World.Goal = "reach_level_exit"
+	s.Self = quake.Vec3{1328.5, -505.5, 161.125}
+	s.Movers = nil
+	fire := quake.UserCmd{Msec: 100, Buttons: 1}
+	move, ok := p.ware2VerifyWallApproach(s, fire)
+	step := predictCombatGroundStep(s, move)
+	if !ok || step == nil || step.Displacement[0] <= 0 ||
+		p.World.Command.MoveSource != "ware2_wall_verify_approach" || move.Buttons != fire.Buttons {
+		t.Fatalf("want to cross the supported side of the upper gallery while firing, got %+v and %t", move, ok)
 	}
 }
 
@@ -284,10 +538,37 @@ func TestWare2ExitStairsWaitForEveryTread(t *testing.T) {
 	}
 }
 
+func TestWare2LowerNorthDoorContinuesPastTheThreshold(t *testing.T) {
+	g, err := quake.LoadMap("../../workspace/runtime/q2go/baseq2", "ware2")
+	if err != nil {
+		t.Skipf("requires ware2 BSP: %v", err)
+	}
+	visible := true
+	s := quake.Snapshot{Map: "ware2", Health: 11, OnGround: true,
+		Self:    quake.Vec3{2169.125, 234, -231.875},
+		Movers:  []quake.Mover{{Model: 11, Solid: 31, SolidKnown: true, Origin: quake.Vec3{0, 0, 122}}},
+		Enemies: []quake.Object{{Class: "monster_infantry", Origin: quake.Vec3{2240, 790, -231.875}, ClearShot: &visible}}}
+	p := Planner{campaignDestination: "jail1", World: World{Geometry: &g, Goal: "reach_level_exit",
+		Campaign: &CampaignDecision{State: "approach_exit"},
+		Route: []quake.Waypoint{{Kind: 2, Position: quake.Vec3{2176, 252, -231.875}},
+			{Kind: 2, Position: quake.Vec3{2176, 276, -231.875}}}}}
+	cmd := quake.UserCmd{Msec: 100, Yaw: 1000, Buttons: 1}
+	move, ok := p.ware2LowerWestCombatMove(s, cmd)
+	step := predictCombatGroundStep(s, move)
+	if !ok || step == nil || step.Displacement[1] <= 0 || move.Buttons != cmd.Buttons || move.Yaw != cmd.Yaw ||
+		p.World.Command.MoveSource != "ware2_lower_north_corridor" {
+		t.Fatalf("want to finish crossing while firing, got %+v and %q", move, p.World.Command.MoveSource)
+	}
+	s.Enemies[0].Origin = quake.Vec3{2180, 320, -231.875}
+	if _, ok := p.ware2LowerWestCombatMove(s, cmd); ok {
+		t.Fatal("nearby threats should retain combat movement")
+	}
+}
+
 func TestWare2ClosedLowerDoorUsesManualButton(t *testing.T) {
-	root := os.Getenv("Q2_SEARCH_SCAN_ROOT")
-	if root == "" {
-		t.Skip("assets")
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/ware2.aas"); os.IsNotExist(err) {
+		t.Skip("requires ware2 BSP and AAS")
 	}
 	g, err := quake.LoadMap(root, "ware2")
 	if err != nil {
@@ -299,6 +580,26 @@ func TestWare2ClosedLowerDoorUsesManualButton(t *testing.T) {
 	}
 	p := Planner{Campaign: true, Nav: nav, campaignDestination: "jail1",
 		World: World{Geometry: &g, Goal: "reach_level_exit"}}
+	east := quake.Snapshot{Map: "ware2", Health: 28, Frame: 7810, OnGround: true,
+		Self: quake.Vec3{2443.75, 8.625, -231.875},
+		Movers: []quake.Mover{
+			{Model: 9, Solid: 31, SolidKnown: true},
+			{Model: 11, Solid: 31, SolidKnown: true},
+		}}
+	p.campaignDependency = p.ware2LowerExitButtonDependency(east)
+	if d := p.campaignDependency; d == nil || d.DoorModel != 11 || d.Activation.Trigger.Model != 10 ||
+		!p.ware2LowerExitButtonBeforePickups(east) {
+		t.Fatalf("want to open the north door before a pickup detour, got %+v", d)
+	}
+	p.campaignDependency.ButtonMoved = true
+	if p.ware2LowerExitButtonBeforePickups(east) {
+		t.Fatal("the pressed button should release the pickup priority")
+	}
+	west := east
+	west.Self = quake.Vec3{2232.25, -13.375, -231.875}
+	if d := p.ware2LowerExitButtonDependency(west); d != nil {
+		t.Fatalf("do not schedule the east-room button from behind the closed west door: %+v", d)
+	}
 	s := quake.Snapshot{Map: "ware2", Health: 48, Frame: 1200, OnGround: true,
 		Self:   quake.Vec3{2305.125, 35.75, -231.875},
 		Movers: []quake.Mover{{Model: 9, Solid: 31, SolidKnown: true, Origin: quake.Vec3{0, 0, 2}}}}
@@ -334,5 +635,23 @@ func TestWare2ClosedLowerDoorUsesManualButton(t *testing.T) {
 	d = p.campaignDependency
 	if d == nil || d.DoorModel != 11 || d.Activation.Trigger.Model != 10 || d.Goal != (quake.Vec3{2368, 158, -231.875}) {
 		t.Fatalf("want button for the next lower door, got %+v", d)
+	}
+	p.campaignDependency = nil
+	s.Self = quake.Vec3{2125, 1464.375, -231.875}
+	s.Movers[0].Model = 101
+	p.discoverCampaignDependency(s, -13, 31)
+	d = p.campaignDependency
+	if d == nil || d.DoorModel != 101 || d.Activation.Trigger.Model != 102 ||
+		d.Goal != (quake.Vec3{1888, 1438, -231.875}) {
+		t.Fatalf("want the native approach door release, got %+v", d)
+	}
+	p.campaignDependency = nil
+	s.Self = quake.Vec3{2278.5, 1819.125, -231.875}
+	s.Movers[0].Model = 113
+	p.discoverCampaignDependency(s, -6.5, 20)
+	d = p.campaignDependency
+	if d == nil || d.DoorModel != 113 || d.Activation.Trigger.Model != 103 ||
+		d.Goal != (quake.Vec3{2336, 1786, -231.875}) {
+		t.Fatalf("want the switch controlling the two exit doors, got %+v", d)
 	}
 }

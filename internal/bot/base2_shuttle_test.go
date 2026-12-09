@@ -3,6 +3,7 @@ package bot
 import (
 	"os"
 	"testing"
+	"time"
 
 	"q2coopbot/internal/quake"
 )
@@ -93,6 +94,14 @@ func TestBase2ShuttleRouteAndButtons(t *testing.T) {
 			t.Fatalf("expected to crouch west off the shuttle hallway lip at %v, got %+v and %t", origin, move, ok)
 		}
 	}
+	s.Self = quake.Vec3{288.5, -786.625, 24.125}
+	s.Movers = []quake.Mover{{Model: 18, Solid: 31, SolidKnown: true},
+		{Model: 49, Solid: 31, SolidKnown: true, Origin: quake.Vec3{256, -800, -9}}}
+	p.World.Navigation = "unreachable"
+	if move, ok := p.base2ShuttleStep(s, cmd); !ok || move.Forward >= 0 || move.Up >= 0 {
+		t.Fatalf("want a crouched rejoin onto the adjacent floor at the same height, got %+v and %t", move, ok)
+	}
+	s.Movers = nil
 	s.Ducked, s.PMFlags = false, 4
 	lower := s
 	lower.Self, lower.Health = quake.Vec3{413.875, -937.75, -103.875}, 65
@@ -125,5 +134,63 @@ func TestBase2ShuttleRouteAndButtons(t *testing.T) {
 	}
 	if move, ok := p.base2ShuttleStep(s, cmd); !ok || move.Forward <= 0 || move.Buttons != cmd.Buttons {
 		t.Fatalf("expected to move into contact with the exit button, got %+v", move)
+	}
+}
+
+func TestBase2ShuttlePlansJumpFromReturnLedge(t *testing.T) {
+	const assets = "../../workspace/runtime/q2go/baseq2"
+	nav, err := quake.LoadAAS(assets + "/maps/base2.aas")
+	if os.IsNotExist(err) {
+		t.Skip("requires base2 BSP/AAS")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := quake.LoadMap(assets, "base2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "base2", Self: quake.Vec3{469.125, 352.125, 20.125}, OnGround: true, Health: 28}
+	p := Planner{Nav: nav, World: World{Geometry: &g, Goal: "reach_level_exit",
+		Route: []quake.Waypoint{{Kind: 5, Jump: true, ToArea: 1293}}}}
+	if !p.planBase2ShuttleWestLedgeJump(s) || p.jump == nil || p.jump.landing[1] != 245 {
+		t.Fatalf("expected a verified jump to the center of the west ledge, got %+v", p.jump)
+	}
+	now := time.Now()
+	s.Frame = 4507
+	p.jump = nil
+	p.campaignDestination = "base3"
+	p.hasGoal = true
+	p.goalPoint = quake.Vec3{-148, -800, 0}
+	p.World.Map, p.World.Navigation, p.World.Updated, p.World.Snapshot = s.Map, "ready", now, s
+	p.World.Route[0].Position = quake.Vec3{449, 337, 20}
+	move := p.commandAt(quake.UserCmd{}, now)
+	if p.jump == nil || p.jump.landing != (quake.Vec3{391, 245, 20.125}) || move.Forward == 0 && move.Side == 0 {
+		t.Fatalf("the base3 exit route should start the verified west ledge jump, got %+v, %+v", p.jump, move)
+	}
+}
+
+func TestBase2WestJumpLedgeExitPreservesAim(t *testing.T) {
+	const assets = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(assets + "/maps/base2.aas"); os.IsNotExist(err) {
+		t.Skip("requires base2 BSP")
+	}
+	g, err := quake.LoadMap(assets, "base2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := Planner{campaignDestination: "base3", World: World{Geometry: &g, Goal: "reach_level_exit",
+		Route: []quake.Waypoint{{Kind: 2, ToArea: 1230}}}}
+	s := quake.Snapshot{Map: "base2", Self: quake.Vec3{382.25, 254, 20.125}, OnGround: true,
+		Health: 100, Gravity: 800, PMStateKnown: true, PMFlags: 4}
+	fire := quake.UserCmd{Msec: 100, Pitch: -200, Yaw: -16384, Forward: -300, Buttons: 1}
+	p.jump = &jumpFlight{airborne: true, landing: base2WestJumpLanding}
+	move, ok := p.base2LeaveWestJumpLedge(s, fire)
+	if !ok || p.jump != nil || move.Forward <= 0 || move.Yaw != fire.Yaw || move.Pitch != fire.Pitch || move.Buttons != fire.Buttons {
+		t.Fatalf("want movement toward the landing exit while firing, got %+v, %t", move, ok)
+	}
+	s.Self = quake.Vec3{403.5, 212, 20.125}
+	if move, ok := p.base2LeaveWestJumpLedge(s, fire); !ok || move.Forward <= 0 || !p.ware1StepUpClear(s, move) {
+		t.Fatalf("want a verified step over the riser, got %+v, %t", move, ok)
 	}
 }

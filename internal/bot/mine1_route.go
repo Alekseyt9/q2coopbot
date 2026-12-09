@@ -2,10 +2,38 @@ package bot
 
 import (
 	"math"
+
 	"q2coopbot/internal/quake"
 )
 
 var mine1OperationsSwitch = quake.Vec3{-1928, -2592, 800.125}
+
+func (p *Planner) mine1BridgeNavigator(s quake.Snapshot) *quake.Navigator {
+	for _, mover := range p.campaignDoorMovers(s) {
+		if mover.Model == 67 && mover.SolidKnown && mover.Solid == 31 && quake.Distance(mover.Origin, quake.Vec3{}) <= 1 {
+			return p.Nav
+		}
+	}
+	if p.mine1BridgeDetour != nil {
+		return p.mine1BridgeDetour
+	}
+	// The stock bridge starts retracted. AAS area 2118 assumes a floor across the shaft.
+	const bridgeArea = 2118
+	nav := *p.Nav
+	nav.Edges = make([][]quake.Edge, len(p.Nav.Edges))
+	for from, edges := range p.Nav.Edges {
+		if from == bridgeArea {
+			continue
+		}
+		for _, edge := range edges {
+			if edge.To != bridgeArea {
+				nav.Edges[from] = append(nav.Edges[from], edge)
+			}
+		}
+	}
+	p.mine1BridgeDetour = &nav
+	return &nav
+}
 
 func (p *Planner) mine1OperationsPending(s quake.Snapshot) bool {
 	for _, mover := range s.Movers {
@@ -29,6 +57,92 @@ func (p *Planner) mine1OperationsMove(s quake.Snapshot, cmd quake.UserCmd) (quak
 		return cmd, false
 	}
 	return p.campaignTouchButtonModel(s, cmd, 65, "mine1_operations_switch", true)
+}
+
+func (p *Planner) mine1OperationsLiftLanding(s quake.Snapshot, ride *elevatorRide, model quake.BSPModel, lift quake.Mover) ([]quake.Waypoint, bool) {
+	if s.Map != "mine1" || ride.model != 21 || p.goalPoint != mine1OperationsSwitch || p.Nav == nil ||
+		!s.OnGround || s.Health <= 0 || !p.World.Geometry.MovementComplete() ||
+		(ride.stage != "exit" && ride.stage != "landing_probe" && ride.stage != "landing_unconfirmed") ||
+		math.Abs(s.Self[2]-720.125) > 2 || s.Self[0] < model.Max[0]+lift.Origin[0]+16 ||
+		quake.Horizontal(s.Self, ride.exit) > 90 {
+		return nil, false
+	}
+	if _, supported := p.World.Geometry.GroundDrop(s.Self, 2); !supported {
+		return nil, false
+	}
+	// The lift lands eighty units below the switch. Confirm the intermediate floor and route from it.
+	route, ok := p.mine1BridgeNavigator(s).Route(s.Self, p.goalPoint)
+	if !ok || len(route) == 0 {
+		return nil, false
+	}
+	for _, waypoint := range route {
+		if waypoint.Model == ride.model && waypoint.ElevatorPhase == "board" {
+			return nil, false
+		}
+	}
+	return route, true
+}
+
+func (p *Planner) mine1EntrySlope(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	d := p.World.Campaign
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "mine1" || d == nil || d.State != "start_mine1_operations" ||
+		p.World.Goal != "reach_level_exit" || x < -1374 || x > -1310 ||
+		y < -2810 || y > -2760 || z < 107 || z > 136 {
+		return cmd, false
+	}
+	// Follow the shallower part of the slope back into the AAS corridor.
+	return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, quake.Vec3{-1380, -2785, 109.125}, "mine1_entry_slope", 100)
+}
+
+func (p *Planner) mine1OperationsDetourRamp(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	d := p.World.Campaign
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "mine1" || d == nil || d.State != "start_mine1_operations" ||
+		p.World.Goal != "reach_level_exit" || p.World.Geometry == nil || !s.OnGround ||
+		s.Health <= 0 || p.jump != nil || campaignConfirmedThreat(s) ||
+		x < -530 || x > -248 || y < -263 || y > -202 || z < 648 || z > 806 {
+		return cmd, false
+	}
+	// Follow the centre of the descent until it bends south into the next corridor.
+	target := quake.Vec3{-379, -252, 725.875}
+	switch {
+	case x < -420:
+		target = quake.Vec3{-415, -218, 743.125}
+	case x >= -383:
+		target = quake.Vec3{-242, -250, 652}
+	}
+	return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, "mine1_operations_detour_ramp", 100)
+}
+
+func (p *Planner) mine1ExitApproach(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	d := p.World.Campaign
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "mine1" || d == nil || d.State != "approach_exit" || d.Exit == nil || d.Exit.Model != 57 ||
+		p.World.Goal != "reach_level_exit" || p.World.Geometry == nil || !s.OnGround ||
+		s.Health <= 0 || p.jump != nil || campaignConfirmedThreat(s) || z < -154 || z > -124 {
+		return cmd, false
+	}
+	if x >= -980 && x <= -932 && y >= 349 && y < 407 {
+		// Stay on the inside of the borehole ledge before walking onto its lower floor.
+		return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, quake.Vec3{-950, 414, -151.875}, "mine1_exit_ledge", 90)
+	}
+	if x < d.Exit.Min[0]+16 || x > d.Exit.Max[0]-16 || y < 545 || y > d.Exit.Max[1]+12 {
+		return cmd, false
+	}
+	// The native changelevel trigger accepts a north-facing player.
+	cmd.Yaw = quake.YawTo(s.Self, quake.Vec3{x, y + 1, z}, s.DeltaAngles[1])
+	const source = "mine1_exit_contact"
+	if y >= d.Exit.Min[1]+2 {
+		cmd.Forward, cmd.Side, cmd.Up = 0, 0, 0
+		p.World.Command = CommandDecision{MoveSource: source, AimSource: "route"}
+		return cmd, true
+	}
+	move, ok := p.bunk1SupportedCombatMoveAtSpeed(s, cmd, quake.Vec3{d.Exit.Center[0], d.Exit.Center[1], -151.875}, source, 95)
+	if ok {
+		p.World.Command.AimSource = "route"
+	}
+	return move, ok
 }
 
 func (p *Planner) mine1ConveyorDescent(s quake.Snapshot, cmd quake.UserCmd, target quake.Vec3) (quake.UserCmd, bool) {

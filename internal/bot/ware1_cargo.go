@@ -8,6 +8,18 @@ import (
 
 var ware1CargoDock = quake.Vec3{-31, -95, 5}
 
+func (p *Planner) ware1CargoHatchLowered(s quake.Snapshot, model int) bool {
+	if model != 12 || !ware1CubeTrial(s) || p.campaignDependency == nil || p.campaignDependency.DoorModel != 67 {
+		return false
+	}
+	for _, mover := range s.Movers {
+		if mover.Model == model && mover.SolidKnown && mover.Origin[2] <= -245 {
+			return true
+		}
+	}
+	return false
+}
+
 // Walk off the lowered hatch onto the fixed floor. The AAS approach
 // to the cargo button can run into the hatch's rim at its lower stop.
 func (p *Planner) ware1LeaveLoweredHatch(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {

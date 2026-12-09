@@ -8,27 +8,125 @@ import (
 )
 
 type ware2PowerProgress struct {
-	cubes      int
-	powered    bool
-	unlocked   bool
-	exitOpened bool
+	cubes           int
+	powered         bool
+	unlocked        bool
+	exitOpened      bool
+	conveyorReached bool
+}
+
+func (p *Planner) ware2CloseParasiteRetreat(s quake.Snapshot, cmd quake.UserCmd) quake.UserCmd {
+	if s.Map != "ware2" || p.campaignDestination != "jail1" || !p.ware2Power.powered ||
+		!s.OnGround || s.Health <= 0 || !p.World.Geometry.HasCollision() || p.jump != nil || p.elevator != nil || cmd.Buttons&1 == 0 {
+		return cmd
+	}
+	step := predictCombatGroundStep(s, cmd)
+	for _, enemy := range s.Enemies {
+		if enemy.Class != "monster_parasite" || enemy.ClearShot == nil || !*enemy.ClearShot ||
+			math.Abs(enemy.Origin[2]-s.Self[2]) > 24 || quake.Horizontal(s.Self, enemy.Origin) > 100 {
+			continue
+		}
+		if step != nil {
+			next := s.Self
+			next[0] += step.Displacement[0]
+			next[1] += step.Displacement[1]
+			if quake.Horizontal(next, enemy.Origin) >= quake.Horizontal(s.Self, enemy.Origin)+8 {
+				return cmd
+			}
+		}
+		move, _ := p.supportedMeleeRetreat(s, cmd, enemy, 240, "ware2_close_parasite_retreat")
+		return move
+	}
+	return cmd
+}
+
+func (p *Planner) guardWare2ReturnExit(s quake.Snapshot, cmd quake.UserCmd) quake.UserCmd {
+	g := p.World.Geometry
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "ware2" || p.campaignDestination != "jail1" || p.campaignUnitTrip != nil ||
+		!s.OnGround || s.Health <= 0 || !g.MovementComplete() || x > -750 {
+		return cmd
+	}
+	for _, exit := range g.Exits() {
+		if exit.Destination != "bunk1$ware2" || y+24 < exit.Min[1] || y-24 > exit.Max[1] ||
+			z+32 <= exit.Min[2] || z-24 >= exit.Max[2] {
+			continue
+		}
+		probe := cmd
+		probe.Msec, probe.Up = 100, min(0, probe.Up)
+		step := predictCombatGroundStep(s, probe)
+		if step == nil || step.Displacement[0] >= 0 || x+step.Displacement[0] > exit.Max[0]+80 {
+			return cmd
+		}
+		// Reserve room to stop before the return trigger while keeping the shot.
+		for _, lateral := range [...]float64{0, -.5, .5} {
+			move := worldMove(cmd, s, 1, lateral, 220, true)
+			move.Up = probe.Up
+			probeMove := move
+			probeMove.Msec = 100
+			if p.ware1GroundMoveClear(s, probeMove, s.Movers) {
+				p.World.Command.MoveSource = "ware2_return_exit_egress"
+				return move
+			}
+		}
+		cmd.Forward, cmd.Side, cmd.Up = 0, 0, probe.Up
+		return cmd
+	}
+	return cmd
 }
 
 func (p *Planner) ware2LowerDoorButton(s quake.Snapshot, mover quake.Mover) *CampaignDependency {
 	g := p.World.Geometry
+	wantButton := ware2DoorButtonModel(mover.Model)
 	if s.Map != "ware2" || p.campaignDestination != "jail1" || p.Nav == nil || g == nil ||
-		(mover.Model != 9 && mover.Model != 11) || !mover.SolidKnown || mover.Solid == 0 {
+		wantButton == 0 || !mover.SolidKnown || mover.Solid == 0 {
 		return nil
 	}
 	button, action, ok := g.ButtonForDoor(mover.Model)
-	if !ok || action != "touch" || (mover.Model == 9 && button.Model != 7) ||
-		(mover.Model == 11 && button.Model != 10) {
+	if !ok || action != "touch" || button.Model != wantButton {
 		return nil
 	}
-	// Door 9's one-shot trigger can close it. Both lower doors have a
-	// manual button reachable independently of the door it opens.
+	// Each door has a manual button reachable independently of the door it opens.
 	activation := quake.Activation{Trigger: button, Chain: g.ButtonDoorChain(button.Model, mover.Model)}
 	return p.campaignTouchButtonDependency(s, mover, activation, true)
+}
+
+func ware2DoorButtonModel(door int) int {
+	switch door {
+	case 9:
+		return 7
+	case 11:
+		return 10
+	case 101:
+		return 102
+	case 113, 114:
+		return 103
+	default:
+		return 0
+	}
+}
+
+func (p *Planner) ware2LowerExitButtonDependency(s quake.Snapshot) *CampaignDependency {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "ware2" || p.campaignDestination != "jail1" || s.Health <= 0 ||
+		s.Frame < p.campaignDependencyRetry || x < 2304 || x > 2736 || y < -96 || y > 360 ||
+		math.Abs(z+231.875) > 2 {
+		return nil
+	}
+	// Open the north exit from the east room before a death can leave
+	// the player on the wrong side of the already consumed floor trigger.
+	for _, door := range s.Movers {
+		if door.Model == 11 && door.Origin == (quake.Vec3{}) {
+			return p.ware2LowerDoorButton(s, door)
+		}
+	}
+	return nil
+}
+
+func (p *Planner) ware2LowerExitButtonBeforePickups(s quake.Snapshot) bool {
+	d := p.campaignDependency
+	return s.Map == "ware2" && d != nil && d.DoorModel == 11 && d.Activation.Trigger.Model == 10 &&
+		s.Self[0] >= 2304 && !d.ButtonMoved
 }
 
 func (p *Planner) ware2UpperExitDependency(s quake.Snapshot) *CampaignDependency {
@@ -92,6 +190,63 @@ func ware2UpperExitBlastPending(s quake.Snapshot, d *CampaignDependency) bool {
 		d.ButtonMoved && s.Frame-d.buttonMovedAt < 95
 }
 
+func (p *Planner) ware2ShootExitCharge(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	d, g := p.campaignDependency, p.World.Geometry
+	if s.Map != "ware2" || s.Teammate != nil || d == nil || g == nil || !d.ButtonMoved ||
+		d.DoorModel != 60 || d.Activation.Trigger.Model != 56 || !s.OnGround || s.Health <= 0 ||
+		quake.Horizontal(s.Self, d.Goal) > 48 || math.Abs(s.Self[2]-d.Goal[2]) > 4 {
+		return cmd, false
+	}
+	switch policy.EquippedWeaponName(s.Weapon) {
+	case "Blaster", "Machinegun", "Shotgun", "Super Shotgun", "Chaingun", "HyperBlaster", "Railgun":
+	default:
+		return cmd, false
+	}
+	for _, mover := range s.Movers {
+		if mover.Model != 118 || !mover.SolidKnown || mover.Solid != 31 {
+			continue
+		}
+		box, ok := g.Model(mover.Model)
+		if !ok {
+			return cmd, false
+		}
+		target := mover.Origin
+		for i := range target {
+			target[i] += (box.Min[i] + box.Max[i]) / 2
+		}
+		// Shoot the spawned charge from the console, outside the blast.
+		from := s.EyePoint()
+		from[2] -= 8
+		_, hit := g.TraceProjectileWithObservedMovers(from, target, s.Movers)
+		if quake.Distance(s.Self, target) < 200 || mover.ID == 0 || hit != mover.ID {
+			return cmd, false
+		}
+		cmd.Yaw = quake.YawTo(from, target, s.DeltaAngles[1])
+		cmd.Pitch = quake.PitchTo(from, target, s.DeltaAngles[0])
+		cmd.Forward, cmd.Side, cmd.Up = 0, 0, 0
+		cmd.Buttons |= 1
+		p.World.Command.MoveSource = "ware2_wait_for_exit_mechanism"
+		p.World.Command.AimSource = "ware2_exit_charge"
+		return cmd, true
+	}
+	return cmd, false
+}
+
+func (p *Planner) ware2VerifyWallApproach(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	d := p.campaignDependency
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "ware2" || d == nil || d.DoorModel != 60 || d.Activation.Trigger.Model != 56 ||
+		!d.ButtonMoved || ware2UpperExitBlastPending(s, d) || !s.OnGround || s.Health <= 0 ||
+		p.World.Goal != "reach_level_exit" || !p.World.Geometry.MovementComplete() ||
+		p.jump != nil || p.elevator != nil || x < 1280 || x > 1410 || y < -572 || y > -418 ||
+		z < 150 || z > 164 {
+		return cmd, false
+	}
+	// Turn toward the wall from the supported center of the upper
+	// gallery. A combat retreat here can carry the bot into the shaft.
+	return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, d.ProbeFrom, "ware2_wall_verify_approach", 150)
+}
+
 func (p *Planner) ware2ExitStairsDependency(s quake.Snapshot) *CampaignDependency {
 	g := p.World.Geometry
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
@@ -140,6 +295,25 @@ func ware2ExitTreadsLowered(s quake.Snapshot) bool {
 		}
 	}
 	return true
+}
+
+func (p *Planner) planWare2ExitRampRiser(s quake.Snapshot) bool {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	route := p.World.Route
+	if s.Map != "ware2" || p.campaignDestination != "jail1" || !p.ware2Power.exitOpened ||
+		p.World.Goal != "reach_level_exit" || p.Nav == nil || !p.World.Geometry.HasCollision() ||
+		!s.OnGround || s.Ducked || s.Health <= 0 || p.jump != nil || p.elevator != nil || p.button != nil ||
+		x < 1258 || x > 1264 || y < -788 || y > -780 || math.Abs(z-128.75) > 2 ||
+		math.Hypot(s.SelfVelocity[0], s.SelfVelocity[1]) > 25 ||
+		len(route) == 0 || route[0].Kind != 2 || route[0].ToArea != 1827 {
+		return false
+	}
+	// The walking reach cuts through the side of the upper ramp bank.
+	landing := quake.Vec3{1292, -780, 152.125}
+	if _, reachable := p.Nav.Route(landing, p.goalPoint); !reachable {
+		return false
+	}
+	return p.planVerticalRiserJump(s, landing)
 }
 
 func (p *Planner) ware2ExitStairsMove(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
@@ -205,11 +379,17 @@ func (p *Planner) ware2ConsoleCombatMove(s quake.Snapshot, cmd quake.UserCmd) (q
 		}
 		return p.ware2LowerWestCombatMove(s, cmd)
 	}
+	if move, ok := p.ware2VerifyWallApproach(s, cmd); ok {
+		return move, true
+	}
 	if math.Abs(s.Self[2]-d.Goal[2]) > 4 {
 		return cmd, false
 	}
-	lower := (d.DoorModel == 9 && d.Activation.Trigger.Model == 7) ||
-		(d.DoorModel == 11 && d.Activation.Trigger.Model == 10)
+	if shot, ok := p.ware2ShootExitCharge(s, cmd); ok {
+		return shot, true
+	}
+	button := ware2DoorButtonModel(d.DoorModel)
+	lower := button != 0 && d.Activation.Trigger.Model == button
 	switch {
 	case ware2ExitStairsTask(s, d), d.DoorModel == 60 && d.Activation.Trigger.Model == 56, lower:
 	default:
@@ -263,18 +443,18 @@ func (p *Planner) ware2ConsoleCombatMove(s quake.Snapshot, cmd quake.UserCmd) (q
 	return cmd, false
 }
 
-// Combat can return the player to the raised power lift after the ride
-// has completed. Its center has no outgoing walking reach at this height.
+// Combat can carry the player onto the raised power lift while navigation
+// still expects to board below. The upper deck has no outgoing walking reach.
 func (p *Planner) ware2LeaveUpperPowerLift(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
 	g := p.World.Geometry
 	if s.Map != "ware2" || p.campaignDestination != "jail1" || !p.ware2Power.powered ||
 		p.World.Goal != "reach_level_exit" || !s.OnGround || s.Health <= 0 ||
 		p.jump != nil || p.Nav == nil || !g.MovementComplete() ||
-		x < 78 || x > 178 || y < -1058 || y > -956 || math.Abs(z-216.125) > 2 {
+		x < 78 || x > 178 || y < -1080 || y > -956 || math.Abs(z-216.125) > 2 {
 		return cmd, false
 	}
-	if ride := p.elevator; ride != nil && (ride.model != 93 || ride.stage != "ride" && ride.stage != "exit") {
+	if ride := p.elevator; ride != nil && ride.model != 93 {
 		return cmd, false
 	}
 	for _, mover := range s.Movers {
@@ -283,7 +463,7 @@ func (p *Planner) ware2LeaveUpperPowerLift(s quake.Snapshot, cmd quake.UserCmd) 
 		}
 		const speed = 140.0
 		at := s.Self
-		for range 8 {
+		for range 10 {
 			next, ok := p.bunk1SupportedRouteStep(at, quake.Vec3{0, speed, -80}, s.Movers, s.CollisionBodies)
 			if !ok || next[1] < at[1]+4 || math.Abs(next[2]-z) > 4 {
 				break
@@ -311,8 +491,23 @@ func (p *Planner) ware2LeaveUpperPowerLift(s quake.Snapshot, cmd quake.UserCmd) 
 func (p *Planner) ware2PowerConsoleMove(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
 	if s.Map != "ware2" || p.campaignDestination != "jail1" || p.World.Campaign == nil ||
 		p.World.Goal != "reach_level_exit" || p.World.Navigation != "ready" || !s.OnGround ||
-		p.jump != nil || p.elevator != nil || s.Health < 32 || !p.World.Geometry.MovementComplete() ||
-		math.Abs(s.Self[2]-p.goalPoint[2]) > 1 {
+		p.jump != nil || p.elevator != nil || s.Health < 32 || !p.World.Geometry.MovementComplete() {
+		return cmd, false
+	}
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if p.World.Campaign.State == "unlock_ware2_cargo_doors" &&
+		x >= 602 && x <= 639 && y >= 400 && y <= 505 && math.Abs(z+471.875) < 2 {
+		// The cargo aisle turns at the end of the wall. The AAS waypoint
+		// lies just east of the wall and a straight approach clips it.
+		target := quake.Vec3{x, 487, z}
+		if y >= 477 {
+			target = quake.Vec3{651, max(y, 487), -487.875}
+		}
+		if move, ok := p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, "ware2_cargo_aisle_corner", 125); ok {
+			return move, true
+		}
+	}
+	if math.Abs(z-p.goalPoint[2]) > 1 {
 		return cmd, false
 	}
 	source, near, far, speed := "ware2_detention_console_combat", 8.0, 120.0, 270.0
@@ -346,8 +541,24 @@ func (p *Planner) ware2PowerConsoleMove(s quake.Snapshot, cmd quake.UserCmd) (qu
 
 func (p *Planner) ware2LowerWestCombatMove(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
-	if p.campaignDestination != "jail1" || p.World.Campaign == nil || p.World.Campaign.State != "approach_exit" ||
-		x < 2112 || x > 2244 || y < -64 || y > 235 || math.Abs(z+231.875) > 2 || !ware2NorthLowerDoorOpen(s) {
+	if s.Map != "ware2" || p.campaignDestination != "jail1" || p.World.Campaign == nil ||
+		p.World.Campaign.State != "approach_exit" || math.Abs(z+231.875) > 2 || !ware2NorthLowerDoorOpen(s) {
+		return cmd, false
+	}
+	if x >= 1860 && x <= 2244 && y >= 224 && y <= 306 && p.World.Goal == "reach_level_exit" &&
+		s.OnGround && s.Health > 0 && p.jump == nil && p.elevator == nil {
+		for _, enemy := range s.Enemies {
+			if enemy.ClearShot != nil && *enemy.ClearShot && quake.Distance(s.Self, enemy.Origin) < 225 {
+				return cmd, false
+			}
+		}
+		// Finish the turn past the north door under distant fire. The
+		// policy still aims while navigation crosses the open corridor.
+		if move, ok := p.campaignFollowWalkingReaches(s, cmd, "ware2_lower_north_corridor", 185, 150); ok {
+			return move, true
+		}
+	}
+	if x < 2112 || x > 2244 || y < -64 || y > 235 {
 		return cmd, false
 	}
 	// Once the north door is raised, cross toward it while the policy
@@ -574,7 +785,39 @@ func (p *Planner) ware2CargoStairWalk(s quake.Snapshot, cmd quake.UserCmd) (quak
 	return move, true
 }
 
+func (p *Planner) ware2CargoLiftStairRejoin(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "ware2" || p.campaignDestination != "jail1" || p.Nav == nil ||
+		!s.OnGround || s.Health <= 0 || x < 480 || x > 625 || y < 350 || y > 490 || z < -490 || z > -424 {
+		return cmd, false
+	}
+	// Below the lift dock, the straight boarding vector runs into the
+	// wall. The AAS walking route climbs around its east end.
+	dock := quake.Vec3{412, 576, -407.875}
+	route, ok := p.Nav.Route(s.Self, dock)
+	if !ok {
+		return cmd, false
+	}
+	for _, step := range route {
+		if step.Kind != 2 {
+			return cmd, false
+		}
+		if quake.Horizontal(s.Self, step.Position) < 8 {
+			continue
+		}
+		move, active := p.bunk1SupportedCombatMoveAtSpeed(s, cmd, step.Position, "ware2_cargo_lift_stairs", 155)
+		if active {
+			p.World.Elevator = "cargo_lift_stair_rejoin"
+		}
+		return move, active
+	}
+	return cmd, false
+}
+
 func (p *Planner) ware2SouthRampMove(s quake.Snapshot, cmd quake.UserCmd, keepAim bool) (quake.UserCmd, bool) {
+	if move, ok := p.ware2ConveyorBankMove(s, cmd); ok {
+		return move, true
+	}
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
 	upperTurn := x >= 1256 && x < 1414 && y >= -580 && y <= -420 && math.Abs(z-152.125) < 2
 	if s.Map != "ware2" || p.campaignDestination != "jail1" || p.World.Goal != "reach_level_exit" ||

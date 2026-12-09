@@ -33,6 +33,13 @@ func (p *Planner) jail3GalleryCorner(s quake.Snapshot, cmd quake.UserCmd) (quake
 		// following the sloped corridor toward the lower gallery.
 		dy, speed = -1, 110
 		dx = max(-1, min(1, (-945-x)/25))
+	case p.campaignDestination == "jail5" && x >= -1215 && x <= -1195 &&
+		y >= -1098 && y <= -1036 && z >= 827 && z <= 838 &&
+		len(p.World.Route) > 0 && p.World.Route[0].Kind == 2 &&
+		(p.World.Route[0].ToArea == 4542 || p.World.Route[0].ToArea == 4594):
+		// The horizontal hull sweep meets the slope at this seam.
+		// Take a supported uphill step toward the next walking reach.
+		dy, speed = -1, 100
 	case gallery && x >= -910 && x <= -853 && y >= -950 && y <= -900 && z >= 902 && z <= 914:
 		dx, dy, speed = 1, 1, 105
 	case gallery && x >= -804 && x <= -753 && y >= -943 && y <= -930 && z >= 904 && z <= 914:
@@ -153,9 +160,85 @@ func (p *Planner) jail3SupportedStairStep(s quake.Snapshot, cmd quake.UserCmd, t
 	return move, true
 }
 
+func (p *Planner) jail3KeyTreadCorner(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	d := p.World.Campaign
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "jail3" || d == nil || d.State != "collect_jail3_red_key" ||
+		p.World.Goal != "reach_level_exit" || !s.OnGround || s.Health <= 0 ||
+		p.jump != nil || p.elevator != nil || !p.World.Geometry.MovementComplete() ||
+		x < -422 || x > -340 || y < -662 || y > -599 || math.Abs(z-760.125) > 2 {
+		return cmd, false
+	}
+	for _, enemy := range s.Enemies {
+		if enemy.ClearShot != nil && *enemy.ClearShot && quake.Distance(s.Self, enemy.Origin) < 225 {
+			return cmd, false
+		}
+	}
+	var target quake.Vec3
+	switch {
+	case x > -378 && y > -643:
+		target = quake.Vec3{x, -655, z}
+	case y <= -643:
+		target = quake.Vec3{-436, y, z}
+	default:
+		return cmd, false
+	}
+	// The long reach cuts the wall from the east recess. Clear the
+	// opening to the south before moving west across the corridor.
+	return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, "jail3_key_tread_corner", 145)
+}
+
+func (p *Planner) jail3KeyTreadCombatStep(s quake.Snapshot, cmd quake.UserCmd) quake.UserCmd {
+	d := p.World.Campaign
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "jail3" || d == nil || d.State != "collect_jail3_red_key" ||
+		p.World.Goal != "reach_level_exit" || !s.OnGround || s.Health <= 0 ||
+		p.jump != nil || p.elevator != nil || !p.World.Geometry.MovementComplete() ||
+		x < -605 || x > -340 || y < -705 || y > -510 || z < 758 || z > 779 {
+		return cmd
+	}
+	for _, enemy := range s.Enemies {
+		if enemy.ClearShot != nil && *enemy.ClearShot && quake.Distance(s.Self, enemy.Origin) < 225 {
+			return cmd
+		}
+	}
+	// The distant upper-room gunners can keep combat active beyond the
+	// whole tread. Follow supported reaches while keeping the policy aim.
+	if move, ok := p.campaignFollowWalkingReaches(s, cmd, "jail3_key_tread_combat_step", 155, 140); ok {
+		return move
+	}
+	return p.checkedBlockedCombatRouteStep(s, cmd, "jail3_key_tread_combat_step")
+}
+
+func (p *Planner) guardJail3RedKeyShelf(s quake.Snapshot, cmd quake.UserCmd) quake.UserCmd {
+	d := p.World.Campaign
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "jail3" || d == nil || d.State != "collect_jail3_red_key" ||
+		p.World.Goal != "reach_level_exit" || !s.OnGround || s.Health <= 0 ||
+		p.jump != nil || !p.World.Geometry.MovementComplete() ||
+		x < -350 || x > -198 || y < -443 || y > -216 || math.Abs(z-840.125) > 2 {
+		return cmd
+	}
+	// Reserve room for deceleration before a sideways retreat reaches
+	// the drop to the lower prison floor.
+	cmd.Up = min(cmd.Up, 0)
+	return p.checkedCombatLedgeMove(s, cmd, true, "jail3_red_key_shelf_brake")
+}
+
 func (p *Planner) guardJail3ReturnExit(s quake.Snapshot, cmd quake.UserCmd) quake.UserCmd {
 	g := p.World.Geometry
 	collectingRedKey := p.World.Campaign != nil && p.World.Campaign.State == "collect_jail3_red_key"
+	departingEntry := collectingRedKey || p.campaignDestination != "" && p.campaignDestination != "jail2"
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map == "jail3" && departingEntry && p.Nav != nil && g.HasCollision() && s.OnGround && s.Health > 0 &&
+		x >= -783 && x <= -769 && y >= -1744 && y <= -1620 && math.Abs(z-840.125) <= 1 &&
+		p.Nav.ExactAreaFor(s.Self) <= 0 {
+		// Combat can push the crouched player beyond the standing nav area
+		// along the wall. Move west before turning into the gallery.
+		if move, ok := p.crouchedCampaignRouteRejoin(s, cmd, quake.Vec3{-803, y, z}, "jail3_entry_crouch_rejoin"); ok {
+			return move
+		}
+	}
 	if s.Map != "jail3" || !p.campaignActive(s) || p.campaignDestination == "" ||
 		(p.campaignDestination == "jail2" && !collectingRedKey) ||
 		p.campaignUnitTrip != nil || g == nil || !s.OnGround || s.Health <= 0 ||

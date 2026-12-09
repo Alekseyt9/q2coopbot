@@ -136,6 +136,121 @@ func TestJail3SecurityExitRoutesFromJail2Arrival(t *testing.T) {
 	}
 }
 
+func TestJail3RedKeyRouteLeavesCrouchedEntryWall(t *testing.T) {
+	const assets = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(assets + "/maps/jail3.aas"); os.IsNotExist(err) {
+		t.Skip("requires jail3 BSP/AAS")
+	}
+	g, err := quake.LoadMap(assets, "jail3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nav, err := quake.LoadAAS(assets + "/maps/jail3.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "jail3", Self: quake.Vec3{-775.125, -1709.625, 840.125}, OnGround: true, Ducked: true, Health: 54}
+	p := Planner{Campaign: true, Nav: nav, routeKnown: true, goalPoint: quake.Vec3{-384, 240, 852.125},
+		World: World{Geometry: &g, Goal: "reach_level_exit", Campaign: &CampaignDecision{State: "collect_jail3_red_key"}}}
+	cmd := quake.UserCmd{Msec: 100, Yaw: -12378, Pitch: -3275, Buttons: 1}
+	move := p.guardJail3ReturnExit(s, cmd)
+	step := predictCombatGroundStep(s, move)
+	if step == nil || step.Displacement[0] >= 0 || move.Up >= 0 || move.Yaw != cmd.Yaw || move.Buttons != cmd.Buttons || p.routeKnown {
+		t.Fatalf("expected to move west while crouched and firing, got %+v and %+v", move, step)
+	}
+	s.Self[1] = -1634.125
+	p.campaignDestination = "security"
+	p.World.Campaign.State = "approach_exit"
+	move = p.guardJail3ReturnExit(s, cmd)
+	step = predictCombatGroundStep(s, move)
+	if step == nil || step.Displacement[0] >= 0 || move.Up >= 0 || move.Buttons != cmd.Buttons {
+		t.Fatalf("expected the wider entry rejoin to support an onward campaign leg, got %+v", move)
+	}
+	p.campaignDestination = "jail2"
+	if got := p.guardJail3ReturnExit(s, cmd); got != cmd {
+		t.Fatalf("expected the intentional return leg to retain its command, got %+v", got)
+	}
+}
+
+func TestJail3Jail5RouteStepsOverWestRampSeam(t *testing.T) {
+	g, err := quake.LoadMap("../../workspace/runtime/q2go/baseq2", "jail3")
+	if err != nil {
+		t.Skipf("requires jail3 BSP: %v", err)
+	}
+	p := Planner{Campaign: true, campaignDestination: "jail5", World: World{Geometry: &g, Goal: "reach_level_exit",
+		Route: []quake.Waypoint{{Kind: 2, Position: quake.Vec3{-1205.355, -1044.993, 829.217}, ToArea: 4542}}}}
+	s := quake.Snapshot{Map: "jail3", Self: quake.Vec3{-1205.125, -1042.5, 829.125}, Health: 100, OnGround: true}
+	cmd := quake.UserCmd{Msec: 100}
+	move, ok := p.jail3GalleryCorner(s, cmd)
+	step := predictCombatGroundStep(s, move)
+	if !ok || step == nil || step.Displacement[1] >= 0 {
+		t.Fatalf("want a supported uphill step along the route, got %+v (%t)", move, ok)
+	}
+}
+
+func TestJail3KeyTreadCornerAlignsBeforeTurningWest(t *testing.T) {
+	g, err := quake.LoadMap("../../workspace/runtime/q2go/baseq2", "jail3")
+	if err != nil {
+		t.Skipf("requires jail3 BSP: %v", err)
+	}
+	p := Planner{World: World{Geometry: &g, Goal: "reach_level_exit",
+		Campaign: &CampaignDecision{State: "collect_jail3_red_key"}}}
+	s := quake.Snapshot{Map: "jail3", Self: quake.Vec3{-361.75, -614.25, 760.125}, Health: 88, OnGround: true}
+	cmd := quake.UserCmd{Yaw: 16384, Pitch: -2000, Buttons: 1, Msec: 100}
+	move, ok := p.jail3KeyTreadCorner(s, cmd)
+	step := predictCombatGroundStep(s, move)
+	if !ok || step == nil || step.Displacement[1] >= 0 || move.Buttons != cmd.Buttons || move.Yaw != cmd.Yaw {
+		t.Fatalf("want to align south without changing the shot, got %+v", move)
+	}
+	s.Self[1] = -650
+	move, ok = p.jail3KeyTreadCorner(s, cmd)
+	step = predictCombatGroundStep(s, move)
+	if !ok || step == nil || step.Displacement[0] >= 0 || move.Buttons != cmd.Buttons {
+		t.Fatalf("want to cross the opening to the west, got %+v", move)
+	}
+}
+
+func TestJail3KeyTreadUsesRouteWhenDistantFirePinsTheBot(t *testing.T) {
+	g, err := quake.LoadMap("../../workspace/runtime/q2go/baseq2", "jail3")
+	if err != nil {
+		t.Skipf("requires jail3 BSP: %v", err)
+	}
+	visible := true
+	s := quake.Snapshot{Map: "jail3", Self: quake.Vec3{-544.875, -695.875, 776.125}, Health: 73, OnGround: true,
+		Enemies: []quake.Object{{Class: "monster_gunner", Origin: quake.Vec3{-434.125, -102.125, 1016}, ClearShot: &visible}}}
+	p := Planner{World: World{Geometry: &g, Goal: "reach_level_exit",
+		Campaign: &CampaignDecision{State: "collect_jail3_red_key"},
+		Route:    []quake.Waypoint{{Kind: 2, Position: quake.Vec3{-576, -692.9, 776}}}}}
+	cmd := quake.UserCmd{Yaw: 16384, Pitch: -2000, Forward: -190, Buttons: 1, Msec: 100}
+	move := p.jail3KeyTreadCombatStep(s, cmd)
+	step := predictCombatGroundStep(s, move)
+	if step == nil || step.Displacement[0] >= 0 || move.Yaw != cmd.Yaw || move.Pitch != cmd.Pitch || move.Buttons != cmd.Buttons ||
+		p.World.Command.MoveSource != "jail3_key_tread_combat_step" {
+		t.Fatalf("want a checked west step with the shot intact, got %+v and %q", move, p.World.Command.MoveSource)
+	}
+	s.Enemies[0].Origin = quake.Vec3{-545, -620, 776}
+	if got := p.jail3KeyTreadCombatStep(s, cmd); got != cmd {
+		t.Fatalf("do not override movement with a near threat, got %+v", got)
+	}
+}
+
+func TestJail3RedKeyShelfReservesRoomToBrake(t *testing.T) {
+	g, err := quake.LoadMap("../../workspace/runtime/q2go/baseq2", "jail3")
+	if err != nil {
+		t.Skipf("requires jail3 BSP: %v", err)
+	}
+	p := Planner{World: World{Geometry: &g, Goal: "reach_level_exit",
+		Campaign: &CampaignDecision{State: "collect_jail3_red_key"}}}
+	s := quake.Snapshot{Map: "jail3", Self: quake.Vec3{-315.875, -430.5, 840.125}, Health: 100,
+		OnGround: true, SelfVelocity: quake.Vec3{8, -7.375, 0}, DeltaAngles: [3]int16{0, 19251, 0}}
+	cmd := quake.UserCmd{Pitch: -6006, Yaw: -3665, Side: -256, Buttons: 1, Msec: 100}
+	move := p.guardJail3RedKeyShelf(s, cmd)
+	if move == cmd || move.Yaw != cmd.Yaw || move.Pitch != cmd.Pitch || move.Buttons != cmd.Buttons ||
+		p.World.Command.MoveSource != "jail3_red_key_shelf_brake" {
+		t.Fatalf("want to brake at the shelf while firing, got %+v and %q", move, p.World.Command.MoveSource)
+	}
+}
+
 func TestJail3ReturnGuardKeepsAimAndAttack(t *testing.T) {
 	root := os.Getenv("Q2_SEARCH_SCAN_ROOT")
 	if root == "" {

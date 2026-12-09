@@ -312,11 +312,19 @@ func (p *Planner) bunk1WarehouseLandingBrake(s quake.Snapshot, cmd quake.UserCmd
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
 	g := p.World.Geometry
 	if s.Map != "bunk1" || !p.bunk1Warehouse.liftExited || g == nil ||
-		x < -1120 || x > -847 || y < 1620 || y > 1810 || math.Abs(z-920.125) > 2 {
+		x < -1120 || x > -800 || y < 1620 || y > 1810 || math.Abs(z-920.125) > 2 {
 		return cmd
 	}
 	ground := cmd
 	ground.Up = 0
+	if x > -847 && y >= 1680 && y <= 1790 && s.OnGround && p.jump == nil {
+		// Move off the east lip before another hit can knock the bot
+		// into the shaft. Keep the shot while stepping toward the gallery.
+		target := quake.Vec3{-880, y, z}
+		if move, ok := p.bunk1SupportedCombatMoveAtSpeed(s, ground, target, "bunk1_warehouse_landing_rejoin", 160); ok {
+			return move
+		}
+	}
 	step := diagnoseGroundStep(s, ground, g)
 	if step == nil || step.CommandThenStopPath != "uneven_or_missing_support" {
 		return cmd

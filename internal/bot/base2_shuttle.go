@@ -7,6 +7,8 @@ import (
 	"q2coopbot/internal/quake"
 )
 
+var base2WestJumpLanding = quake.Vec3{391, 245, 20.125}
+
 func removeBase2UnsupportedLedgeReaches(nav *quake.Navigator, g *quake.MapInfo) {
 	if !g.MovementComplete() || len(nav.Edges) <= 1278 {
 		return
@@ -94,7 +96,7 @@ func (p *Planner) base2ShuttleStep(s quake.Snapshot, cmd quake.UserCmd) (quake.U
 	anchor := quake.Vec3{596, -1888, 24.125}
 	switch d.State {
 	case "release_base2_shuttle_doors":
-		if p.planBase2ShuttleLowerLedgeDrop(s) {
+		if p.planBase2ShuttleWestLedgeJump(s) || p.planBase2ShuttleLowerLedgeDrop(s) {
 			return p.jumpCommand(cmd)
 		}
 		if move, ok := p.leaveBase2ShuttleLedge(s, cmd); ok {
@@ -161,6 +163,78 @@ func (p *Planner) base2ShuttleStep(s quake.Snapshot, cmd quake.UserCmd) (quake.U
 	return cmd, false
 }
 
+func (p *Planner) planBase2ShuttleWestLedgeJump(s quake.Snapshot) bool {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	route, g := p.World.Route, p.World.Geometry
+	if p.World.Goal != "reach_level_exit" || s.Health <= 0 || !s.OnGround || s.Ducked || p.jump != nil ||
+		p.elevator != nil || p.Nav == nil || !g.MovementComplete() ||
+		x < 443 || x > 482 || y < 344 || y > 388 || math.Abs(z-20.125) > 1 ||
+		len(route) == 0 || route[0].Kind != 5 || route[0].ToArea != 1293 {
+		return false
+	}
+	launch := quake.Vec3{461, 351, 20.125}
+	runup := quake.Vec3{476, 373, 20.125}
+	landing := base2WestJumpLanding
+	// The native floor is narrower than the AAS departure. Check both the
+	// retreat and the run-up before jumping to the center of the far ledge.
+	for _, from := range []quake.Vec3{s.Self, launch} {
+		path := g.TracePlayerWithEntities(from, runup, false, s.Movers, s.CollisionBodies)
+		if !path.Valid || path.StartSolid || path.Fraction < 1 || g.LaserMoveHazard(from, runup) {
+			return false
+		}
+		for i := range 7 {
+			u := float64(i) / 6
+			at := quake.Vec3{from[0] + (runup[0]-from[0])*u, from[1] + (runup[1]-from[1])*u, launch[2]}
+			below := quake.Vec3{at[0], at[1], at[2] - 2}
+			floor := g.TracePlayerWithEntities(at, below, false, s.Movers, s.CollisionBodies)
+			if !floor.Valid || floor.StartSolid || floor.Fraction >= 1 || floor.Normal[2] < .7 || g.PlayerTouchesHazard(at) {
+				return false
+			}
+		}
+	}
+	below := quake.Vec3{landing[0], landing[1], landing[2] - 2}
+	floor := g.TracePlayerWithEntities(landing, below, false, s.Movers, s.CollisionBodies)
+	if !floor.Valid || floor.StartSolid || floor.Fraction >= 1 || floor.Normal[2] < .7 ||
+		p.Nav.ExactAreaFor(landing) != 1293 || g.PlayerTouchesHazard(landing) ||
+		!campaignJumpArcClear(g, s, launch, landing, 260) {
+		return false
+	}
+	p.jump = &jumpFlight{from: launch, runup: runup, landing: landing, frame: s.Frame,
+		speed: 220, takeoffRadius: 4, retreatSpeed: 85, motionMsec: 25, preciseTakeoff: true, steerVelocity: true}
+	return true
+}
+
+func (p *Planner) base2LeaveWestJumpLedge(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	route := p.World.Route
+	landedJump := p.jump != nil && p.jump.airborne && p.jump.landing == base2WestJumpLanding
+	if s.Map != "base2" || (p.campaignDestination != "base3" && p.campaignDestination != "bunk1") ||
+		p.World.Goal != "reach_level_exit" || !s.OnGround || s.Health <= 0 ||
+		p.jump != nil && !landedJump || p.elevator != nil || !p.World.Geometry.MovementComplete() ||
+		x < 366 || x > 422 || y < 208 || y > 267 || math.Abs(z-20.125) > 1 ||
+		len(route) == 0 || route[0].Kind != 2 || route[0].ToArea != 1230 {
+		return cmd, false
+	}
+	// Continue along the supported side of the landing. The next AAS
+	// point lies inside the four-unit riser, so aim past it and step up.
+	target := quake.Vec3{404, 197, 24.125}
+	if y > 244 && x < 385 {
+		target = quake.Vec3{390, 239, z}
+	}
+	move := worldMove(cmd, s, target[0]-x, target[1]-y, 135, true)
+	move.Up = 0
+	probe := move
+	probe.Msec = max(100, move.Msec)
+	if !p.ware1GroundMoveClear(s, probe, s.Movers) && !p.ware1StepUpClear(s, probe) {
+		return cmd, false
+	}
+	if landedJump {
+		p.jump = nil
+	}
+	p.World.Command.MoveSource = "base2_west_jump_ledge_exit"
+	return move, true
+}
+
 // Drop north from the isolated shelf to the connected lower corridor.
 func (p *Planner) planBase2ShuttleLowerLedgeDrop(s quake.Snapshot) bool {
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
@@ -176,8 +250,8 @@ func (p *Planner) planBase2ShuttleLowerLedgeDrop(s quake.Snapshot) bool {
 	})
 }
 
-// Combat can push the player onto the 16-unit lip under a low ceiling.
-// Crouch west onto the connected hallway floor before resuming the route.
+// Combat can push the player onto the lip under a low ceiling.
+// Crouch west to the connected part of the floor before resuming the route.
 func (p *Planner) leaveBase2ShuttleLedge(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
 	if p.World.Goal != "reach_level_exit" || !s.Ducked || s.Health <= 0 || p.Nav == nil ||
 		math.Abs(s.Self[2]-24.125) > 1 || s.Self[0] < 284 || s.Self[0] > 296 ||
@@ -188,15 +262,26 @@ func (p *Planner) leaveBase2ShuttleLedge(s quake.Snapshot, cmd quake.UserCmd) (q
 	if area != 2124 && area != 2561 {
 		return cmd, false
 	}
-	landing := quake.Vec3{s.Self[0] - 12, s.Self[1], 8.125}
-	if _, ok := p.campaignDependencyNavigator(s).Route(landing, quake.Vec3{596, -1888, 24.125}); !ok {
+	movers := p.campaignDoorMovers(s)
+	nav := p.campaignDependencyNavigator(s)
+	target := quake.Vec3{596, -1888, 24.125}
+	landing := quake.Vec3{s.Self[0] - 12, s.Self[1], s.Self[2]}
+	below := landing
+	below[2] -= 18
+	floor := p.World.Geometry.TracePlayerWithMovers(landing, below, true, movers)
+	if !floor.Valid || floor.StartSolid || floor.Fraction >= 1 || floor.Normal[2] < .7 ||
+		p.World.Geometry.PlayerTouchesHazard(floor.End) {
+		return cmd, false
+	}
+	landing[2] = floor.End[2] + .125
+	if _, ok := nav.Route(landing, target); !ok {
 		return cmd, false
 	}
 	move := worldMove(cmd, s, -1, 0, 100, cmd.Buttons&1 != 0)
 	move.Up = -200
 	probe := move
 	probe.Msec = max(100, move.Msec)
-	if !p.ware1GroundMoveClear(s, probe, p.campaignDoorMovers(s)) {
+	if !p.ware1GroundMoveClear(s, probe, movers) {
 		return cmd, false
 	}
 	p.routeKnown = false

@@ -89,6 +89,21 @@ func (p *Planner) jail2YellowLaserGoal(s quake.Snapshot) (quake.Vec3, string, bo
 	return quake.Vec3{}, "", false
 }
 
+func (p *Planner) jail2RedReturnCorner(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	d := p.World.Campaign
+	if s.Map != "jail2" || d == nil || d.State != "unlock_jail2_red_door" ||
+		p.World.Goal != "reach_level_exit" || p.Nav == nil || !p.World.Geometry.MovementComplete() ||
+		p.jump != nil || p.elevator != nil || !s.OnGround || s.Health <= 0 ||
+		x < -1320 || x > -1307 || y < 265 || y >= 300 || math.Abs(z-24.125) > 2 {
+		return cmd, false
+	}
+	// The crouch reach on the west wall points east through the
+	// brush. The parallel corridor is reachable through the north opening.
+	to := quake.Vec3{x, 320, z}
+	return p.crouchedCampaignRouteRejoin(s, cmd, to, "jail2_red_return_corner")
+}
+
 func (p *Planner) jail2BlueKeyRamp(s quake.Snapshot, cmd quake.UserCmd, keepAim bool) (quake.UserCmd, bool) {
 	d := p.World.Campaign
 	if s.Map != "jail2" || s.Teammate != nil || d == nil || p.World.Geometry == nil ||
@@ -116,6 +131,10 @@ func (p *Planner) jail2BlueKeyRamp(s quake.Snapshot, cmd quake.UserCmd, keepAim 
 		dx, dy = 1, 1
 	case keepAim:
 		return cmd, false
+	case d.State == "collect_jail2_blue_key" && x >= -146 && x <= -120 && y >= -522 && y <= -500 &&
+		math.Abs(z+7.875) <= 1 && len(p.World.Route) > 0 && p.World.Route[0].ToArea == 1402:
+		// Continue down the first tread before looking for a larger drop.
+		dx = -1
 	case x >= -102 && x <= -50 && y >= -630 && y <= -585 && z >= -349 && z <= -326:
 		dx, dy = -1, -.25
 	case d.State == "collect_jail2_blue_key" && x >= -245 && x <= -184 &&
@@ -234,6 +253,11 @@ func (p *Planner) jail2CrossOpeningBlueGate(s quake.Snapshot, cmd quake.UserCmd)
 	// The open sides of the landing drop into the lower prison. Stay
 	// within the middle of the opening while the leaves are sliding away.
 	target := quake.Vec3{max(-24, min(x, 24)), -244, z}
+	if math.Abs(x) <= 24 && y >= -260 {
+		// Put the target beyond the handoff so the supported move does
+		// not stop within its arrival tolerance just before y = -244.
+		target[1] = -228
+	}
 	path := g.TracePlayerWithEntities(s.Self, target, false, s.Movers, s.CollisionBodies)
 	if !path.Valid || path.StartSolid || path.Fraction < 1 {
 		target[1] = min(-300, y)

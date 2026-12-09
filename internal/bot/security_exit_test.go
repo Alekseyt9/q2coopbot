@@ -151,6 +151,98 @@ func TestSecurityLiftWaitsForUpperCorridor(t *testing.T) {
 	}
 }
 
+func TestSecurityGridLiftRidesToSouthLanding(t *testing.T) {
+	g, err := quake.LoadMap("../../workspace/runtime/q2go/baseq2", "security")
+	if err != nil {
+		t.Skipf("requires security BSP: %v", err)
+	}
+	board := quake.Waypoint{Position: quake.Vec3{266.6566, 2549.3433, -167}, Model: 29, Rise: 154, ToArea: 787}
+	ride := &elevatorRide{model: 29, toArea: 787, gate: board.Position,
+		exit: quake.Vec3{118, 2550, -9}, stage: "ride"}
+	s := quake.Snapshot{Map: "security", Self: quake.Vec3{188.75, 2627.75, -111.875}, Health: 98, OnGround: true,
+		Movers: []quake.Mover{{Model: 29, Origin: quake.Vec3{0, 0, -104}}}}
+	p := Planner{elevator: ride, goalPoint: securityGridButtonStand, World: World{Geometry: &g, Snapshot: s}}
+	cmd := quake.UserCmd{Msec: 100}
+	if move := p.elevatorCommand(cmd, board); ride.stage != "ride" || move.Forward != 0 || move.Side != 0 || move.Up >= 0 {
+		t.Fatalf("left the rising lift before the south landing: %+v, stage=%s", move, ride.stage)
+	}
+	s.Self[2] = -7.875
+	s.Movers[0].Origin[2] = 0
+	p.World.Snapshot = s
+	if p.elevatorCommand(cmd, board); ride.stage != "exit" {
+		t.Fatalf("did not start exiting at the upper stop, stage=%s", ride.stage)
+	}
+}
+
+func TestSecurityClosedHatchReacquiresSupertankFromWest(t *testing.T) {
+	g, err := quake.LoadMap("../../workspace/runtime/q2go/baseq2", "security")
+	if err != nil {
+		t.Skipf("requires security BSP: %v", err)
+	}
+	visible := false
+	s := quake.Snapshot{Map: "security", Self: quake.Vec3{176.75, 1327.875, 408.125}, OnGround: true, Health: 100,
+		Movers: []quake.Mover{{ID: 19, Model: 1, Solid: 31, SolidKnown: true}},
+		Enemies: []quake.Object{{ModelPath: "models/monsters/boss1/tris.md2", Origin: quake.Vec3{473.5, 834.75, 384},
+			ClearShot: &visible}}}
+	p := Planner{Campaign: true, campaignDestination: "mintro", World: World{Geometry: &g, Goal: "reach_level_exit"}}
+	cmd := quake.UserCmd{Msec: 100, Yaw: -22000, Pitch: 150, Buttons: 1}
+	move, ok := p.securityReacquireSupertank(s, cmd)
+	step := predictCombatGroundStep(s, move)
+	if !ok || step == nil || step.Displacement[0] >= 0 || p.World.Command.MoveSource != "security_reacquire_supertank" ||
+		move.Pitch != cmd.Pitch || move.Yaw != cmd.Yaw || move.Buttons != cmd.Buttons {
+		t.Fatalf("want a westward step around the closed hatch, got %+v (%t)", move, ok)
+	}
+	visible = true
+	if _, ok := p.securityReacquireSupertank(s, cmd); ok {
+		t.Fatal("visible Supertank should be handled by combat")
+	}
+}
+
+func TestSecurityGridUsesButtonBeforeFiringAtCore(t *testing.T) {
+	g, err := quake.LoadMap("../../workspace/runtime/q2go/baseq2", "security")
+	if err != nil {
+		t.Skipf("requires security BSP: %v", err)
+	}
+	s := quake.Snapshot{Map: "security", Self: securityGridButtonStand, Health: 100, OnGround: true, Weapon: "Blaster",
+		Movers: []quake.Mover{{ID: 21, Model: 21, Solid: 31, SolidKnown: true},
+			{ID: 22, Model: 22, Solid: 31, SolidKnown: true}, {ID: 28, Model: 28, Solid: 31, SolidKnown: true}}}
+	p := Planner{World: World{Geometry: &g, Goal: "reach_level_exit", Campaign: &CampaignDecision{State: securityGridGoalState}}}
+	cmd := quake.UserCmd{Msec: 100, Buttons: 1}
+	move, ok := p.securityGridCommand(s, cmd)
+	if !ok || move.Forward <= 0 || move.Buttons != 0 || p.World.Command.MoveSource != "security_grid_button" {
+		t.Fatalf("want to press the button first, got %+v (%t)", move, ok)
+	}
+	s.Movers[2].Origin[2] = 128
+	s.Self[1] = 2188
+	move, ok = p.securityGridCommand(s, cmd)
+	if !ok || move.Forward != 0 || move.Buttons != 1 || p.World.Command.AimSource != "security_grid_core" {
+		t.Fatalf("want a stationary shot at the exposed core, got %+v (%t)", move, ok)
+	}
+}
+
+func TestSecurityUsesLadderOnlyAfterHatchOpens(t *testing.T) {
+	g, err := quake.LoadMap("../../workspace/runtime/q2go/baseq2", "security")
+	if err != nil {
+		t.Skipf("requires security BSP: %v", err)
+	}
+	s := quake.Snapshot{Map: "security", Self: quake.Vec3{176.75, 1327.875, 408.125}, OnGround: true, Health: 100,
+		Movers: []quake.Mover{{ID: 19, Model: 1, Solid: 31, SolidKnown: true}}}
+	p := Planner{Campaign: true, campaignDestination: "mintro", World: World{Geometry: &g, Goal: "reach_level_exit"}}
+	cmd := quake.UserCmd{Msec: 100, Buttons: 1}
+	if _, ok := p.securityDescendHatchLadder(s, cmd); ok {
+		t.Fatal("the closed lid must block the ladder")
+	}
+	s.Movers = nil
+	move, ok := p.securityDescendHatchLadder(s, cmd)
+	if !ok || move.Forward <= 0 || move.Pitch <= 0 || move.Yaw != -16384 || move.Buttons != 0 {
+		t.Fatalf("want to face the exposed ladder and press forward while looking down, got %+v (%t)", move, ok)
+	}
+	s.Self[2] = -167.875
+	if _, ok := p.securityDescendHatchLadder(s, cmd); ok {
+		t.Fatal("the ladder must release movement on the bottom floor")
+	}
+}
+
 func TestSecurityUpperCorridorKeepsCombatAim(t *testing.T) {
 	root := os.Getenv("Q2_SEARCH_SCAN_ROOT")
 	if root == "" {

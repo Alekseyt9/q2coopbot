@@ -25,6 +25,111 @@ func (p *Planner) mintroSouthCorridorMove(s quake.Snapshot, cmd quake.UserCmd) (
 	return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, "mintro_south_corridor", 110)
 }
 
+func (p *Planner) mintroSouthLedgeDescent(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	d := p.World.Campaign
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "mintro" || d == nil || d.State != "approach_mintro_stairs" ||
+		p.World.Goal != "reach_level_exit" || p.World.Geometry == nil || !s.OnGround ||
+		s.Health <= 0 || p.jump != nil || campaignConfirmedThreat(s) ||
+		x < -744 || x > -648 || y < -2290 || y > -2178 || z < 647 || z > 670 {
+		return cmd, false
+	}
+	// Follow the sloped wall, then turn west into the lower corridor.
+	target := quake.Vec3{-722, -2259, 648.125}
+	switch {
+	case x <= -716 && y < -2251:
+		target = quake.Vec3{-735, -2298, 648.125}
+		if x > -727 {
+			target[1] = y
+		}
+	case y > -2244 && x < -677:
+		target = quake.Vec3{-685, -2260, 652}
+	case x > -674:
+		target = quake.Vec3{-678, -2248, 654}
+	}
+	return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, "mintro_south_ledge_descent", 95)
+}
+
+func (p *Planner) mintroUpperGalleryDescent(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	d := p.World.Campaign
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "mintro" || d == nil || d.State != "approach_exit" ||
+		p.World.Goal != "reach_level_exit" || p.World.Geometry == nil || !s.OnGround ||
+		s.Health <= 0 || p.jump != nil || campaignConfirmedThreat(s) {
+		return cmd, false
+	}
+	const source = "mintro_upper_gallery_descent"
+	if x >= -1790 && x <= -1730 {
+		// Keep to the centre of each northbound flight until the floor levels out.
+		if y >= 415 && y <= 750 && z >= 630 && z < 800 {
+			return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, quake.Vec3{-1760, 770, 632.125}, source, 95)
+		}
+		if y >= 800 && y < 985 && z >= 552 && z <= 634 {
+			return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, quake.Vec3{-1760, 995, 552.125}, source, 95)
+		}
+	}
+	if x < -1860 || x > -1778 || y < 438 || y > 498 || z < 775 || z > 800 {
+		return cmd, false
+	}
+	// The AAS waypoint crosses the edge at an angle. Align with the supported tread first.
+	target := quake.Vec3{-1774, 464, 776.125}
+	if x < -1828 && math.Abs(y-464) > 5 {
+		target = quake.Vec3{-1836, 464, 792.125}
+	}
+	return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, source, 100)
+}
+
+func (p *Planner) mintroExitRamp(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	d := p.World.Campaign
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "mintro" || d == nil || d.State != "approach_exit" || d.Exit == nil || d.Exit.Model != 20 ||
+		p.World.Goal != "reach_level_exit" || p.World.Geometry == nil || !s.OnGround ||
+		s.Health <= 0 || p.jump != nil || campaignConfirmedThreat(s) ||
+		x < d.Exit.Min[0]-12 || x > -2510 || y < 1350 || y > 1417 || z < 471 || z > 512 {
+		return cmd, false
+	}
+	const source = "mintro_exit_ramp"
+	// Align on the ramp instead of walking into the lip of the AAS drop reach.
+	target := quake.Vec3{d.Exit.Center[0], 1392, 472.125}
+	if x > -2536 && y < 1388 {
+		target = quake.Vec3{-2529, 1392, 488.125}
+	}
+	if x > -2700 {
+		return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, source, 95)
+	}
+	// This trigger_multiple has angle 180 and only accepts a west-facing player.
+	cmd.Yaw = quake.YawTo(s.Self, quake.Vec3{x - 1, y, z}, s.DeltaAngles[1])
+	if x <= d.Exit.Max[0]+4 {
+		cmd.Forward, cmd.Side, cmd.Up = 0, 0, 0
+		p.World.Command = CommandDecision{MoveSource: source, AimSource: "route"}
+		return cmd, true
+	}
+	move, ok := p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, source, 95)
+	if ok {
+		p.World.Command.AimSource = "route"
+	}
+	return move, ok
+}
+
+func (p *Planner) mintroGalleryDoorCorner(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	d := p.World.Campaign
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "mintro" || d == nil || d.State != "approach_mintro_stairs" ||
+		p.World.Goal != "reach_level_exit" || p.World.Geometry == nil || p.jump != nil ||
+		!s.OnGround || s.Health <= 0 || campaignConfirmedThreat(s) ||
+		x < -1283 || x > -1250 || y < -1660 || y > -1536 || math.Abs(z-712.125) > 2 {
+		return cmd, false
+	}
+	for _, mover := range s.Movers {
+		if mover.Model == 6 && mover.SolidKnown && mover.Solid == 31 && mover.Origin == (quake.Vec3{}) {
+			// The closed brush protrudes into the route. Move west to clear it before continuing north.
+			target := quake.Vec3{-1287, math.Max(y, -1570), z}
+			return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, "mintro_gallery_door_corner", 100)
+		}
+	}
+	return cmd, false
+}
+
 func mintroStairsReady(s quake.Snapshot) bool {
 	var ready [4]bool
 	for _, mover := range s.Movers {

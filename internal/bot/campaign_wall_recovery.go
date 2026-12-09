@@ -2,6 +2,7 @@ package bot
 
 import (
 	"math"
+	"os"
 
 	"q2coopbot/internal/quake"
 )
@@ -135,6 +136,13 @@ func (p *Planner) crouchedWallRecoveryClear(s quake.Snapshot, from, to quake.Vec
 func (c *Client) recoverBase2ShuttleWall(cmd quake.UserCmd) quake.UserCmd {
 	p := c.planner
 	if p.World.Snapshot.Map != "base2" || p.World.Campaign == nil || p.World.Campaign.State != "release_base2_shuttle_doors" {
+		return cmd
+	}
+	// The crouched hull can walk the west rim under the low ceiling
+	// even when the ordinary standing route returns a wall collision.
+	route := p.World.Route
+	onWestRim := p.World.Snapshot.Ducked && len(route) > 0 && route[0].ToArea == 2569
+	if !onWestRim && os.Getenv("Q2_BASE2_SHUTTLE_WALL_RECOVERY") != "1" {
 		return cmd
 	}
 	if move, ok := c.exitWall.move(p, cmd); ok {

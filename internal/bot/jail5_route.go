@@ -63,3 +63,46 @@ func (p *Planner) jail5EntryDoorStep(s quake.Snapshot, cmd quake.UserCmd) quake.
 	}
 	return cmd
 }
+
+func (p *Planner) jail5KeyLiftLandingRoute(s quake.Snapshot, ride *elevatorRide) ([]quake.Waypoint, bool) {
+	if !p.collectingJail5Key(s) || ride.model != 53 || p.Nav == nil ||
+		math.Abs(s.Self[2]-232.125) > 2 || quake.Horizontal(s.Self, ride.exit) > 80 ||
+		(ride.stage != "exit" && ride.stage != "landing_probe" && ride.stage != "landing_unconfirmed") {
+		return nil, false
+	}
+	// The AAS exit samples the platform edge. A supported position on the
+	// upper floor is enough to complete the ride if the route proceeds from it.
+	if _, ok := p.World.Geometry.GroundDrop(s.Self, .5); !ok || p.Nav.ExactAreaFor(s.Self) <= 0 {
+		return nil, false
+	}
+	route, ok := p.Nav.Route(s.Self, p.goalPoint)
+	for _, step := range route {
+		if step.Model == ride.model && step.ElevatorPhase == "board" {
+			return nil, false
+		}
+	}
+	return route, ok
+}
+
+func (p *Planner) jail5ClearLiftDescent(s quake.Snapshot, cmd quake.UserCmd, ride *elevatorRide, model quake.BSPModel, lift quake.Mover) (quake.UserCmd, bool) {
+	if !p.collectingJail5Key(s) || ride.model != 53 || (ride.stage != "approach" && ride.stage != "wait_bottom") ||
+		math.Abs(s.Self[2]-24.125) > 2 {
+		return cmd, false
+	}
+	edge := model.Min[1] + lift.Origin[1]
+	if s.Self[0] < model.Min[0]+lift.Origin[0]-16 || s.Self[0] > model.Max[0]+lift.Origin[0]+16 ||
+		s.Self[1] <= edge-18 || s.Self[1] > edge+12 {
+		return cmd, false
+	}
+	// Standing under the leading edge makes the platform reverse before
+	// reaching the lower stop. Clear its sweep before waiting to board.
+	dy := min(ride.gate[1], edge-22) - s.Self[1]
+	move := worldMove(cmd, s, 0, dy, min(140, -dy*10), false)
+	move.Up = 0
+	probe := move
+	probe.Msec = 100
+	if !p.ware1GroundMoveClear(s, probe, s.Movers) {
+		return cmd, false
+	}
+	return move, true
+}

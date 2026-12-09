@@ -272,6 +272,22 @@ func (p *Planner) bunk1SpawnLiftExit(s quake.Snapshot, cmd quake.UserCmd, ride *
 	return p.bunk1SupportedRouteMove(s, cmd, bunk1SpawnLiftLanding, "bunk1_spawn_lift_exit")
 }
 
+func (p *Planner) bunk1SpawnLiftReboard(s quake.Snapshot, cmd quake.UserCmd, model quake.BSPModel, lift quake.Mover) (quake.UserCmd, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if s.Map != "bunk1" || p.campaignDestination != "ware1" || !bunk1ReturnEnabled() ||
+		p.World.Goal != "reach_level_exit" || !s.OnGround || s.Health <= 0 ||
+		!lift.SolidKnown || lift.Solid != 31 || lift.Origin[2] > -118 ||
+		x < 72 || x > 196 || y < -925 || y > -878 || math.Abs(z+104) > 4 {
+		return cmd, false
+	}
+	// If the last ride left the player below the platform, approach the
+	// bottom deck on foot before resuming the elevator's exit phase.
+	at := quake.Vec3{(model.Min[0]+model.Max[0])/2 + lift.Origin[0],
+		(model.Min[1]+model.Max[1])/2 + lift.Origin[1], z}
+	cmd.Up = 0
+	return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, at, "bunk1_spawn_lift_reboard", 125)
+}
+
 func (p *Planner) bunk1SpawnLiftRejoin(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
 	if p.World.Goal != "reach_level_exit" || p.World.Navigation != "unreachable" ||
 		p.Nav == nil || !p.World.Geometry.MovementComplete() || s.Teammate != nil ||
@@ -1645,13 +1661,28 @@ func (p *Planner) bunk1LeaveDisconnectedRamp(s quake.Snapshot, cmd quake.UserCmd
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
 	g := p.World.Geometry
 	if !bunk1ReturnEnabled() || s.Map != "bunk1" || p.campaignDestination != "ware1" ||
-		p.World.Navigation != "unreachable" || !s.OnGround || s.Health <= 0 ||
+		!s.OnGround || s.Health <= 0 ||
 		p.jump != nil || p.elevator != nil || p.Nav == nil || !g.MovementComplete() ||
 		x < -895 || x > -798 || y < 996 || y >= 1063 || z < -34 || z > 0 {
 		return cmd, false
 	}
+	if p.World.Navigation != "unreachable" {
+		if p.World.Command.MoveLimitReason != "no_verified_landing" {
+			return cmd, false
+		}
+		onRamp := false
+		for _, mover := range s.Movers {
+			if mover.Model == 78 && mover.SolidKnown && mover.Solid == 31 && mover.Angles == (quake.Vec3{}) {
+				_, onRamp = g.MoverFooting(mover, s.Self, 8)
+				break
+			}
+		}
+		if !onRamp {
+			return cmd, false
+		}
+	}
 	// The lowered ramp can support the player inside an AAS area with
-	// no outgoing route. Its north edge meets a connected floor.
+	// no usable departure. Its north edge meets a connected floor.
 	landing := quake.Vec3{x, 1065, z + 24}
 	below := landing
 	below[2] -= 40

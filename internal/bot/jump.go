@@ -25,12 +25,14 @@ type jumpFlight struct {
 	duck              bool // keep the verified crouched hull through a descent
 	warehouseRoof     bool
 	ware1CargoDrop    bool
+	ware1PitRimDrop   bool
 	ware1TrackDrop    bool
 	ware1TrackLeap    int
 	ware1Shaft        bool
 	fact1GalleryDrop  bool
 	fact1ExitVat      bool
 	factoryCrossing   string
+	city1TrapLedge    bool
 	bunk1PitShelfDrop bool
 	forcefieldStage   int  // bunk1 button-route landing order, from one to three
 	steerVelocity     bool // measured short ramp needs correction of approach inertia
@@ -346,6 +348,27 @@ func (p *Planner) planJumpAlongRouteWithDrop(maxRise, maxDrop float64, route []q
 	return false
 }
 
+func (p *Planner) planVerticalRiserJump(s quake.Snapshot, landing quake.Vec3) bool {
+	aboveStart, aboveLanding, below := s.Self, landing, landing
+	aboveStart[2] = landing[2] + 8
+	aboveLanding[2] = aboveStart[2]
+	below[2] -= 2
+	g := p.World.Geometry
+	for _, path := range [][2]quake.Vec3{{s.Self, aboveStart}, {aboveStart, aboveLanding}, {aboveLanding, landing}} {
+		trace := g.TracePlayerWithEntities(path[0], path[1], false, s.Movers, s.CollisionBodies)
+		if !trace.Valid || trace.StartSolid || trace.Fraction < 1 || g.LaserMoveHazard(path[0], path[1]) {
+			return false
+		}
+	}
+	floor := g.TracePlayerWithEntities(landing, below, false, s.Movers, s.CollisionBodies)
+	if !floor.Valid || floor.StartSolid || floor.Fraction >= 1 || floor.Normal[2] < .7 || g.PlayerTouchesHazard(landing) {
+		return false
+	}
+	p.jump = &jumpFlight{from: s.Self, landing: landing, frame: s.Frame, phase: 2,
+		speed: 120, motionMsec: 25, steerVelocity: true, verticalTakeoff: true}
+	return true
+}
+
 func (p *Planner) jumpCommand(cmd quake.UserCmd) (quake.UserCmd, bool) {
 	j := p.jump
 	if j == nil {
@@ -497,9 +520,15 @@ func (p *Planner) jumpCommand(cmd quake.UserCmd) (quake.UserCmd, bool) {
 			vz -= .4 * float64(j.motionMsec)
 		}
 		disc := vz*vz - 1600*(j.landing[2]-s.Self[2])
-		remaining := .15
+		minRemaining := .15
+		if j.preciseTakeoff {
+			// The narrow pool landing needs the full run-up velocity until
+			// just before contact. A larger floor brakes while still over water.
+			minRemaining = .05
+		}
+		remaining := minRemaining
 		if disc > 0 {
-			remaining = math.Max(.15, (vz+math.Sqrt(disc))/800)
+			remaining = math.Max(minRemaining, (vz+math.Sqrt(disc))/800)
 		}
 		ex, ey := dx/remaining-s.SelfVelocity[0], dy/remaining-s.SelfVelocity[1]
 		if os.Getenv("Q2_BUNK1_WALL_GAP_LANDING") == "1" && j.forcefieldStage == 2 &&

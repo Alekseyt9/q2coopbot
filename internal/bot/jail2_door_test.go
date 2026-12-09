@@ -207,6 +207,12 @@ func TestJail2BlueKeyRampRecoversBothApproaches(t *testing.T) {
 			}
 		}
 	}
+	s := quake.Snapshot{Map: "jail2", Self: quake.Vec3{-129.375, -509.375, -7.875}, Health: 3, Gravity: 800, OnGround: true}
+	p := Planner{World: World{Geometry: &g, Goal: "reach_level_exit", Campaign: &CampaignDecision{State: "collect_jail2_blue_key"},
+		Route: []quake.Waypoint{{Position: quake.Vec3{-143.1, -512, -8}, Kind: 2, ToArea: 1402}}}}
+	if move, ok := p.jail2BlueKeyRamp(s, quake.UserCmd{Msec: 100}, false); !ok || move.Forward == 0 || move.Up != 0 {
+		t.Fatalf("expected to descend the first key-route tread at low health, got %+v and %t", move, ok)
+	}
 }
 
 func TestJail2LeavesKeyReturnRecessWhileFiring(t *testing.T) {
@@ -231,6 +237,28 @@ func TestJail2LeavesKeyReturnRecessWhileFiring(t *testing.T) {
 	if !ok || step == nil || step.Displacement[0] <= 0 || p.World.Command.MoveSource != "jail2_key_return_recess_egress" ||
 		move.Pitch != cmd.Pitch || move.Yaw != cmd.Yaw || move.Buttons != cmd.Buttons || move.Up != 0 {
 		t.Fatalf("expected an eastward step out of the recess while firing, got %+v (%t)", move, ok)
+	}
+}
+
+func TestJail2RedReturnUsesTheNorthOpening(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	g, err := quake.LoadMap(root, "jail2")
+	if err != nil {
+		t.Skipf("requires jail2 BSP: %v", err)
+	}
+	nav, err := quake.LoadAAS(root + "/maps/jail2.aas")
+	if err != nil {
+		t.Skipf("requires jail2 AAS: %v", err)
+	}
+	p := Planner{Nav: nav, routeKnown: true, goalPoint: quake.Vec3{428, 368, 8.125},
+		World: World{Geometry: &g, Goal: "reach_level_exit", Campaign: &CampaignDecision{State: "unlock_jail2_red_door"}}}
+	s := quake.Snapshot{Map: "jail2", Self: quake.Vec3{-1308.125, 284, 24.125}, Health: 100, OnGround: true,
+		Ducked: true, DeltaAngles: [3]int16{0, -25930, 0}}
+	cmd := quake.UserCmd{Msec: 100, Yaw: 25930, Up: -200}
+	move, ok := p.jail2RedReturnCorner(s, cmd)
+	step := predictCombatGroundStep(s, move)
+	if !ok || step == nil || step.Displacement[1] <= 0 || move.Up >= 0 || p.routeKnown {
+		t.Fatalf("want to crouch north toward the open corridor and replan, got %+v (%t)", move, ok)
 	}
 }
 
@@ -260,6 +288,12 @@ func TestJail2StaysOnLandingWhileBlueGateOpens(t *testing.T) {
 	step = predictCombatGroundStep(s, move)
 	if !ok || step == nil || step.Displacement[1] <= 0 || move.Buttons != cmd.Buttons {
 		t.Fatalf("expected to cross when the gate is open, got %+v (%t)", move, ok)
+	}
+	s.Self = quake.Vec3{22.875, -244.5, 16.125}
+	move, ok = p.jail2CrossOpeningBlueGate(s, cmd)
+	step = predictCombatGroundStep(s, move)
+	if !ok || step == nil || s.Self[1]+step.Displacement[1] <= -244 {
+		t.Fatalf("expected to clear the handoff past the open gate, got %+v (%t)", move, ok)
 	}
 }
 

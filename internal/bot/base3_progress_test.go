@@ -177,6 +177,17 @@ func TestBase3CampaignUsesBlueKeyBeforeExit(t *testing.T) {
 	if _, reachable := nav.Route(s.Self, point); !reachable {
 		t.Fatalf("blue key at %v is unreachable from the entrance", point)
 	}
+	s.Self = quake.Vec3{720.875, -64.125, -423.875}
+	s.OnGround = true
+	s.Movers = []quake.Mover{{Model: 17, Solid: 31, SolidKnown: true}}
+	p.World.Snapshot, p.World.Goal = s, "reach_level_exit"
+	p.World.Route = []quake.Waypoint{{Position: quake.Vec3{721, -48.9, -424}, Kind: 2, ToArea: 1890}}
+	p.routeKnown = true
+	move, moved := p.base3KeyGalleryWallStep(s, quake.UserCmd{Msec: 100, Buttons: 1})
+	if !moved || move.Forward >= 0 || move.Side >= 0 || move.Buttons != 1 || p.routeKnown {
+		t.Fatalf("expected a supported westward step beside the crate, got %+v and %t", move, moved)
+	}
+	s.Movers = nil
 	s.Inventory = []quake.InventoryItem{{Name: "Blue Key", Count: 1}}
 	if _, ok := p.campaignGoal(s); !ok || p.World.Campaign.State != "activate_base3_key_gate" {
 		t.Fatalf("expected gate objective, got %+v", p.World.Campaign)
@@ -197,6 +208,14 @@ func TestBase3CampaignUsesBlueKeyBeforeExit(t *testing.T) {
 		t.Fatalf("expected exit objective after gate opened, got %+v", p.World.Campaign)
 	}
 	exit := p.World.Campaign.Exit
+	s.Self = quake.Vec3{1187.625, 109.875, -425.625}
+	s.Movers = nil
+	p.World.Snapshot = s
+	p.World.Campaign.RememberedOpenDoors = map[int]quake.Mover{43: {Model: 43}}
+	p.World.Route[0].Position = quake.Vec3{1295.1, 112, -476}
+	if move, ok := p.base3KeyGateDescent(s, quake.UserCmd{Msec: 100}); !ok || move.Forward <= 0 || move.Up != 0 {
+		t.Fatalf("expected a supported descent on the north ramp, got %+v and %t", move, ok)
+	}
 	if point[0]+16 <= exit.Min[0] || point[0] >= exit.Center[0] || nav.ExactAreaFor(point) <= 0 {
 		t.Fatalf("expected a standing contact west of the trigger center, got %v", point)
 	}
@@ -216,10 +235,17 @@ func TestBase3CampaignUsesBlueKeyBeforeExit(t *testing.T) {
 		t.Fatal("expected the approach route after the fight below the gate")
 	}
 	cmd := quake.UserCmd{Yaw: 13052, Msec: 100, Buttons: 1}
-	move, ok := p.base3GateApproachStep(s, cmd, p.World.Route[0].Position)
+	move, ok = p.base3GateApproachStep(s, cmd, p.World.Route[0].Position)
 	if !ok || move.Forward == 0 && move.Side == 0 || move.Buttons != cmd.Buttons || move.Yaw != cmd.Yaw {
 		t.Fatalf("expected a short step preserving the original shot, got %+v and %t", move, ok)
 	}
+	s.Self = quake.Vec3{1490.5, 150.125, -487.875}
+	p.World.Campaign.State = "activate_base3_key_gate"
+	move, ok = p.base3GateApproachStep(s, cmd, quake.Vec3{1497.1, 161, -488})
+	if !ok || move.Forward == 0 && move.Side == 0 || move.Buttons != cmd.Buttons || move.Yaw != cmd.Yaw {
+		t.Fatalf("expected the same short step while approaching the locked gate, got %+v and %t", move, ok)
+	}
+	p.World.Campaign.State = "approach_exit"
 	s.Self = quake.Vec3{1507.125, 528.75, -447.875}
 	s.DeltaAngles = [3]int16{}
 	p.World.Route = []quake.Waypoint{
@@ -231,11 +257,17 @@ func TestBase3CampaignUsesBlueKeyBeforeExit(t *testing.T) {
 	if !ok || move.Forward != 0 || move.Side >= 0 || move.Buttons != cmd.Buttons {
 		t.Fatalf("expected a checked northward step off the raised edge, got %+v and %t", move, ok)
 	}
-	s.Self = quake.Vec3{2159.875, 601.75, -447.875}
+	s.Self = quake.Vec3{1637.375, 528.75, -463.875}
 	s.PMFlags, s.Ducked, s.Movers = 5, true, nil
 	p.World.Snapshot, p.World.Goal, p.World.Navigation = s, "reach_level_exit", "unreachable"
 	p.World.Campaign.RememberedOpenDoors = p.campaignOpenedDoors
 	p.goalPoint, p.routeKnown = point, true
+	move, ok = p.rejoinBase3ExitLedge(s, cmd)
+	if !ok || move.Forward != 0 || move.Side >= 0 || move.Up >= 0 || p.routeKnown {
+		t.Fatalf("expected a crouched step past the gallery mouth, got %+v and %t", move, ok)
+	}
+	s.Self = quake.Vec3{2159.875, 601.75, -447.875}
+	p.World.Snapshot, p.routeKnown = s, true
 	move, ok = p.rejoinBase3ExitLedge(s, cmd)
 	if !ok || move.Forward != 0 || move.Side >= 0 || move.Up >= 0 || move.Buttons != cmd.Buttons || p.routeKnown {
 		t.Fatalf("expected a checked crouch movement back into the exit route, got %+v and %t", move, ok)
@@ -252,6 +284,18 @@ func TestBase3CampaignUsesBlueKeyBeforeExit(t *testing.T) {
 	move, ok = p.rejoinBase3ExitLedge(s, cmd)
 	if !ok || move.Side >= 0 || move.Up >= 0 || move.Buttons != cmd.Buttons {
 		t.Fatalf("expected to stay crouched until clear of the ledge, got %+v and %t", move, ok)
+	}
+	s.Self = quake.Vec3{1500.125, 614.625, -447.875}
+	p.World.Snapshot = s
+	p.World.Route[0].Position = quake.Vec3{1512, 613, -463.875}
+	move, ok = p.rejoinBase3ExitLedge(s, cmd)
+	if !ok || move.Forward <= 0 || move.Up >= 0 || move.Buttons != cmd.Buttons {
+		t.Fatalf("expected a crouched step east off the western lip, got %+v and %t", move, ok)
+	}
+	s.Self[1] = 598.375
+	p.World.Snapshot, p.World.Route, p.World.Navigation = s, nil, "unreachable"
+	if move, ok := p.rejoinBase3ExitLedge(s, cmd); !ok || move.Forward <= 0 || move.Up >= 0 {
+		t.Fatalf("expected to step down from the seam with no route, got %+v and %t", move, ok)
 	}
 	s.Self = quake.Vec3{863.875, 25.375, -423.875}
 	s.PMFlags, s.Ducked = 4, false
@@ -732,6 +776,15 @@ func TestBase3ReturnLiftClearsUpperStop(t *testing.T) {
 	if got, ok := p.leaveBase3ReturnLift(s, cmd); !ok || got.Side <= 0 || p.routeKnown {
 		t.Fatalf("expected a short step onto the upper landing, got %+v", got)
 	}
+	s.Self = quake.Vec3{879.875, 365.25, -231.875}
+	cmd.Buttons = 1
+	p.routeKnown = true
+	got, ok := p.leaveBase3ReturnLift(s, cmd)
+	step := predictCombatGroundStep(s, got)
+	if !ok || step == nil || step.Displacement[0] >= 0 || step.Displacement[1] >= 0 ||
+		got.Buttons != cmd.Buttons || got.Yaw != cmd.Yaw || p.routeKnown {
+		t.Fatalf("expected to move southwest around the jamb with the shot intact, got %+v", got)
+	}
 }
 
 func TestBase3KeyRouteTriggersGunnerThenApproachesButton(t *testing.T) {
@@ -769,5 +822,17 @@ func TestBase3KeyRouteTriggersGunnerThenApproachesButton(t *testing.T) {
 	s.Movers[0].Origin[1] = 10
 	if d := p.base3KeyButtonDependency(s); d != nil {
 		t.Fatal("tried to press the already moved key button")
+	}
+}
+func TestBase3GateGalleryRejoinTurnsAwayFromObservedStall(t *testing.T) {
+	g, err := quake.LoadMap("../../workspace/runtime/q2go/baseq2", "base3")
+	if err != nil {
+		t.Skipf("requires base3 BSP: %v", err)
+	}
+	s := quake.Snapshot{Map: "base3", Self: quake.Vec3{863.875, 25.75, -423.875}, OnGround: true, Health: 20}
+	p := Planner{World: World{Geometry: &g, Goal: "reach_level_exit", Campaign: &CampaignDecision{State: "activate_base3_key_gate"},
+		Route: []quake.Waypoint{{Kind: 2, ToArea: 1600}}}}
+	if move, ok := p.base3GateGalleryRejoin(s, quake.UserCmd{Forward: 400, Buttons: 1}); !ok || move.Side >= 0 || move.Buttons != 1 {
+		t.Fatalf("want to align with the open side of the gallery while preserving fire, got %+v (%t)", move, ok)
 	}
 }

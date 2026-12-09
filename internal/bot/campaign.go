@@ -185,12 +185,22 @@ func (p *Planner) campaignGoal(s quake.Snapshot) (quake.Vec3, bool) {
 		}
 	}
 	if !unitTravel && next == "jail1" && s.Map == "ware2" {
+		p.ware2RecoverDetentionLift(s)
+		if p.campaignDependency == nil {
+			if button := p.ware2LowerExitButtonDependency(s); button != nil {
+				p.campaignDependency = button
+				p.routeKnown = false
+			}
+		}
 		if p.campaignDependency != nil {
 			if goal, ok, active := p.campaignDependencyGoal(s); active {
 				return goal, ok
 			}
 		}
 		if goal, ok := p.ware2PowerGoal(s); ok {
+			return goal, true
+		}
+		if goal, ok := p.ware2DetentionLiftGoal(s, d); ok {
 			return goal, true
 		}
 	}
@@ -233,8 +243,12 @@ func (p *Planner) campaignGoal(s quake.Snapshot) (quake.Vec3, bool) {
 	var selected *quake.MapExit
 	destination := ""
 	matching := 0
+	mineExit := p.drillingAreaExitModel(s.Map, next)
 	for i := range exits {
 		x := &exits[i]
+		if mineExit != 0 && x.Model != mineExit {
+			continue
+		}
 		base, endsUnit := campaignExitDestination(x.Destination)
 		if base == "" || unitTravel && endsUnit {
 			continue
@@ -335,6 +349,9 @@ func (p *Planner) campaignGoal(s quake.Snapshot) (quake.Vec3, bool) {
 			return goal, ok
 		}
 	}
+	if !unitTravel && destination == "bunk1" && p.ware1ReturnViaCargoHoist(s) {
+		return ware1HoistStaging, true
+	}
 	if !unitTravel && s.Map == "power1" && destination == "power2" {
 		if goal, state, ok := p.power1RedKeyGoal(s); ok {
 			d.State = state
@@ -420,6 +437,10 @@ func (p *Planner) campaignGoal(s quake.Snapshot) (quake.Vec3, bool) {
 			d.State = state
 			return goal, true
 		}
+		if goal, ok := p.securityGridGoal(s); ok {
+			d.State = securityGridGoalState
+			return goal, true
+		}
 		d.State = "approach_security_exit_deck"
 		return securityExitDeckApproach, true
 	}
@@ -435,7 +456,7 @@ func (p *Planner) campaignGoal(s quake.Snapshot) (quake.Vec3, bool) {
 			contact = &at
 		}
 	}
-	if !unitTravel && s.Map == "mine2" && destination == "mine3" {
+	if !unitTravel && s.Map == "mine2" && destination == "mine3" && mineExit != 44 {
 		if goal, ok := p.mine2MachineryGoal(s); ok {
 			d.State = "activate_mine2_machinery"
 			return goal, true
@@ -446,17 +467,73 @@ func (p *Planner) campaignGoal(s quake.Snapshot) (quake.Vec3, bool) {
 			return mine2LiftDock, true
 		}
 	}
+	if mineExit == 44 && s.Map == "mine2" {
+		if goal, waiting := p.mine2LowerLiftGoal(s); waiting {
+			d.State = "descend_mine2_lower_lift"
+			return goal, true
+		}
+	}
 	if !unitTravel && s.Map == "mine1" && destination == "mine2" && p.mine1OperationsPending(s) {
 		d.State = "start_mine1_operations"
 		return mine1OperationsSwitch, true
 	}
-	if !unitTravel && s.Map == "mine3" && destination == "fact1" {
+	if !unitTravel && s.Map == "mine3" && (destination == "fact1" || mineExit == 42) {
 		if goal, pending := p.mine3BridgeGoal(s); pending && !p.mine3AtFactoryElevator(s) {
 			d.State = "lower_mine3_access_bridge"
 			return goal, true
 		}
-		d.State = "approach_mine3_factory_elevator"
-		return mine3FactoryStand, true
+		if destination == "fact1" {
+			d.State = "approach_mine3_factory_elevator"
+			return mine3FactoryStand, true
+		}
+		d.State = "return_mine3_to_borehole"
+		if at, ok := p.campaignExitContact(*selected, s.Self); ok {
+			contact = &at
+		}
+	}
+	if s.Map == "mine3" && mineExit == 41 {
+		if goal, state, ok := p.mine3LowerEntranceGoal(s); ok {
+			d.State = state
+			return goal, true
+		}
+		goal, state := p.mine3DrillGoal(s)
+		d.State = state
+		return goal, true
+	}
+	if !unitTravel && s.Map == "mine4" && destination == "mine3" {
+		if goal, state, ok := p.mine4RailGoal(s); ok {
+			d.State = state
+			return goal, true
+		}
+		if goal, ok := mine4UpperPassageGoal(s); ok {
+			d.State = mine4UpperPassageState
+			return goal, true
+		}
+		if goal, ok := mine4CavernDescentGoal(s); ok {
+			d.State = mine4CavernDescentState
+			return goal, true
+		}
+		if goal, ok := p.mine4DrillTunnelGoal(s); ok {
+			d.State = mine4DrillTunnelState
+			return goal, true
+		}
+		if goal, ok := mine4DrillApproachGoal(s); ok {
+			d.State = mine4DrillApproachState
+			return goal, true
+		}
+		if selected.Model == 65 {
+			// The trigger's center is inside the exit wall. Aim at its
+			// accessible west face so AAS can route through the final lift.
+			d.ExitApproach = "west_face"
+			if mine4ExitHallActive(s.Self) {
+				d.State = mine4ExitHallState
+			} else if mine4ExitLiftApproachActive(s.Self) {
+				d.State = mine4ExitLiftApproachState
+			} else if mine4ExitUpperActive(s.Self) {
+				d.State = mine4ExitUpperState
+			}
+			return mine4ExitStand, true
+		}
 	}
 	if !unitTravel && s.Map == "fact2" && destination == "fact1" {
 		if goal, ok := p.fact2MachineryGoal(s); ok {

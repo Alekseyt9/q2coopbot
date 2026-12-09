@@ -17,7 +17,7 @@ func (p *Planner) bunk1SupershotgunGoal(s quake.Snapshot) (quake.Vec3, bool) {
 		s.Map != "bunk1" || s.Teammate != nil || p.campaignDestination != "ware1" ||
 		p.World.Campaign == nil || p.World.Goal != "reach_level_exit" || p.campaignDependency != nil ||
 		p.campaignUnitTrip != nil || p.Nav == nil || p.World.Geometry == nil ||
-		s.Frame > 480 || s.Health < 45 || !s.InventoryKnown || s.InventoryAgeFrames > 20 ||
+		s.Health < 45 || !s.InventoryKnown || s.InventoryAgeFrames > 20 ||
 		inventoryCount(s, "Super Shotgun") > 0 ||
 		s.Self[0] < 96 || s.Self[0] > 868 || s.Self[1] > -748 || s.Self[2] < -124 {
 		return quake.Vec3{}, false
@@ -28,11 +28,28 @@ func (p *Planner) bunk1SupershotgunGoal(s quake.Snapshot) (quake.Vec3, bool) {
 			// Aim for the standing hull center at the item, which is below
 			// the authored walk-off reach. The normal route checks the drop.
 			at := quake.Vec3{512, -1152, -103.875}
+			if s.Frame > 480 && !p.bunk1LateSupershotgunPickup(s, at) {
+				return quake.Vec3{}, false
+			}
 			p.World.Campaign.State = "collect_bunk1_supershotgun"
 			return at, true
 		}
 	}
 	return quake.Vec3{}, false
+}
+
+func (p *Planner) bunk1LateSupershotgunPickup(s quake.Snapshot, at quake.Vec3) bool {
+	if !s.OnGround || inventoryCount(s, "Shells") < 2 || !pickupExposureAllowed(s) ||
+		quake.Distance(s.Self, at) > 256 || s.Frame < p.pickupBanned[at] {
+		return false
+	}
+	for _, item := range s.Pickups {
+		if item.Class == "weapon_supershotgun" && quake.Horizontal(item.Origin, at) <= 8 {
+			cost, ok := p.resourceWalkingRoute(s.Self, at)
+			return ok && cost <= 320
+		}
+	}
+	return false
 }
 
 func (p *Planner) bunk1SupershotgunRequest(s quake.Snapshot, request string) (string, bool) {

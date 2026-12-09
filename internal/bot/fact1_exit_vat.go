@@ -14,6 +14,19 @@ var (
 	fact1ExitVatFarBank = quake.Vec3{220, -1070, 24.125}
 )
 
+func (p *Planner) fact1ExitCorridorGrenadeEvade(cmd quake.UserCmd) (quake.UserCmd, bool) {
+	s, d := p.World.Snapshot, p.World.Campaign
+	if s.Map != "fact1" || d == nil || d.State != "approach_fact1_exit_bridge" ||
+		math.Abs(s.Self[0]) > 240 || s.Self[1] < -520 || s.Self[1] > 170 || math.Abs(s.Self[2]-24.125) > 4 {
+		return cmd, false
+	}
+	move, ok := p.combatGrenadeEvade(cmd, nil, true)
+	if ok {
+		move.Up = 0
+	}
+	return move, ok
+}
+
 func (p *Planner) fact1ExitVatGoal(s quake.Snapshot) (quake.Vec3, bool) {
 	if !p.fact1UseUpperExitApproach() || p.fact1ExitVatCrossed {
 		return quake.Vec3{}, false

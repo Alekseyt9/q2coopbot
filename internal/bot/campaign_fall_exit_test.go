@@ -7,6 +7,30 @@ import (
 	"time"
 )
 
+func TestBase1ExitCrouchesOntoNextTread(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/pak0.pak"); os.IsNotExist(err) {
+		t.Skip("requires base1 BSP")
+	}
+	g, err := quake.LoadMap(root, "base1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "base1", Health: 97, OnGround: true, Ducked: true,
+		Self: quake.Vec3{-1761.75, 1736.125, -7.875}}
+	p := Planner{World: World{Geometry: &g, Goal: "reach_level_exit",
+		Campaign: &CampaignDecision{Exit: &quake.MapExit{Model: 27}},
+		Route:    []quake.Waypoint{{Kind: 2, ToArea: 1343}}}}
+	fire := quake.UserCmd{Msec: 100, Buttons: 1}
+	for _, ducked := range []bool{false, true} {
+		s.Ducked = ducked
+		move, ok := p.base1ExitCrouchedTread(s, fire)
+		if !ok || move.Side >= 0 || move.Up >= 0 || move.Yaw != fire.Yaw || move.Buttons != fire.Buttons {
+			t.Fatalf("expected a supported crouched step north that preserves aim and fire, got %+v (%t)", move, ok)
+		}
+	}
+}
+
 func TestBase2ClosedExitFlapClimbsBevel(t *testing.T) {
 	const assets = "../../workspace/runtime/q2go/baseq2"
 	if _, err := os.Stat(assets + "/maps/base2.aas"); os.IsNotExist(err) {
@@ -84,6 +108,12 @@ func TestBase2LowerExitRejoinsFromBevel(t *testing.T) {
 	move, ok := p.rejoinBase2LowerExit(s, cmd)
 	if !ok || move.Side >= 0 || move.Buttons != cmd.Buttons || move.Yaw != cmd.Yaw {
 		t.Fatalf("expected a verified northward move onto the exit route, got %+v and %t", move, ok)
+	}
+	s.Self = quake.Vec3{-436.75, 306.875, -139.125}
+	p.routeKnown = true
+	if move, ok := p.rejoinBase2LowerExit(s, cmd); !ok || move.Forward <= 0 ||
+		move.Buttons != cmd.Buttons || move.Yaw != cmd.Yaw || p.routeKnown {
+		t.Fatalf("expected a supported eastward step off the disconnected bevel, got %+v and %t", move, ok)
 	}
 	p.World.Campaign.State = "approach_exit"
 	s.Ducked, s.PMFlags = true, 5
@@ -327,6 +357,14 @@ func TestBase2ExitFollowsLowStairTreads(t *testing.T) {
 	if !ok || step == nil || step.Displacement[0] >= 0 {
 		t.Fatalf("expected to enter the same stairs from the upper tread: %+v %t", move, ok)
 	}
+	s.Self = quake.Vec3{-45.875, 615.25, -23.875}
+	p.World.Route[0] = quake.Waypoint{Position: quake.Vec3{-47.1, 593, -24}, Kind: 2, ToArea: 1160}
+	p.World.Route[1] = quake.Waypoint{Position: quake.Vec3{-52, 593, -40}, Kind: 2, ToArea: 1160}
+	move, ok = p.base2ExitStairStep(s, quake.UserCmd{Msec: 100})
+	step = predictCombatGroundStep(s, move)
+	if !ok || step == nil || step.Displacement[0] >= 0 || step.Displacement[1] >= 0 {
+		t.Fatalf("expected to step back onto the stair treads from the northern lip: %+v %t", move, ok)
+	}
 }
 func TestBase2ClosedGateRecoveryUsesKitOnReachableSide(t *testing.T) {
 	root := os.Getenv("Q2_SEARCH_SCAN_ROOT")
@@ -361,6 +399,19 @@ func TestBase2ClosedGateRecoveryUsesKitOnReachableSide(t *testing.T) {
 	p.abandonHealthGoal(s, goal)
 	if _, ok := p.base2ClosedGateHealth(s); ok {
 		t.Fatal("abandoned kit immediately retried")
+	}
+	s.Frame += 200
+	s.Self = quake.Vec3{152.75, -3.75, 8.125}
+	if _, ok := p.base2ClosedGateHealth(s); ok {
+		t.Fatal("missing kit selected within pickup range")
+	}
+	s.Self = quake.Vec3{83.375, -215.5, 8.125}
+	if _, ok := p.base2ClosedGateHealth(s); ok {
+		t.Fatal("missing kit selected again after leaving the corridor")
+	}
+	s.Pickups = append(s.Pickups, quake.Object{Class: "item_health", Origin: quake.Vec3{152, -8, -.875}, HealthAmount: 25})
+	if _, ok := p.base2ClosedGateHealth(s); !ok {
+		t.Fatal("new observation did not make the kit eligible again")
 	}
 	s.Frame += 200
 	s.Movers[0].Origin[2] = 100

@@ -128,6 +128,10 @@ func TestBase2QuietTravelAppliesOnTheWayToBase3AndToTheShuttle(t *testing.T) {
 	if !campaignOcclusionTravel(w) {
 		t.Fatal("expected escape from blind combat while heading to base3")
 	}
+	w.Campaign.Exit.Destination = "base3$base2a"
+	if !campaignOcclusionTravel(w) {
+		t.Fatal("expected the original base3 entrance to use the same travel policy")
+	}
 	w.Campaign.Exit.Destination = "bunk1"
 	if campaignOcclusionTravel(w) {
 		t.Fatal("enabled shuttle travel without a shuttle objective")
@@ -151,6 +155,28 @@ func TestBase2QuietTravelAppliesOnTheWayToBase3AndToTheShuttle(t *testing.T) {
 	w.Campaign.State = "approach_base2_shuttle"
 	if !campaignOcclusionTravel(w) {
 		t.Fatal("the opened shuttle should keep the same travel policy")
+	}
+}
+
+func TestJail3KeyTravelResumesAfterOcclusion(t *testing.T) {
+	visible := true
+	w := World{Campaign: &CampaignDecision{State: "collect_jail3_red_key"}, Goal: "reach_level_exit", Navigation: "ready",
+		Snapshot: quake.Snapshot{Map: "jail3", Frame: 100, Health: 91,
+			Enemies: []quake.Object{{Origin: quake.Vec3{240, 0, 0}, ClearShot: &visible}}}}
+	var gate campaignQuietTravel
+	if !campaignOcclusionTravel(w) || gate.ready(w, 1) {
+		t.Fatal("keep fighting while the gunner is visible")
+	}
+	visible = false
+	for w.Snapshot.Frame = 101; w.Snapshot.Frame <= 108; w.Snapshot.Frame++ {
+		if got := gate.ready(w, 1); got != (w.Snapshot.Frame == 108) {
+			t.Fatalf("frame %d: quiet key travel %t", w.Snapshot.Frame, got)
+		}
+	}
+	visible = true
+	w.Snapshot.Frame++
+	if gate.ready(w, 1) {
+		t.Fatal("resume fighting when the gunner reappears")
 	}
 }
 
