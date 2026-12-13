@@ -103,6 +103,12 @@ func (p *Planner) bunk1BypassJumpCommand(s quake.Snapshot, cmd quake.UserCmd) (q
 		// Near the lip, reacquire the jump even when this launch point
 		// falls outside the standing AAS. The arc still has to verify.
 		if _, reachable := p.campaignDependencyNavigator(s).Route(bunk1PoolJumpLanding, p.goalPoint); reachable {
+			// A lip outside the AAS can still be connected to the run-up.
+			// Keep the verified takeoff point instead of launching from the lip.
+			if s.OnGround && p.jump == nil && quake.Distance(s.Self, bunk1PoolJumpStart) <= 10 &&
+				p.planPoolRunupFromLip(s) {
+				return p.jumpCommand(cmd)
+			}
 			route = []quake.Waypoint{{Position: bunk1PoolJumpStart, Kind: 5, Jump: true, ToArea: 848},
 				{Position: bunk1PoolJumpLanding, Kind: 5, Jump: true, ToArea: 848}}
 		}
@@ -182,6 +188,35 @@ func (p *Planner) bunk1BypassJumpCommand(s quake.Snapshot, cmd quake.UserCmd) (q
 	p.World.Command.MoveSource = "route"
 	p.World.Command.LimitReason = "bunk1_jump_approach"
 	return move, true
+}
+
+func (p *Planner) planPoolRunupFromLip(s quake.Snapshot) bool {
+	start := s
+	start.Self = bunk1PoolJumpStart
+	if !p.planBunk1DeckJump(start, 848) {
+		return false
+	}
+	g, target := p.World.Geometry, p.jump.runup
+	path := g.TracePlayerWithEntities(s.Self, target, false, s.Movers, s.CollisionBodies)
+	if !path.Valid || path.StartSolid || path.Fraction < 1 || g.LaserMoveHazard(s.Self, target) {
+		p.jump = nil
+		return false
+	}
+	steps := max(1, int(math.Ceil(quake.Distance(s.Self, target)/6)))
+	for i := 1; i <= steps; i++ {
+		at := s.Self
+		for axis := range at {
+			at[axis] += (target[axis] - s.Self[axis]) * float64(i) / float64(steps)
+		}
+		below := at
+		below[2] -= 2
+		floor := g.TracePlayerWithEntities(at, below, false, s.Movers, s.CollisionBodies)
+		if !floor.Valid || floor.StartSolid || floor.Fraction >= 1 || floor.Normal[2] < .7 || g.PlayerTouchesHazard(at) {
+			p.jump = nil
+			return false
+		}
+	}
+	return true
 }
 
 func (p *Planner) bunk1WalkToPoolTakeoff(s quake.Snapshot, cmd quake.UserCmd, route []quake.Waypoint) (quake.UserCmd, bool) {

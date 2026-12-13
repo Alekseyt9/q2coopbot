@@ -2,6 +2,7 @@
 
 ## Действующие планы Go UDP-бота
 
+- [U1 — прохождение кампании и параллельный харнес](u1_campaign_plan_20261213.md) — согласованный план от 13.12.2026.
 - [Собственная System 1: RL, иерархическая тактика и MCTS](learned_system1_plan.md) — принятое направление с 05.10.2026.
 - [Реестр генераторов учебных боёв](testing/combat_training_registry.md) — Blaster, Machinegun с отдачей, общий PPO batch и продолжение checkpoint.
 - [Пул боёв разных моделей и сцен](testing/combat_instance_pool_20261007.md) — измерения лимитов 16/24/32 и изоляция on-policy опыта.

@@ -61,6 +61,7 @@ type ConfigFile struct {
 	} `json:"output"`
 	Test struct {
 		CampaignCombatEvaluation           bool                  `json:"campaign_combat_evaluation"`
+		CampaignCheckpointDiagnostic       bool                  `json:"campaign_checkpoint_diagnostic"`
 		CheckpointControl                  string                `json:"checkpoint_control"`
 		CheckpointRestore                  string                `json:"checkpoint_restore"`
 		CheckpointMode                     string                `json:"checkpoint_mode"`
@@ -256,6 +257,7 @@ func LoadConfig(path string) (Config, error) {
 	cfg.CombatDiagnosticNominalAim = file.Combat.DiagnosticNominalAim
 	cfg.CombatLiveCompanion = file.Combat.LiveCompanion
 	cfg.TestCampaignCombatEvaluation = file.Test.CampaignCombatEvaluation
+	cfg.TestCampaignCheckpointDiagnostic = file.Test.CampaignCheckpointDiagnostic
 	cfg.Idle, cfg.ExitOnReconnect = file.Test.Idle, file.Test.ExitOnReconnect
 	cfg.TestChangeMap, cfg.TestChangeAfter = file.Test.ChangeMap, file.Test.ChangeAfterFrames
 	if cfg.TestChangeAfter == 0 {

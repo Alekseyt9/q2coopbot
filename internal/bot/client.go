@@ -23,6 +23,9 @@ import (
 )
 
 type Client struct {
+	travelProgress                          CampaignProgress
+	travelRecovery                          bool
+	travelWall                              campaignWallRecovery
 	exitWall                                campaignWallRecovery
 	finaleReady, finalCinematic             bool
 	campaignWon                             bool
@@ -1144,6 +1147,9 @@ func (c *Client) run(ctx context.Context) error {
 			}
 			if !safetyStop && !holdPosition && !c.idle && c.combatControl.campaignEvaluation {
 				cmd = c.recoverBase2ShuttleWall(cmd)
+				if c.travelRecovery && c.planner.Campaign && !directCombat {
+					cmd = c.recoverTravel(cmd)
+				}
 			}
 			if !safetyStop && !holdPosition && !c.idle && c.combatControl.campaignEvaluation &&
 				os.Getenv("Q2_BASE3_EXIT_FACING") == "1" {
@@ -1693,6 +1699,15 @@ func (c *Client) run(ctx context.Context) error {
 			if err := c.send(quake.MovePacket(cmd, c.previous, clientSequence), false); err != nil {
 				return err
 			}
+			var stall *CampaignStall
+			if c.planner.Campaign && c.combatControl.campaignEvaluation && c.framePaced {
+				if safetyStop || holdPosition || c.idle {
+					c.travelProgress.reset()
+					c.travelWall = campaignWallRecovery{}
+				} else {
+					stall = c.observeTravel(cmd)
+				}
+			}
 			if c.traceFile != nil && c.framePaced {
 				var combat *policy.Capture
 				if c.combatCapture {
@@ -1785,6 +1800,7 @@ func (c *Client) run(ctx context.Context) error {
 					Goal               string                  `json:"goal"`
 					ChatMessage        string                  `json:"chat_message,omitempty"`
 					Campaign           *CampaignDecision       `json:"campaign,omitempty"`
+					Stall              *CampaignStall          `json:"campaign_stall,omitempty"`
 					Tactic             *TacticalDecision       `json:"tactic,omitempty"`
 					GoalPoint          *quake.Vec3             `json:"goal_point,omitempty"`
 					Route              []quake.Waypoint        `json:"route,omitempty"`
@@ -1850,6 +1866,7 @@ func (c *Client) run(ctx context.Context) error {
 					Inventory:    c.planner.World.Snapshot.Inventory, InventoryKnown: c.planner.World.Snapshot.InventoryKnown, InventoryAgeFrames: c.planner.World.Snapshot.InventoryAgeFrames,
 					Goal: c.planner.World.Goal, ChatMessage: chatMessage, SearchTarget: c.planner.World.SearchTarget,
 					Campaign: c.planner.World.Campaign,
+					Stall:    stall,
 					Tactic:   c.planner.World.Tactic,
 					Route:    c.planner.World.Route, Jump: c.planner.World.Jump, Gravity: c.planner.World.Snapshot.Gravity, GunFrame: c.planner.World.Snapshot.GunFrame, ViewAngles: c.planner.World.Snapshot.ViewAngles, Pickups: c.planner.World.Snapshot.Pickups,
 					KickAngles: c.planner.World.Snapshot.KickAngles, KickAnglesKnown: c.planner.World.Snapshot.KickAnglesKnown,

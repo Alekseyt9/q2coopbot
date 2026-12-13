@@ -33,6 +33,7 @@ type Config struct {
 	CombatLiveCompanion                    bool
 	CombatCapture                          bool
 	TestCampaignCombatEvaluation           bool
+	TestCampaignCheckpointDiagnostic       bool
 	Campaign                               bool
 	CampaignNextMap                        string
 	CampaignLeader                         bool
@@ -237,7 +238,13 @@ func Run(ctx context.Context, cfg Config) (runErr error) {
 	if combatRestore && (!cfg.TestSynchronous || !cfg.TestCombatBarrier || cfg.CombatMode != "learned" || !cfg.CombatCapture) {
 		return fmt.Errorf("combat restore requires isolated synchronous learned capture")
 	}
-	naturalCombat := cfg.TestCampaignCombatEvaluation || cfg.CombatLiveCompanion
+	if cfg.TestCampaignCheckpointDiagnostic {
+		if err := validateCampaignCheckpointDiagnostic(cfg); err != nil {
+			return err
+		}
+	}
+	campaignCombat := cfg.TestCampaignCombatEvaluation || cfg.TestCampaignCheckpointDiagnostic
+	naturalCombat := campaignCombat || cfg.CombatLiveCompanion
 	if cfg.TestCampaignCombatEvaluation {
 		if err := validateCampaignCombatEvaluation(cfg); err != nil {
 			return err
@@ -607,6 +614,10 @@ func Run(ctx context.Context, cfg Config) (runErr error) {
 	client.planner.testDoorPassSpeed = float64(cfg.TestDoorPassSpeed)
 	client.planner.TestDisableProbe = cfg.TestDisableProbe
 	client.planner.testCampaignGoals = testCampaignGoals
+	client.travelRecovery = campaignCombat && os.Getenv("Q2_CAMPAIGN_STALL_RECOVERY") == "1"
+	if campaignCombat {
+		log.Printf("campaign_progress recovery=%t checkpoint_diagnostic=%t", client.travelRecovery, cfg.TestCampaignCheckpointDiagnostic)
+	}
 	if cfg.TracePath != "" {
 		file, err := os.Create(cfg.TracePath)
 		if err != nil {

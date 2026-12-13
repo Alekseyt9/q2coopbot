@@ -12,6 +12,9 @@ func naturalStockExecution(c Config, contract string) bool {
 	if c.CombatLiveCompanion {
 		return validateLiveLearnedCompanion(c) == nil
 	}
+	if c.TestCampaignCheckpointDiagnostic {
+		return validateCampaignCheckpointDiagnostic(c) == nil
+	}
 	return c.TestCampaignCombatEvaluation && validateCampaignCombatEvaluation(c) == nil
 }
 

@@ -3,6 +3,7 @@ package bot
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -13,6 +14,26 @@ func validateCampaignCombatEvaluation(c Config) error {
 		return fmt.Errorf("campaign combat evaluation requires campaign mode and a finite game frame budget")
 	}
 	return validateNaturalCombat(c)
+}
+
+// Keep checkpoint experiments separate from uninterrupted evaluation.
+// Validate the explicitly permitted controls, then check every remaining
+// field against the same isolation rules as a regular campaign.
+func validateCampaignCheckpointDiagnostic(c Config) error {
+	if c.TestCampaignCombatEvaluation || c.CombatLiveCompanion || c.CheckpointControl == "" ||
+		len(c.CampaignRoute) < 2 || c.CombatMode != "learned" || c.MemoryFile != "" {
+		return fmt.Errorf("campaign checkpoint diagnostic requires a separate learned campaign route and checkpoint control")
+	}
+	if c.CheckpointRestore == "" {
+		if c.CheckpointMode != "" || !slices.Contains(c.CampaignRoute[:len(c.CampaignRoute)-1], c.TestHoldPositionMap) {
+			return fmt.Errorf("capture requires a nonterminal map on the campaign route")
+		}
+	} else if c.CheckpointMode != "resume" || c.TestHoldPositionMap != "" {
+		return fmt.Errorf("campaign diagnostic restore requires resume without a hold")
+	}
+	c.TestCampaignCheckpointDiagnostic = false
+	c.TestHoldPositionMap, c.CheckpointControl, c.CheckpointRestore, c.CheckpointMode = "", "", "", ""
+	return validateCampaignCombatEvaluation(c)
 }
 
 // Explicit human-session opt-in keeps the ordinary companion planner for

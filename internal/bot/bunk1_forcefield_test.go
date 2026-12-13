@@ -1070,6 +1070,9 @@ func TestBunk1PoolJumpApproachesWhileAimingAtDistantEnemy(t *testing.T) {
 	if _, ok := p.bunk1PoolJumpCombatCommand(s, cmd); !ok || p.jump == nil {
 		t.Fatal("could not reacquire the checked jump from the lip without a route")
 	}
+	if p.jump.from != bunk1PoolJumpStart || !p.jump.preciseTakeoff || p.jump.phase != 0 {
+		t.Fatal("route loss changed the verified takeoff or skipped the run-up")
+	}
 	p.jump = nil
 	s.Self = quake.Vec3{-1169.625, 1320.375, 88.125}
 	s.SelfVelocity = quake.Vec3{-95, -238.125, -310}

@@ -392,7 +392,14 @@ func (p *Planner) jumpCommand(cmd quake.UserCmd) (quake.UserCmd, bool) {
 		// Retain a bounded margin for horizontal drift around its landing.
 		travelLimit = math.Max(travelLimit, quake.Distance(j.from, j.landing)+64)
 	}
-	if s.Health <= 0 || s.Frame < j.frame || s.Frame-j.frame > 35 || quake.Distance(s.Self, j.from) > travelLimit {
+	frameLimit := 35
+	if j.preciseTakeoff && j.phase == 2 && j.motionMsec > 0 {
+		// The level pool crossing takes about 675 ms at gravity 800.
+		// With 10 ms commands the ordinary 35-frame cap ends near the apex.
+		// Keep the same preparation margin, scaling only the flight budget.
+		frameLimit += max(0, (675+int(j.motionMsec)-1)/int(j.motionMsec)-7)
+	}
+	if s.Health <= 0 || s.Frame < j.frame || s.Frame-j.frame > frameLimit || quake.Distance(s.Self, j.from) > travelLimit {
 		p.jump = nil
 		p.routeKnown = false
 		p.World.Command = CommandDecision{MoveSource: "none", AimSource: "none", Skill: skill, LimitReason: prefix + "_aborted"}
