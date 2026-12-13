@@ -341,6 +341,19 @@ func TestWare1LeavesLoweredWestPlatformTowardConnectedFloor(t *testing.T) {
 		t.Fatalf("expected the north walk-off to the checked lower floor, got %+v", p.jump)
 	}
 	p.jump = nil
+	// A fight can end on the western edge of the lowered brush. AAS
+	// still describes an ordinary walk almost 70 units below the actor.
+	s.Self = quake.Vec3{-1195.125, -1839.25, -97.875}
+	p.World.Route[0] = quake.Waypoint{Kind: 2, Position: quake.Vec3{-1192.9, -1820, -168}, ToArea: 2938}
+	if !p.planWare1WestPlatformExit(s) || p.jump == nil || p.jump.landing[2] > -160 {
+		t.Fatal("west edge did not reach the checked lower floor")
+	}
+	p.jump = nil
+	s.Self[0] = -1240
+	if p.planWare1WestPlatformExit(s) {
+		t.Fatal("not standing over the platform")
+	}
+	s.Self[0] = -1195.125
 	s.Movers[0].Origin[2] = 0
 	if p.planWare1WestPlatformExit(s) {
 		t.Fatal("an elevated platform must not use the lowered exit path")

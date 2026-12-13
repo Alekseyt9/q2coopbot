@@ -108,6 +108,7 @@ type Config struct {
 	TestLineCross                          bool
 	TestHoldPosition                       bool
 	TestHoldPositionMap                    string
+	TestCampaignCaptureWindow              *CampaignCaptureWindow
 	TestGroundEdgeProbe                    bool
 	TestNoAAS                              bool
 	TestDoorProbe                          bool
@@ -437,6 +438,9 @@ func Run(ctx context.Context, cfg Config) (runErr error) {
 	if cfg.TestLineCross && (!cfg.FramePaced || !cfg.Idle || cfg.TestSpawnMap != "base1") {
 		return fmt.Errorf("test.line_cross requires run.frame_paced, test.idle, and test.spawn_map=base1")
 	}
+	if cfg.TestCampaignCaptureWindow != nil && !cfg.TestCampaignCheckpointDiagnostic {
+		return fmt.Errorf("campaign capture window is restricted to checkpoint diagnostics")
+	}
 	if cfg.TestHoldPosition && !cfg.FramePaced {
 		return fmt.Errorf("test.hold_position requires run.frame_paced")
 	}
@@ -593,21 +597,22 @@ func Run(ctx context.Context, cfg Config) (runErr error) {
 		testSpawnMap:                     cfg.TestSpawnMap, testSpawnPosition: spawnPosition,
 		testSpawnClass: cfg.TestSpawnClass,
 		testGapStart:   cfg.TestGapStart, testGapFrames: cfg.TestGapFrames,
-		testLineCross:            cfg.TestLineCross,
-		testHoldPosition:         cfg.TestHoldPosition,
-		testHoldPositionMap:      cfg.TestHoldPositionMap,
-		testProjectileComparison: cfg.TestProjectileComparison,
-		testCombatBarrier:        cfg.TestCombatBarrier,
-		testSynchronous:          cfg.TestSynchronous,
-		testHitscanGuardProbe:    cfg.TestHitscanGuardProbe,
-		testTeacherVertical:      cfg.TestTeacherVertical,
-		testCombatAdvice:         cfg.TestCombatAdvice,
-		testLight:                cfg.TestLight,
-		testGroundEdgeProbe:      cfg.TestGroundEdgeProbe,
-		testDoorProbe:            cfg.TestDoorProbe,
-		testDoorPassProbe:        cfg.TestDoorPassProbe,
-		testButtonProbe:          cfg.TestButtonProbe,
-		testButtonAutoGoal:       cfg.TestButtonAutoGoal,
+		testLineCross:             cfg.TestLineCross,
+		testHoldPosition:          cfg.TestHoldPosition,
+		testCampaignCaptureWindow: cfg.TestCampaignCaptureWindow,
+		testHoldPositionMap:       cfg.TestHoldPositionMap,
+		testProjectileComparison:  cfg.TestProjectileComparison,
+		testCombatBarrier:         cfg.TestCombatBarrier,
+		testSynchronous:           cfg.TestSynchronous,
+		testHitscanGuardProbe:     cfg.TestHitscanGuardProbe,
+		testTeacherVertical:       cfg.TestTeacherVertical,
+		testCombatAdvice:          cfg.TestCombatAdvice,
+		testLight:                 cfg.TestLight,
+		testGroundEdgeProbe:       cfg.TestGroundEdgeProbe,
+		testDoorProbe:             cfg.TestDoorProbe,
+		testDoorPassProbe:         cfg.TestDoorPassProbe,
+		testButtonProbe:           cfg.TestButtonProbe,
+		testButtonAutoGoal:        cfg.TestButtonAutoGoal,
 	}
 	client.planner.TestDisableSearch = cfg.TestDisableSearch
 	client.planner.testCombatOnly = cfg.TestCombatOnly

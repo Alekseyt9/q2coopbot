@@ -76,6 +76,8 @@ func (c *Client) captureCheckpointRequest() error {
 	capture := checkpoint.Capture{CaptureRequest: request, Participant: c.name, Self: s.Self, Health: s.Health, SelfEntity: c.decoder.PlayerNumber}
 	if s.Map != request.Map || c.spawncount != request.Generation || s.Frame != request.Frame {
 		capture.Error = "client barrier anchor mismatch"
+	} else if c.testCampaignCaptureWindow != nil && !c.shouldHoldOnMap() {
+		capture.Error = "campaign capture window no longer active"
 	} else {
 		state, err := c.planner.CaptureCheckpoint()
 		if err != nil {

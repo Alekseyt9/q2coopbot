@@ -642,7 +642,9 @@ func Run(ctx context.Context, c Config, password string) (Result, error) {
 				if combatLoad && clockGeneration != gen {
 					return result, fmt.Errorf("loaded network clock advanced world or mismatched generation")
 				}
-				result.WorldUnadvanced = combatLoad && clockGeneration == gen
+				// Seeded campaign diagnostics can opt into the same server
+				// clock preservation without the combat pre-decision contract.
+				result.WorldUnadvanced = clockGeneration == gen
 				result.LoadAnchor = &Barrier{ID: manifest.Barrier.ID, Map: mapName, Frame: frame, Generation: gen, Boundary: manifest.Barrier.Boundary}
 				result.State = "load_held"
 				holdConfirmed = true

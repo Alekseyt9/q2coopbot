@@ -154,6 +154,7 @@ type Client struct {
 	testLineCross                           bool
 	testHoldPosition                        bool
 	testHoldPositionMap                     string
+	testCampaignCaptureWindow               *CampaignCaptureWindow
 	testWalkTarget                          quake.Vec3
 	testWalkRoute                           bool
 	testWalkRunIn                           bool
@@ -836,7 +837,7 @@ func (c *Client) run(ctx context.Context) error {
 			}
 			cmd, proposedCombatCommand, combatSelection, directCombat := c.combatCommand(combatObservation, now)
 			chatMessage := ""
-			holdPosition := c.testHoldPosition || c.testHoldPositionMap != "" && c.planner.World.Snapshot.Map == c.testHoldPositionMap
+			holdPosition := c.testHoldPosition || c.shouldHoldOnMap()
 			if !directCombat && !c.idle && !safetyStop && !holdPosition && !c.planner.testSetupHold && now.Sub(c.planner.World.Updated) <= 300*time.Millisecond {
 				chatMessage = c.planChat.command(c.planner, now)
 				if chatMessage != "" {

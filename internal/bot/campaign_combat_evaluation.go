@@ -28,10 +28,16 @@ func validateCampaignCheckpointDiagnostic(c Config) error {
 		if c.CheckpointMode != "" || !slices.Contains(c.CampaignRoute[:len(c.CampaignRoute)-1], c.TestHoldPositionMap) {
 			return fmt.Errorf("capture requires a nonterminal map on the campaign route")
 		}
-	} else if c.CheckpointMode != "resume" || c.TestHoldPositionMap != "" {
+		if w := c.TestCampaignCaptureWindow; w != nil {
+			if err := w.validate(c.CampaignRoute, c.TestHoldPositionMap); err != nil {
+				return err
+			}
+		}
+	} else if c.CheckpointMode != "resume" || c.TestHoldPositionMap != "" || c.TestCampaignCaptureWindow != nil {
 		return fmt.Errorf("campaign diagnostic restore requires resume without a hold")
 	}
 	c.TestCampaignCheckpointDiagnostic = false
+	c.TestCampaignCaptureWindow = nil
 	c.TestHoldPositionMap, c.CheckpointControl, c.CheckpointRestore, c.CheckpointMode = "", "", "", ""
 	return validateCampaignCombatEvaluation(c)
 }

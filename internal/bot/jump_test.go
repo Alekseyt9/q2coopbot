@@ -7,6 +7,24 @@ import (
 	"q2coopbot/internal/quake"
 )
 
+func TestPoolJumpKeepsSmallStepsUntilDescent(t *testing.T) {
+	p := Planner{jump: &jumpFlight{frame: 8, from: bunk1PoolJumpStart, landing: bunk1PoolJumpLanding,
+		phase: 2, airborne: true, preciseTakeoff: true, motionMsec: 10, steerVelocity: true, speed: 320}}
+	p.World.Snapshot = quake.Snapshot{Map: "bunk1", Health: 100, Self: quake.Vec3{-1128.875, 1433, 130.25}}
+	for _, frame := range []int{44, 60, 78} {
+		p.World.Snapshot.Frame = frame
+		move, active := p.jumpCommand(quake.UserCmd{Msec: 100})
+		if !active || p.jump == nil || move.Msec != 10 || p.World.Command.LimitReason != "jump_flight" {
+			t.Fatalf("aborted during short-step flight at %d", frame)
+		}
+	}
+	p.World.Snapshot.Frame = 110
+	p.jumpCommand(quake.UserCmd{})
+	if p.jump != nil || p.World.Command.LimitReason != "jump_aborted" {
+		t.Fatal("flight lost its upper bound")
+	}
+}
+
 func TestCopyRouteMovementKeepsAimAndPreciseJumpStep(t *testing.T) {
 	s := quake.Snapshot{DeltaAngles: [3]int16{1200, -2300, 0}}
 	// The jump moves along world X while the combat controller aims along Y.

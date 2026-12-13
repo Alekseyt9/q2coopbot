@@ -44,6 +44,21 @@ func policyClient(t *testing.T, mode string) *Client {
 	return &Client{decoder: &quake.Decoder{PlayerNumber: 1}, planner: p, latestFrame: s.Frame, combatControl: combatControl{mode: mode, provider: probeProvider{}}}
 }
 
+func TestCampaignCaptureDoesNotOverridePolicyBeforeWindow(t *testing.T) {
+	c := policyClient(t, "learned")
+	c.testHoldPositionMap = "base1"
+	c.planner.campaignMap = "base1"
+	c.testCampaignCaptureWindow = &CampaignCaptureWindow{MinFrame: c.latestFrame + 1}
+	o := c.combatObservation(time.Now())
+	if _, _, sel, direct := c.combatCommand(o, time.Now()); !direct || sel.Owner != "provider" {
+		t.Fatal("future hold replaced policy", sel)
+	}
+	c.testCampaignCaptureWindow.MinFrame = c.latestFrame
+	if _, _, sel, direct := c.combatCommand(o, time.Now()); direct || sel.Fallback != "setup_or_harness_override" {
+		t.Fatal("missed capture hold", sel)
+	}
+}
+
 func TestDirectProviderControlsAnglesWithoutTacticalAssistance(t *testing.T) {
 	c := policyClient(t, "learned")
 	o := c.combatObservation(time.Now())

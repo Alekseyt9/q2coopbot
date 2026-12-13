@@ -350,13 +350,25 @@ func (p *Planner) planWare1WestPlatformExit(s quake.Snapshot) bool {
 	route := p.World.Route
 	g := p.World.Geometry
 	if !ware1CubeTrial(s) || p.World.Goal != "reach_level_exit" || !s.OnGround || s.Health <= 0 || p.Nav == nil || !g.MovementComplete() ||
-		x < -1185 || x > -1110 || y < -1844 || y > -1736 || math.Abs(z+97.875) > 2 ||
+		x > -1110 || y < -1844 || y > -1736 || math.Abs(z+97.875) > 2 ||
 		len(route) == 0 || route[0].Kind != 2 || route[0].Position[2] > z-40 {
 		return false
 	}
 	for _, mover := range s.Movers {
 		if mover.Model != 12 || math.Abs(mover.Origin[2]+250) > 1 {
 			continue
+		}
+		// The lowered brush extends west of the AAS walking reach.
+		// Include its actual rim, but require support under the player.
+		model, ok := g.Model(mover.Model)
+		if !ok || x < model.Min[0]+mover.Origin[0] {
+			return false
+		}
+		feet := s.Self
+		feet[2] -= 2
+		support := g.TracePlayerWithEntities(s.Self, feet, false, []quake.Mover{mover}, nil)
+		if !support.Valid || support.StartSolid || support.Fraction >= 1 || support.Normal[2] < .7 {
+			return false
 		}
 		// The lowered brush still supports the player above the AAS route.
 		// Use the checked opening north of the false walk-off.
@@ -365,7 +377,8 @@ func (p *Planner) planWare1WestPlatformExit(s quake.Snapshot) bool {
 		top := g.TracePlayerWithEntities(s.Self, above, false, s.Movers, s.CollisionBodies)
 		floor := g.TracePlayerWithEntities(above, below, false, s.Movers, s.CollisionBodies)
 		if !top.Valid || top.StartSolid || top.Fraction < 1 || !floor.Valid || floor.StartSolid ||
-			floor.Fraction >= 1 || floor.Normal[2] < .7 || z-floor.End[2] < 40 || g.PlayerTouchesHazard(floor.End) {
+			floor.Fraction >= 1 || floor.Normal[2] < .7 || z-floor.End[2] < 40 || g.PlayerTouchesHazard(floor.End) ||
+			g.LaserMoveHazard(s.Self, above) || g.LaserMoveHazard(above, floor.End) {
 			return false
 		}
 		landing := floor.End

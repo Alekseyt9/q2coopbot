@@ -2,7 +2,6 @@ package bot
 
 import (
 	"fmt"
-	"math"
 	"q2coopbot/internal/quake"
 	"slices"
 	"sort"
@@ -24,14 +23,15 @@ type PlannerCheckpoint struct {
 }
 
 type CampaignCheckpoint struct {
-	UnitTrip         *CampaignUnitTripCheckpoint `json:"unit_trip,omitempty"`
-	UnitMaps         []string                    `json:"unit_maps,omitempty"`
-	Route            []string                    `json:"route,omitempty"`
-	RouteIndex       int                         `json:"route_index,omitempty"`
-	PreparationSpent *int                        `json:"preparation_spent_frames,omitempty"`
-	Map              string                      `json:"map"`
-	Destination      string                      `json:"destination"`
-	NextMap          string                      `json:"next_map"`
+	Traversal        *CampaignTraversalCheckpoint `json:"traversal,omitempty"`
+	UnitTrip         *CampaignUnitTripCheckpoint  `json:"unit_trip,omitempty"`
+	UnitMaps         []string                     `json:"unit_maps,omitempty"`
+	Route            []string                     `json:"route,omitempty"`
+	RouteIndex       int                          `json:"route_index,omitempty"`
+	PreparationSpent *int                         `json:"preparation_spent_frames,omitempty"`
+	Map              string                       `json:"map"`
+	Destination      string                       `json:"destination"`
+	NextMap          string                       `json:"next_map"`
 }
 
 type CheckpointResource struct {
@@ -60,6 +60,7 @@ func (p *Planner) CaptureCheckpoint() (PlannerCheckpoint, error) {
 		state.Campaign.Route = append([]string(nil), p.CampaignRoute...)
 		state.Campaign.RouteIndex = p.campaignRouteIndex
 		state.Campaign.UnitMaps = append([]string(nil), p.CampaignUnitMaps...)
+		state.Campaign.Traversal = p.captureTraversal(s.Map)
 		if p.campaignUnitTrip != nil {
 			trip, err := captureCampaignUnitTrip(p.campaignUnitTrip, s.Frame)
 			if err != nil {
@@ -125,26 +126,21 @@ func (state PlannerCheckpoint) validate(mapName string) error {
 		if err := validateCampaignUnitCheckpoint(c, state.Map); err != nil {
 			return err
 		}
+		if err := c.Traversal.validate(state.Map, c.Destination); err != nil {
+			return err
+		}
 	}
 	if state.Version != 1 || state.Map == "" || state.Map != mapName || state.CapturedFrame <= 0 || len(state.Resources) > 4096 || len(state.Goal) > 128 {
 		return fmt.Errorf("planner checkpoint identity/schema mismatch")
 	}
-	finite := func(point quake.Vec3) bool {
-		for _, v := range point {
-			if math.IsNaN(v) || math.IsInf(v, 0) || math.Abs(v) > 65536 {
-				return false
-			}
-		}
-		return true
-	}
 	for _, point := range []*quake.Vec3{state.GoalPoint, state.DeathPoint, state.Rendezvous} {
-		if point != nil && !finite(*point) {
+		if point != nil && !checkpointPointValid(*point) {
 			return fmt.Errorf("invalid checkpoint point")
 		}
 	}
 	ids := map[int]bool{}
 	for _, memory := range state.Resources {
-		if memory.Item.ID <= 0 || ids[memory.Item.ID] || !rememberedResource(memory.Item) || !finite(memory.Item.Origin) || memory.Age < 0 || memory.Age > 600 {
+		if memory.Item.ID <= 0 || ids[memory.Item.ID] || !rememberedResource(memory.Item) || !checkpointPointValid(memory.Item.Origin) || memory.Age < 0 || memory.Age > 600 {
 			return fmt.Errorf("invalid checkpoint resource")
 		}
 		ids[memory.Item.ID] = true
@@ -181,6 +177,7 @@ func (p *Planner) RestoreCheckpoint(state PlannerCheckpoint, fresh quake.Snapsho
 		p.campaignMap = state.Campaign.Map
 		p.campaignDestination = state.Campaign.Destination
 		p.campaignRouteIndex = state.Campaign.RouteIndex
+		p.restoreTraversal(state.Campaign.Traversal, fresh)
 		if state.Campaign.UnitTrip != nil {
 			trip, err := restoreCampaignUnitTrip(state.Campaign.UnitTrip, fresh)
 			if err != nil {
