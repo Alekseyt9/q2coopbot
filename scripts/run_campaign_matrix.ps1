@@ -16,6 +16,7 @@ param(
     [switch]$StopAtStall,
     [switch]$FullTrace,
     [switch]$NavigationTrace,
+    [switch]$RecordDemo,
     [switch]$PlanOnly
 )
 
@@ -112,7 +113,7 @@ function Start-Trial($Trial) {
             campaign_route=$route; campaign_unit_maps=$plan.unit_maps}
         output=@{trace_jsonl="$dir/bot.jsonl.gz"; combat_capture=$true; campaign_compact=(!$FullTrace)
             navigation_trace=[bool]$NavigationTrace
-            record_demo=$false; stop_file="$dir/stop"}
+            record_demo=[bool]$RecordDemo; stop_file="$dir/stop"}
         test=@{campaign_combat_evaluation=$true}
     }
     if (!$route.Count) { $cfg.run.Remove('campaign_unit_maps') }
