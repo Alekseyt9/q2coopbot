@@ -8,10 +8,13 @@ import (
 )
 
 type bunk1WarehouseProgress struct {
-	cubes       int
-	powered     bool
-	liftRunning bool
-	liftExited  bool
+	cubes               int
+	powered             bool
+	liftRunning         bool
+	liftExited          bool
+	liftZ               float64
+	liftSeen, liftStill int
+	recall              bool
 }
 
 var bunk1WarehouseLiftSwitch = quake.Vec3{-860, 1632, 296.125}
@@ -131,14 +134,10 @@ func (p *Planner) bunk1WarehouseLiftGoal(s quake.Snapshot) (quake.Vec3, bool) {
 			return quake.Vec3{}, false
 		}
 	}
-	if !progress.liftRunning {
-		for _, mover := range s.Movers {
-			if mover.Model == 37 && mover.Origin[2] < 610 {
-				progress.liftRunning = true
-				p.routeKnown = false
-				break
-			}
-		}
+	p.observeWarehouseLift(s)
+	if progress.recall {
+		p.World.Campaign.State = "resume_warehouse_lift"
+		return bunk1WarehouseLiftSwitch, true
 	}
 	if progress.liftRunning {
 		p.World.Campaign.State = "ride_warehouse_lift"
@@ -146,6 +145,48 @@ func (p *Planner) bunk1WarehouseLiftGoal(s quake.Snapshot) (quake.Vec3, bool) {
 	}
 	p.World.Campaign.State = "call_warehouse_lift"
 	return bunk1WarehouseLiftSwitch, true
+}
+
+// Train 37 is a toggle. Crossing the switch trigger during combat can
+// pause it mid-shaft. Only approach the switch after a continuous period
+// without vertical motion, off the platform, with the button released.
+func (p *Planner) observeWarehouseLift(s quake.Snapshot) {
+	w := &p.bunk1Warehouse
+	var lift, button quake.Mover
+	for _, m := range s.Movers {
+		switch m.Model {
+		case 37:
+			lift = m
+		case 36:
+			button = m
+		}
+	}
+	if lift.Model == 0 {
+		w.liftSeen, w.liftStill = 0, 0
+		w.recall = false
+		return
+	}
+	z := lift.Origin[2]
+	if !w.liftRunning && z < 610 {
+		w.liftRunning = true
+		p.routeKnown = false
+	}
+	reset := w.liftSeen == 0 || s.Frame < w.liftSeen || s.Frame-w.liftSeen > 4 || math.Abs(z-w.liftZ) > 0.5
+	if reset {
+		w.liftStill = s.Frame
+		w.liftZ = z
+	}
+	w.liftSeen = s.Frame
+	// Native end-of-travel waits last 20 frames. Avoid retriggering a
+	// moving train on an ordinary stop or while the switch is returning.
+	recall := w.liftRunning && s.Frame-w.liftStill >= 50 && z > 2 && z < 616 &&
+		button.Model == 36 && button.Origin == (quake.Vec3{}) &&
+		s.OnGround && math.Abs(s.Self[2]-296.125) < 3 && quake.Horizontal(s.Self, bunk1WarehouseLiftDock) < 210 &&
+		!campaignConfirmedThreat(s)
+	if w.recall != recall {
+		p.routeKnown = false
+		w.recall = recall
+	}
 }
 
 func (p *Planner) bunk1WarehouseLiftMove(s quake.Snapshot, cmd quake.UserCmd, keepAim bool) (quake.UserCmd, bool) {
@@ -206,7 +247,7 @@ func (p *Planner) bunk1WarehouseLiftMove(s quake.Snapshot, cmd quake.UserCmd, ke
 	}
 	target := bunk1WarehouseLiftSwitch
 	speed := 90.0
-	if !progress.liftRunning {
+	if !progress.liftRunning || progress.recall {
 		if keepAim || quake.Distance(s.Self, target) > 16 {
 			return cmd, false
 		}

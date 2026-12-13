@@ -106,6 +106,73 @@ func (p *Planner) jail1ExitMove(s quake.Snapshot, cmd quake.UserCmd) (quake.User
 		if quake.Horizontal(s.Self, jail1ExitButtonStand) <= 22 {
 			return p.campaignTouchButtonModel(s, cmd, 25, "jail1_exit_button", true)
 		}
+		// The west corner of the walkway is just outside the AAS.
+		// Clear the post before turning towards the button.
+		if s.Self[0] >= -2282 && s.Self[0] < -2144 && s.Self[1] >= 198 && s.Self[1] < 286 &&
+			math.Abs(s.Self[2]-40.125) <= 2 && p.World.Navigation == "direct_clear" {
+			for _, m := range s.Movers {
+				if m.Model == 61 && m.Origin == (quake.Vec3{}) && m.SolidKnown && m.Solid == 31 {
+					return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, quake.Vec3{-2160, 294, 40.125}, "jail1_exit_corner", 115)
+				}
+			}
+		}
+		// The AAS sees the deep exit trigger through the platform. Walk
+		// on its observed upper surface until the button is in reach.
+		if math.Abs(s.Self[0]-jail1ExitButtonStand[0]) < 110 &&
+			s.Self[1] >= 286 && s.Self[1] <= 424 && s.Self[2] >= 39 && s.Self[2] <= 58 {
+			for _, m := range s.Movers {
+				if m.Model == 61 && m.Origin == (quake.Vec3{}) && m.SolidKnown && m.Solid == 31 {
+					return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, jail1ExitButtonStand, "jail1_exit_deck", 115)
+				}
+			}
+		}
+	}
+	return cmd, false
+}
+
+func jail1LoweredGateCab(s quake.Snapshot) (quake.Mover, bool) {
+	for _, m := range s.Movers {
+		if m.Model == 64 && m.SolidKnown && m.Solid == 31 && m.Origin[0] == 0 && m.Origin[1] == 0 && math.Abs(m.Origin[2]+386) <= .125 {
+			return m, true
+		}
+	}
+	return quake.Mover{}, false
+}
+
+// There is no upper call button. After missing the downward ride, check
+// the whole trajectory and the actual lowered cab before leaving the lip.
+func (p *Planner) jail1MissedCabLanding(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	lift, ok := jail1LoweredGateCab(s)
+	if !ok || s.Self[0] < -2832 || s.Self[0] > -2808 || math.Abs(s.Self[1]+768) > 34 || math.Abs(s.Self[2]-432.125) > 2 || s.Ducked {
+		return cmd, false
+	}
+	model, ok := p.World.Geometry.Model(lift.Model)
+	if !ok {
+		return cmd, false
+	}
+	target := quake.Vec3{(model.Min[0] + model.Max[0]) * .5, (model.Min[1] + model.Max[1]) * .5, model.Max[2] + lift.Origin[2] + 24.125}
+	damage := estimatedDropDamage(s.Self[2]-target[2], 0, s.Gravity)
+	if damage > 25 || int(s.Health)-damage < 30 {
+		return cmd, false
+	}
+	plan := campaignDryLanding{level: s.Map, start: s.Frame, until: s.Frame + 12, area: p.Nav.ExactAreaFor(target), target: target, loweredGate: true}
+	if plan.area <= 0 {
+		return cmd, false
+	}
+	if _, ok := p.campaignDependencyNavigator(s).Route(target, p.goalPoint); !ok {
+		landed := s
+		landed.Self = target
+		if _, ok := p.regroupEntryRoute(landed, p.goalPoint); !ok {
+			return cmd, false
+		}
+	}
+	for _, speed := range []float64{155, 175, 135, 195} {
+		move := worldMove(cmd, s, target[0]-s.Self[0], target[1]-s.Self[1], speed, true)
+		if end, ok := p.forecastLanding(s, move, plan); ok {
+			p.dryLanding = &plan
+			p.recordDryLanding(end)
+			return move, true
+		}
 	}
 	return cmd, false
 }
@@ -128,9 +195,11 @@ func (p *Planner) jail1GateLiftDown(s quake.Snapshot, cmd quake.UserCmd) (quake.
 			}
 			break
 		}
-		target := jail1GateLiftReturn
+		target := quake.Vec3{(model.Min[0] + model.Max[0]) * .5, (model.Min[1] + model.Max[1]) * .5, jail1GateLiftReturn[2]}
 		if s.Self[0] > -2710 && s.Self[1] > -725 {
-			target = quake.Vec3{-2705, -715, 432.125}
+			// Aim through the corner. A point inside the approach zone
+			// itself makes the player brake before reaching the platform.
+			target = quake.Vec3{-2720, -736, 432.125}
 		}
 		if math.Abs(s.Self[2]-(model.Max[2]+24)) > 18 || quake.Horizontal(s.Self, target) < 6 {
 			break

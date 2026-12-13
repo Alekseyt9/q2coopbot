@@ -52,12 +52,14 @@ type ConfigFile struct {
 		System2 string `json:"system2"`
 	} `json:"models"`
 	Output struct {
-		CombatCapture bool   `json:"combat_capture"`
-		WorldJSON     string `json:"world_json"`
-		TraceJSONL    string `json:"trace_jsonl"`
-		DemoDM2       string `json:"demo_dm2"`
-		RecordDemo    *bool  `json:"record_demo"`
-		StopFile      string `json:"stop_file"`
+		CombatCapture   bool   `json:"combat_capture"`
+		CampaignCompact bool   `json:"campaign_compact"`
+		NavigationTrace bool   `json:"navigation_trace"`
+		WorldJSON       string `json:"world_json"`
+		TraceJSONL      string `json:"trace_jsonl"`
+		DemoDM2         string `json:"demo_dm2"`
+		RecordDemo      *bool  `json:"record_demo"`
+		StopFile        string `json:"stop_file"`
 	} `json:"output"`
 	Test struct {
 		CampaignCombatEvaluation           bool                   `json:"campaign_combat_evaluation"`
@@ -251,6 +253,8 @@ func LoadConfig(path string) (Config, error) {
 	}
 	cfg.System1Model, cfg.System2Model = file.Models.System1, file.Models.System2
 	cfg.CombatCapture = file.Output.CombatCapture
+	cfg.CampaignCompact = file.Output.CampaignCompact
+	cfg.NavigationTrace = file.Output.NavigationTrace
 	cfg.CombatMode, cfg.CombatProviderFile = file.Combat.Mode, resolve(file.Combat.ProviderFile)
 	cfg.CombatActionQualityGuard = file.Combat.ActionQualityGuard
 	cfg.CombatCheckedWallSlide = file.Combat.CheckedWallSlide

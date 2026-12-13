@@ -1,12 +1,16 @@
 package bot
 
-import "q2coopbot/internal/quake"
+import (
+	"math"
+	"q2coopbot/internal/quake"
+)
 
 type jail1TurbineProgress struct {
 	fuseSeen, stopped bool
 	lastFanFrame      int
 	fanAngles         quake.Vec3
 	passThrough       quake.Vec3
+	narrow            bool
 }
 
 var jail1FuseStand = quake.Vec3{-1864, -1372, -87.875}
@@ -124,6 +128,11 @@ func (p *Planner) jail1TurbineSwim(s quake.Snapshot, cmd quake.UserCmd) (quake.U
 		return move, true
 	}
 	target, passage := p.jail1TurbineLane(s)
+	if passage && p.jail1Turbine.narrow && cmd.Msec == 100 && cmd.Buttons == 0 && s.Teammate == nil {
+		if move, ok := p.jail1AlignPassage(s, cmd, target); ok {
+			return move, true
+		}
+	}
 	if !passage && s.Self[1] >= -1040 {
 		target = jail1TurbineOutlet
 		if s.Self[2] >= -155 {
@@ -217,6 +226,14 @@ func (p *Planner) jail1TurbineLane(s quake.Snapshot) (quake.Vec3, bool) {
 		trace := g.TracePlayerWithEntities(a, b, false, s.Movers, s.CollisionBodies)
 		return trace.Valid && !trace.StartSolid && trace.Fraction == 1
 	}
+	if progress.passThrough != (quake.Vec3{}) && progress.narrow {
+		entry := progress.passThrough
+		entry[1] = -1376
+		if !clear(entry, progress.passThrough) {
+			progress.passThrough = quake.Vec3{}
+			progress.narrow = false
+		}
+	}
 	if progress.passThrough == (quake.Vec3{}) {
 		fanObserved := false
 		for _, mover := range s.Movers {
@@ -229,6 +246,7 @@ func (p *Planner) jail1TurbineLane(s quake.Snapshot) (quake.Vec3, bool) {
 			return quake.Vec3{}, false
 		}
 		best := 1e9
+		var narrow []quake.Vec3
 		for x := -1704.0; x <= -1556; x += 4 {
 			for z := -388.0; z <= -304; z += 4 {
 				entry, exit := quake.Vec3{x, -1376, z}, quake.Vec3{x, -1278, z}
@@ -241,14 +259,54 @@ func (p *Planner) jail1TurbineLane(s quake.Snapshot) (quake.Vec3, bool) {
 				leftEntry[0], leftExit[0] = x-3, x-3
 				rightEntry[0], rightExit[0] = x+3, x+3
 				if !clear(leftEntry, leftExit) || !clear(rightEntry, rightExit) {
+					narrow = append(narrow, entry)
 					continue
 				}
 				progress.passThrough, best = exit, distance
 			}
 		}
+		if progress.passThrough == (quake.Vec3{}) && progress.stopped {
+			// A blade stopped at zero degrees leaves two very small
+			// apertures at the bottom. Check a margin on both axes at
+			// finer resolution, including the route to the mouth.
+			for _, base := range narrow {
+				for dx := -2.; dx <= 2; dx += .5 {
+					for dz := -2.; dz <= 2; dz += .5 {
+						entry := quake.Vec3{base[0] + dx, -1376, base[2] + dz}
+						exit := entry
+						exit[1] = -1278
+						distance := quake.Distance(s.Self, entry)
+						if distance >= best || !clear(s.Self, entry) || !clear(entry, exit) {
+							continue
+						}
+						fits := true
+						for _, off := range [][2]float64{{-.75, -.75}, {.75, -.75}, {-.75, .75}, {.75, .75}} {
+							from := quake.Vec3{entry[0] + off[0], entry[1], entry[2] + off[1]}
+							to := from
+							to[1] = exit[1]
+							if !clear(from, to) {
+								fits = false
+								break
+							}
+						}
+						if fits {
+							progress.passThrough, best, progress.narrow = exit, distance, true
+						}
+					}
+				}
+			}
+		}
 	}
 	if progress.passThrough == (quake.Vec3{}) {
 		return quake.Vec3{}, false
+	}
+	if progress.narrow && s.Self[1] < -1358 {
+		off := progress.passThrough
+		if math.Abs(s.Self[0]-off[0]) > .5 || math.Abs(s.Self[2]-off[2]) > .5 ||
+			math.Abs(s.SelfVelocity[0]) > 3 || math.Abs(s.SelfVelocity[2]) > 3 {
+			off[1] = -1376
+			return off, true
+		}
 	}
 	if clear(s.Self, progress.passThrough) {
 		return progress.passThrough, true
@@ -256,6 +314,52 @@ func (p *Planner) jail1TurbineLane(s quake.Snapshot) (quake.Vec3, bool) {
 	entry := progress.passThrough
 	entry[1] = -1376
 	return entry, true
+}
+
+// At 100 ms and water level three PM_Friction retains 70% of velocity.
+// PM_WaterMove halves the input speed and accelerates along the chosen
+// direction. Cancel transverse drift before advancing through the slot.
+func (p *Planner) jail1AlignPassage(s quake.Snapshot, cmd quake.UserCmd, target quake.Vec3) (quake.UserCmd, bool) {
+	g := p.World.Geometry
+	if c, ok := g.StaticPointContents(s.EyePoint()); !ok || c&57 != 32 || s.OnGround || g.PlayerTouchesHazard(target) {
+		return cmd, false
+	}
+	tr := g.TracePlayerWithEntities(s.Self, target, false, s.Movers, s.CollisionBodies)
+	if !tr.Valid || tr.StartSolid || tr.Fraction < 1 {
+		return cmd, false
+	}
+	var correction quake.Vec3
+	dot := 0.
+	for j := range correction {
+		desired := math.Max(-100, math.Min(100, (target[j]-s.Self[j])*6))
+		carry := .7 * s.SelfVelocity[j]
+		correction[j] = desired - carry
+		dot += carry * correction[j]
+	}
+	length := quake.Distance(quake.Vec3{}, correction)
+	if length < .1 {
+		return cmd, false
+	}
+	strength := math.Min(295, 2*(length+math.Max(0, dot/length)))
+	move, ok := swimToward(s, cmd, correction, strength/length)
+	if !ok || move.Up >= 10 {
+		// A positive upmove >= 10 triggers a separate swim impulse.
+		// Pitch into the requested direction to avoid that impulse.
+		move = cmd
+		move.Pitch = quake.PitchTo(quake.Vec3{}, correction, s.DeltaAngles[0])
+		move.Yaw = quake.YawTo(quake.Vec3{}, correction, s.DeltaAngles[1])
+		move.Forward = int16(math.Round(strength))
+		move.Side, move.Up = 0, 0
+		p.World.Command.AimSource = "jail1_turbine_align"
+	}
+	if move.Forward == 0 && move.Side == 0 && move.Up == 0 {
+		move.Up = 1
+	}
+	p.World.Command.MoveSource = "jail1_turbine_align"
+	p.World.Command.MovePoint = &target
+	p.World.Command.MoveLimitReason = ""
+	p.World.Command.LimitReason = ""
+	return move, true
 }
 
 func jail1LadderHatchGoal(s quake.Snapshot, d *CampaignDecision) (quake.Vec3, bool) {
@@ -312,6 +416,19 @@ func (p *Planner) jail1ObstacleShot(s quake.Snapshot, cmd quake.UserCmd) (quake.
 	muzzle := s.EyePoint()
 	muzzle[2] -= 8
 	if !g.ClearShot(muzzle, target) {
+		// The eastern end of the platform is close enough to the stand
+		// but the static corner occludes the fuse. Finish the approach
+		// while keeping the button released until visibility returns.
+		if model == 60 && p.Campaign && s.Teammate == nil && s.Self[0] > jail1FuseStand[0]+5 && cmd.Msec == 100 {
+			move := worldMove(cmd, s, jail1FuseStand[0]-s.Self[0], jail1FuseStand[1]-s.Self[1], 95, true)
+			next, why := g.ForecastDryStep(s, move)
+			if why == "" && next.OnGround && math.Abs(next.Self[2]-s.Self[2]) <= 1 &&
+				quake.Distance(next.Self, jail1FuseStand) < quake.Distance(s.Self, jail1FuseStand)-3 &&
+				g.ClearShot(quake.Vec3{next.Self[0], next.Self[1], next.Self[2] + 14}, target) && !g.PlayerTouchesHazard(next.Self) {
+				p.World.Command.MoveSource = "jail1_fuse_align"
+				return move, true
+			}
+		}
 		return cmd, true
 	}
 	for _, mover := range s.Movers {

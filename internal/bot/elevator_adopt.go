@@ -6,7 +6,14 @@ import (
 )
 
 func (p *Planner) elevatorAtUpperLanding(s quake.Snapshot, model quake.BSPModel, mover quake.Mover) bool {
-	if !s.OnGround || math.Abs(mover.Origin[2]-model.Origin[2]) > .125 || math.Abs(s.Self[2]-p.goalPoint[2]) > 16 || elevatorHullClear(s.Self, model, mover.Origin) || p.World.Geometry == nil {
+	// A campaign objective may be on a different floor several rooms
+	// beyond this lift. Check the actual AAS exit when resuming a ride.
+	atHeight := math.Abs(s.Self[2]-p.goalPoint[2]) <= 16
+	if p.Campaign && p.elevator != nil && p.elevator.model == mover.Model &&
+		p.elevator.exit[2]-p.elevator.gate[2] > 32 && math.Abs(s.Self[2]-p.elevator.exit[2]) <= 16 {
+		atHeight = true
+	}
+	if !s.OnGround || math.Abs(mover.Origin[2]-model.Origin[2]) > .125 || !atHeight || elevatorHullClear(s.Self, model, mover.Origin) || p.World.Geometry == nil {
 		return false
 	}
 	// Actual brush support at the player's feet distinguishes the deck from

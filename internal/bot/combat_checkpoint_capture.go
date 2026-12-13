@@ -47,7 +47,7 @@ func (c *Client) holdCombatCheckpoint() (bool, error) {
 		return false, nil
 	}
 	if c.latestFrame != r.Frame || c.lastMoveFrame != r.Frame-1 || c.spawncount != r.Generation || c.planner.World.Snapshot.Map != r.Map {
-		return true, fmt.Errorf("combat checkpoint world/command advanced before release")
+		return true, fmt.Errorf("checkpoint world/command advanced before release")
 	}
 	ready, err := checkpoint.SourceReleaseReady(c.checkpointControl+".released.json", *r)
 	if os.IsNotExist(err) || checkpoint.ControlSharingError(err) {

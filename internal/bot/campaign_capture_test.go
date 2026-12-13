@@ -50,6 +50,34 @@ func TestCheckpointWindowRejectsEarlyVisitFlightAndWrongRegion(t *testing.T) {
 	}
 }
 
+func TestWarehouseMilestonesFollowObjectiveProgress(t *testing.T) {
+	p := &Planner{campaignMap: "ware1"}
+	p.World.Snapshot = quake.Snapshot{Map: "ware1", Health: 10, OnGround: true}
+	w := &CampaignCaptureWindow{}
+	c := &Client{planner: p, testHoldPositionMap: "ware1", testCampaignCaptureWindow: w}
+	for _, step := range []struct {
+		name string
+		flag *bool
+	}{
+		{"ware1_train", &p.ware1Cubes.floorDoorActivated},
+		{"ware1_third_cube", &p.ware1Cubes.thirdCubePicked},
+		{"ware1_hoist", &p.ware1Cubes.storageHoistsStarted},
+	} {
+		w.Milestone = step.name
+		if w.validate([]string{"ware1", "bunk1"}, "ware1") != nil || w.validate([]string{"ware1", "ware2"}, "ware1") == nil || c.shouldHoldOnMap() {
+			t.Fatal("premature milestone or wrong destination", step.name)
+		}
+		*step.flag = true
+		if !c.shouldHoldOnMap() {
+			t.Fatal("missed", step.name)
+		}
+	}
+	p.ware1Cubes.storageHoistExited = true
+	if c.shouldHoldOnMap() {
+		t.Fatal("hoist already completed")
+	}
+}
+
 func TestWarehouseCheckpointPreservesObjectivesWithoutTransientMotion(t *testing.T) {
 	p := &Planner{campaignDestination: "bunk1", ware1Cubes: ware1CubeProgress{cubeCount: 1, fusePicked: true, floorDoorActivated: true,
 		cubeContactKnown: true, cubeContactFrame: 880, cargoTrainKnown: true, cargoTrainSeenAt: 890}}

@@ -326,6 +326,33 @@ func (p *Planner) campaignButtonVerificationPoint(s quake.Snapshot, d *CampaignD
 func (p *Planner) campaignDependencyButtonCommand(cmd quake.UserCmd) (quake.UserCmd, bool) {
 	d := p.campaignDependency
 	s := p.World.Snapshot
+	if d != nil && d.ButtonMoved && d.DoorModel == 63 && bunk1RouteButtonDoor(s, d) && p.campaignDestination == "ware1" &&
+		s.OnGround && s.Health > 0 && s.Teammate == nil && p.jump == nil && p.elevator == nil && s.Frame-d.buttonMovedAt > 12 &&
+		quake.Distance(s.Self, bunk1CrateLiftButtonStand) < 24 && bunk1DoorPairClosed(s, 63) {
+		for _, button := range s.Movers {
+			if button.Model != 65 || !button.SolidKnown || button.Solid != 31 {
+				continue
+			}
+			// Contact with the partly returned button can pin it halfway
+			// after the doors close. Give it room to reset, then require a
+			// fresh press. Never count that motion as a passable door.
+			if button.Origin == (quake.Vec3{}) {
+				d.ButtonMoved = false
+				d.buttonMovedAt = 0
+				break
+			}
+			if button.Origin == (quake.Vec3{4, 0, 0}) && s.Self[0] > -1567 && cmd.Msec == 100 && p.World.Geometry.MovementComplete() {
+				move := worldMove(cmd, s, -1, 0, 110, true)
+				move.Up = 0
+				next, why := p.World.Geometry.ForecastDryStep(s, move)
+				if why == "" && next.OnGround && next.Self[0] < s.Self[0]-4 && math.Abs(next.Self[2]-s.Self[2]) < 1 &&
+					!p.World.Geometry.PlayerTouchesHazard(next.Self) {
+					return move, true
+				}
+			}
+			break
+		}
+	}
 	if d != nil && d.DoorModel == 106 && d.Activation.Trigger.Model == 104 && d.ButtonMoved && ware1CubeTrial(s) {
 		return p.ware1EnterReturnAirlock(s, cmd)
 	}

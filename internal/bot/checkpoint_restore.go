@@ -37,7 +37,14 @@ func (c *Client) restoreCheckpointSnapshot(s quake.Snapshot) error {
 	if s.Map != source.Map || c.decoder.PlayerNumber != source.SelfEntity || c.spawncount == source.Generation {
 		return fmt.Errorf("checkpoint restore native identity/generation mismatch")
 	}
-	if s.Frame < 1 || !s.OnGround {
+	var state PlannerCheckpoint
+	if c.checkpointMode == "resume" {
+		if err := json.Unmarshal(source.Planner, &state); err != nil {
+			return err
+		}
+	}
+	turbine := state.TurbineSwim && c.combatControl.campaignEvaluation && c.scenario == nil
+	if s.Frame < 1 || !s.OnGround && !turbine {
 		return nil
 	}
 	if s.Health <= 0 {
@@ -68,11 +75,7 @@ func (c *Client) restoreCheckpointSnapshot(s quake.Snapshot) error {
 			}
 			receipt.RunnerElapsed = &state.Elapsed
 		}
-		var state PlannerCheckpoint
-		if err := json.Unmarshal(source.Planner, &state); err != nil {
-			return err
-		}
-		if err := next.RestoreCheckpoint(state, s, c.root); err != nil {
+		if err := next.restorePlannerCheckpoint(state, s, c.root, turbine); err != nil {
 			return err
 		}
 	} else {
@@ -80,7 +83,7 @@ func (c *Client) restoreCheckpointSnapshot(s quake.Snapshot) error {
 		next.World.Snapshot = s
 	}
 	var err error
-	receipt.Planner, err = next.CaptureCheckpoint()
+	receipt.Planner, err = next.capturePlannerCheckpoint(turbine)
 	if err != nil {
 		return err
 	}
@@ -88,6 +91,10 @@ func (c *Client) restoreCheckpointSnapshot(s quake.Snapshot) error {
 		return err
 	}
 	c.planner = &next
+	if c.testSynchronous && c.combatControl.campaignEvaluation && c.checkpointMode == "resume" {
+		c.firstMoveFrame, c.lastMoveFrame = -1, s.Frame-1
+		c.checkpointHeld = &checkpoint.CaptureRequest{Version: 1, ID: source.ID, Map: s.Map, Frame: s.Frame, Generation: c.spawncount, Boundary: checkpoint.CampaignResumeBoundary}
+	}
 	if runner != nil {
 		c.scenario = runner
 	}

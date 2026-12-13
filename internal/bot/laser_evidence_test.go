@@ -7,6 +7,64 @@ import (
 	"q2coopbot/internal/quake"
 )
 
+func TestWarehouseRelaySurvivesRepeatedSnapshotAndResume(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/ware1.aas"); err != nil {
+		t.Skip("requires local ware1 BSP")
+	}
+	t.Setenv("Q2_WARE1_POWER_CUBE_ROUTE", "1")
+	g, err := quake.LoadMap(root, "ware1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := Planner{campaignDestination: "bunk1", World: World{Map: "ware1", Geometry: &g}}
+	p.ware1Cubes.fusePicked = true
+	on := quake.Snapshot{Map: "ware1", Frame: 4563, DeltaFrame: -1, Self: quake.Vec3{-444, -648, 88}}
+	for i, o := range g.StaticLethalLaserOrigins() {
+		on.Beams = append(on.Beams, quake.BeamObservation{ID: i + 100, Origin: o})
+	}
+	off := on
+	off.Frame++
+	off.Self[1] -= 30
+	off.Beams = nil
+	p.observeLasers(quake.Snapshot{}, on)
+	p.observeLasers(on, off)
+	if !p.ware1FuseConfirmed() {
+		t.Fatal("missing eight removals")
+	}
+	p.observeLasers(off, off)
+	next := off
+	next.Frame++
+	p.observeLasers(off, next)
+	if !p.ware1FuseConfirmed() || len(p.laserOffOrigins(next.Frame)) != 8 {
+		t.Fatal("lost relay on repeated snapshot")
+	}
+	state := p.captureTraversal("ware1")
+	if err := state.validate("ware1", "bunk1"); err != nil || !state.Ware1.FuseRelayConfirmed {
+		t.Fatal("bad checkpoint", err)
+	}
+	q := Planner{World: World{Map: "ware1", Geometry: &g}}
+	off.Frame = 1
+	q.restoreTraversal(state, off)
+	q.observeLasers(off, off)
+	if !q.ware1FuseConfirmed() {
+		t.Fatal("restore lost fuse")
+	}
+	q.observeLasers(off, on)
+	if len(q.laserOffOrigins(on.Frame)) != 0 {
+		t.Fatal("fresh beam must revoke evidence")
+	}
+	q = Planner{World: World{Map: "ware1", Geometry: &g}}
+	q.restoreTraversal(state, on)
+	if q.ware1FuseConfirmed() {
+		t.Fatal("accepted conflicting fresh observation")
+	}
+	p.observeLasers(next, off)
+	if p.ware1FuseConfirmed() {
+		t.Fatal("frame reversal kept old relay memory")
+	}
+}
+
 func TestLaserRemovalRequiresStableViewAndExpires(t *testing.T) {
 	root := "../../workspace/runtime/q2go/baseq2"
 	if _, err := os.Stat(root + "/maps/base3.bsp"); err != nil {

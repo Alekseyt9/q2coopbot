@@ -174,24 +174,17 @@ func (p *Planner) bunk1PitShelfDescent(s quake.Snapshot, cmd quake.UserCmd) (qua
 	if p.jump == nil {
 		x, y, z := s.Self[0], s.Self[1], s.Self[2]
 		if !s.OnGround || s.Ducked || p.World.Goal != "reach_level_exit" || p.World.Navigation != "unreachable" ||
-			x < -755 || x > -713 || y < 369 || y > 410 || math.Abs(z+103.875) > 3 {
+			math.Abs(z+103.875) > 3 || s.Teammate != nil || p.button != nil {
 			return cmd, false
 		}
-		landing := quake.Vec3{x, 342, -168}
-		area := p.Nav.ExactAreaFor(quake.Vec3{x, 342, -167.875})
-		if area <= 0 {
+		if x < -805 || x > -197 || y < -309 || y > 432 {
 			return cmd, false
 		}
-		// The shelf has no onward walking reach. Validate a descent to the
-		// lower corridor against the route to the return lift.
-		goal := p.goalPoint
-		p.goalPoint = bunk1ReturnDock
-		ok := p.planWalkOffRoute([]quake.Waypoint{
-			{Position: s.Self, Kind: 7, ToArea: area},
-			{Position: landing, Kind: 7, ToArea: area},
-		})
-		p.goalPoint = goal
-		if !ok {
+		if x < -732 && y >= 369 {
+			// From the recessed corner the only open direction is east.
+			return p.bunk1SupportedRouteMoveAtSpeed(s, cmd, quake.Vec3{-724, y, z}, "bunk1_pit_shelf_rejoin", true, 100)
+		}
+		if !p.planBunk1PitDescent(s) {
 			return cmd, false
 		}
 		p.jump.bunk1PitShelfDrop = true
@@ -211,6 +204,53 @@ func (p *Planner) bunk1SpawnLiftExitActive(s quake.Snapshot, lift quake.Mover) b
 	return bunk1ReturnEnabled() && s.Map == "bunk1" && p.campaignDestination == "ware1" &&
 		lift.Model == 143 && lift.Origin[2] == 0 && s.OnGround && s.Self[0] >= 72 && s.Self[0] <= 176 &&
 		s.Self[1] >= -888 && s.Self[1] <= -790 && s.Self[2] >= 14 && s.Self[2] <= 27
+}
+
+// Several ledges around the same pit have no outgoing AAS reach. Search
+// the lower corridor toward the return dock, checking the actual horizontal
+// sweep, vertical clearance, floor support, hazards and onward connectivity.
+func (p *Planner) planBunk1PitDescent(s quake.Snapshot) bool {
+	return p.planSupportedWalkOff(s, bunk1ReturnDock)
+}
+
+func (p *Planner) planSupportedWalkOff(s quake.Snapshot, destination quake.Vec3) bool {
+	g := p.World.Geometry
+	goal := p.goalPoint
+	p.goalPoint = destination
+	defer func() { p.goalPoint = goal }()
+	heading := math.Atan2(destination[1]-s.Self[1], destination[0]-s.Self[0])
+	for _, delta := range [...]float64{0, -45, 45, -90, 90, -135, 135, 180} {
+		a := heading + delta*math.Pi/180
+		for _, distance := range [...]float64{56, 80, 95} {
+			landing := quake.Vec3{s.Self[0] + math.Cos(a)*distance, s.Self[1] + math.Sin(a)*distance, destination[2]}
+			area := p.Nav.ExactAreaFor(landing)
+			if area <= 0 {
+				continue
+			}
+			above := landing
+			above[2] = s.Self[2]
+			free := func(from, to quake.Vec3) bool {
+				tr := g.TracePlayerWithEntities(from, to, false, s.Movers, s.CollisionBodies)
+				return tr.Valid && !tr.StartSolid && tr.Fraction == 1
+			}
+			if !free(s.Self, above) || !free(above, landing) {
+				continue
+			}
+			landing[2] -= .125
+			if !p.planWalkOffRoute([]quake.Waypoint{{Position: s.Self, Kind: 7, ToArea: area}, {Position: landing, Kind: 7, ToArea: area}}) {
+				continue
+			}
+			// The walk-off planner can offset a blocked landing. Check
+			// that alternative against today's moving actors as well.
+			above = p.jump.landing
+			above[2] = s.Self[2]
+			if math.Abs(p.jump.landing[2]-destination[2]) < 2 && free(s.Self, above) && free(above, p.jump.landing) {
+				return true
+			}
+			p.jump = nil
+		}
+	}
+	return false
 }
 
 // Staying under the raised spawn lift keeps its occupancy trigger active.
@@ -545,7 +585,7 @@ func (p *Planner) bunk1MainLiftRejoin(s quake.Snapshot, cmd quake.UserCmd, keepA
 		return cmd, false
 	}
 	for _, lift := range s.Movers {
-		if lift.Model != 100 || lift.Origin[2] != 0 {
+		if lift.Model != 100 || math.Abs(lift.Origin[2]) > .125 {
 			continue
 		}
 		if _, grounded := p.World.Geometry.MoverFooting(lift, s.Self, 3); !grounded {
@@ -776,7 +816,11 @@ func (p *Planner) planBunk1NorthLiftDescent(s quake.Snapshot) {
 		}
 	}
 	damage := estimatedDropDamage(z-landing[2], s.SelfVelocity[2], s.Gravity)
-	if _, ok := p.Nav.Route(exit, p.goalPoint); !ok || !affordableDrop(s.Health, damage) {
+	// On the mandatory bridge descent the verified landing and walkable
+	// low exit above are the only way forward. Preserve the usual 25 HP
+	// reserve even when the conservative estimate exceeds a third of HP.
+	bridgeDrop := landing == bunk1NorthBridgeLanding && damage <= 17 && int(s.Health)-damage >= 25
+	if _, ok := p.Nav.Route(exit, p.goalPoint); !ok || (!affordableDrop(s.Health, damage) && !bridgeDrop) {
 		return
 	}
 	p.jump = &jumpFlight{from: s.Self, landing: landing, frame: s.Frame, speed: speed, phase: 2, drop: true, duck: duck, expectedDamage: damage}
@@ -1725,14 +1769,18 @@ func (p *Planner) bunk1SupportedRouteMoveAtSpeed(s quake.Snapshot, cmd quake.Use
 }
 
 func (p *Planner) bunk1SupportedRouteStep(from, velocity quake.Vec3, movers []quake.Mover, bodies []quake.Object) (quake.Vec3, bool) {
+	return p.supportedCampaignStep(from, velocity, false, movers, bodies)
+}
+
+func (p *Planner) supportedCampaignStep(from, velocity quake.Vec3, ducked bool, movers []quake.Mover, bodies []quake.Object) (quake.Vec3, bool) {
 	g := p.World.Geometry
-	step, clear := g.StepSlidePlayerWithEntities(from, velocity, .1, false, movers, bodies)
+	step, clear := g.StepSlidePlayerWithEntities(from, velocity, .1, ducked, movers, bodies)
 	if !clear || quake.Horizontal(from, step.Position) < 1 {
 		return from, false
 	}
 	floor := step.Position
 	floor[2] -= 18
-	support := g.TracePlayerWithEntities(step.Position, floor, false, movers, bodies)
+	support := g.TracePlayerWithEntities(step.Position, floor, ducked, movers, bodies)
 	if !support.Valid || support.StartSolid || support.Fraction >= 1 || support.Normal[2] < .7 ||
 		g.PlayerTouchesHazard(step.Position) || g.LaserMoveHazard(from, step.Position) {
 		return from, false

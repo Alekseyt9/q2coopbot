@@ -36,6 +36,66 @@ type healthRetry struct {
 	failures int
 }
 
+// Several unreachable kits can occupy the entire route by taking turns.
+// Count time actually spent seeking health across target changes. A real
+// gain, a new life or a new map clears the history. During a break the bot
+// can still take a visible kit within a short, verified walk.
+type campaignHealthSearch struct {
+	frame, spent, window, until int
+	hp                          int16
+}
+
+func (p *Planner) observeCampaignHealthSearch(s quake.Snapshot) {
+	b := &p.healthSearch
+	if !p.Campaign || s.Teammate != nil || s.Health <= 0 || s.PMType != 0 {
+		*b = campaignHealthSearch{}
+		return
+	}
+	if b.hp <= 0 || s.Frame < b.frame || s.Health > b.hp || s.Frame-b.frame > 25 {
+		*b = campaignHealthSearch{frame: s.Frame, hp: s.Health, window: s.Frame}
+		return
+	}
+	if s.Frame == b.frame {
+		return
+	}
+	if b.until > 0 && s.Frame >= b.until || s.Frame-b.window >= 600 && b.until == 0 {
+		b.window, b.spent, b.until = s.Frame, 0, 0
+	}
+	if b.until == 0 && p.World.Goal == "recover_health" {
+		b.spent += s.Frame - b.frame
+		if b.spent >= 220 {
+			b.until = s.Frame + 350
+			p.healthActive = false
+			p.routeKnown = false
+		}
+	}
+	b.frame, b.hp = s.Frame, s.Health
+}
+
+func (p *Planner) nearbyCampaignHealth(s quake.Snapshot) (quake.Vec3, bool) {
+	if !p.World.Geometry.MovementComplete() || p.Nav == nil {
+		return quake.Vec3{}, false
+	}
+	var best quake.Vec3
+	limit := 145.0
+	found := false
+	for _, item := range s.Pickups {
+		at := healthStand(item.Origin)
+		if item.Class != "item_health" || !healthRecoveryUseful(s, item) || !p.healthAllowed(item.Origin, s.Frame) ||
+			quake.Distance(s.Self, at) > 120 || math.Abs(s.Self[2]-at[2]) > 24 || !p.exitHealthAllowed(s, item, false) {
+			continue
+		}
+		trace := p.World.Geometry.TracePlayerWithEntities(s.Self, at, s.Ducked, s.Movers, s.CollisionBodies)
+		if !trace.Valid || trace.StartSolid || trace.Fraction < 1 {
+			continue
+		}
+		if cost, ok := p.resourceWalkingRoute(s.Self, at); ok && cost < limit {
+			best, limit, found = at, cost, true
+		}
+	}
+	return best, found
+}
+
 // Ordinary baseq2 health is capped at 100. Don't spend a large kit on a
 // scratch, including when a strategic recovery request overrides following.
 // Critical health takes priority; unknown models use a conservative 25 HP.
@@ -67,6 +127,9 @@ func (p *Planner) healthGoal(s quake.Snapshot) (quake.Vec3, bool) {
 	if p.exitPreparationDone() && p.nearCampaignExit(s) && s.Health >= 45 {
 		p.healthActive = false
 		return quake.Vec3{}, false
+	}
+	if p.Campaign && s.Teammate == nil && s.Frame < p.healthSearch.until {
+		return p.nearbyCampaignHealth(s)
 	}
 	if at, ok := p.base2ClosedGateHealth(s); ok {
 		return at, true
@@ -166,7 +229,7 @@ func (p *Planner) abandonHealthGoal(s quake.Snapshot, goal quake.Vec3) {
 	origin[2] -= 9.125
 	retry := p.healthBanned[origin]
 	delay := 150
-	if p.Campaign && s.Map == "bunk1" && s.Teammate == nil && p.campaignDestination == "ware1" && s.Health >= 20 {
+	if p.Campaign && s.Teammate == nil && s.Health >= 20 {
 		// An unreachable kit can come back into range every lap. Give
 		// the exit or a different kit more time after repeat failures.
 		delay <<= retry.failures

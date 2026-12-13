@@ -22,7 +22,7 @@ func (m *MapInfo) GroundFrictionStatus(origin Vec3) string {
 	c := m.collision
 	// Conservative brush/standing-hull overlap. Extra rejection is preferable
 	// to assuming ordinary friction in a liquid or conveyor current volume.
-	for _, index := range c.worldBrushes {
+	for _, index := range c.nearbyBrushes(origin, origin, Vec3{-16, -16, -24}, Vec3{16, 16, 32}) {
 		b := c.brushes[index]
 		if b.contents&(8|16|32|0xFC0000) == 0 {
 			continue

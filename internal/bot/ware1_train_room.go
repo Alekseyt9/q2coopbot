@@ -15,6 +15,29 @@ var (
 	ware1ThirdCubeLip  = quake.Vec3{160, -1748, -103.875}
 )
 
+func (p *Planner) ware1OnTrainBank(s quake.Snapshot) bool {
+	if !s.OnGround || math.Abs(s.Self[2]+199.875) >= 4 {
+		return false
+	}
+	if s.Self[1] < -2171 {
+		return true
+	}
+	// A player hull can already stand on the south bank while its
+	// center is still over the track. Verify the static bank and the
+	// onward walk instead of routing back across the live tracks.
+	if s.Self[1] >= -2152 || s.Self[0] < -864 || s.Self[0] > -100 || p.World.Geometry == nil || p.Nav == nil {
+		return false
+	}
+	below := s.Self
+	below[2] -= 2
+	floor := p.World.Geometry.TracePlayerWithEntities(s.Self, below, false, nil, nil)
+	if !floor.Valid || floor.StartSolid || floor.Fraction >= 1 || floor.Normal[2] < .7 || p.World.Geometry.PlayerTouchesHazard(s.Self) {
+		return false
+	}
+	route, ok := p.Nav.Route(s.Self, ware1TrainConsole)
+	return ok && len(route) > 0 && route[0].Kind == 2 && route[0].Position[1] <= s.Self[1]
+}
+
 func (p *Planner) ware1TrainConsoleDependency(s quake.Snapshot) *CampaignDependency {
 	g := p.World.Geometry
 	if !p.ware1Cubes.trainBankReached || p.ware1Cubes.trainActivated || p.Nav == nil || g == nil ||
@@ -349,6 +372,12 @@ func (p *Planner) planWare1WestPlatformExit(s quake.Snapshot) bool {
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
 	route := p.World.Route
 	g := p.World.Geometry
+	// A corner detour can prepend a short point on the moving brush.
+	// Check the first real AAS reach when it is still below the deck.
+	if len(route) >= 2 && route[0].ToArea == 0 && route[0].Kind == 2 &&
+		quake.Distance(route[0].Position, s.Self) <= 20 && route[1].ToArea != 0 {
+		route = route[1:]
+	}
 	if !ware1CubeTrial(s) || p.World.Goal != "reach_level_exit" || !s.OnGround || s.Health <= 0 || p.Nav == nil || !g.MovementComplete() ||
 		x > -1110 || y < -1844 || y > -1736 || math.Abs(z+97.875) > 2 ||
 		len(route) == 0 || route[0].Kind != 2 || route[0].Position[2] > z-40 {
@@ -490,11 +519,53 @@ func (p *Planner) ware1StepUpClear(s quake.Snapshot, move quake.UserCmd) bool {
 		support.Fraction < 1 && support.Normal[2] >= .7 && !g.PlayerTouchesHazard(end)
 }
 
+// A fall off the west end of the train bank can leave the player on
+// either side of the track supports, even after collecting all cubes.
+// Each side has a continuous strip of floor. Cross only at the ladder.
+func (p *Planner) ware1OuterTrackLane(s quake.Snapshot, cmd quake.UserCmd, keepAim bool) (quake.UserCmd, bool) {
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if x < -863 || x >= 157 || y < -2100 || y > -1990 || math.Abs(z+327.875) > 1 ||
+		!s.PMStateKnown || !s.OnGround && s.SelfVelocity != (quake.Vec3{}) {
+		return cmd, false
+	}
+	lane := -2010.0
+	if y < -2048 {
+		if x >= -214 {
+			return cmd, false
+		}
+		lane = -2080
+	}
+	target := quake.Vec3{158, lane, z}
+	if math.Abs(lane-y) > 2 && x < 142 {
+		target[0] = x
+	} else if x >= 142 {
+		target[1] = y
+	}
+	if keepAim && (p.World.Goal != "reach_level_exit" || !bunk1MoveMaintainsEnemyDistance(s, target)) {
+		return cmd, false
+	}
+	move := worldMove(cmd, s, target[0]-x, target[1]-y, min(85, 10*quake.Horizontal(s.Self, target)), keepAim)
+	move.Up = -200
+	next, reason := p.World.Geometry.ForecastDryStep(s, move)
+	if reason != "" || !next.OnGround || math.Abs(next.Self[2]-z) > 1 ||
+		quake.Horizontal(next.Self, target) >= quake.Horizontal(s.Self, target) ||
+		p.World.Geometry.PlayerTouchesHazard(next.Self) {
+		return cmd, false
+	}
+	p.World.Command.MoveSource = "ware1_track_lane"
+	return move, true
+}
+
 func (p *Planner) ware1TrackUnderpass(s quake.Snapshot, cmd quake.UserCmd, keepAim bool) (quake.UserCmd, bool) {
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
 	if !ware1CubeTrial(s) || !p.ware1Cubes.secondCubePicked || p.World.Geometry == nil ||
-		!s.OnGround || s.Health <= 0 || (!keepAim && campaignConfirmedThreat(s)) ||
-		x < -214 || x > 174 || y < -2100 || y > -2032 || z < -330 || z > -321 {
+		s.Health <= 0 || (!keepAim && campaignConfirmedThreat(s)) || z < -330 || z > -321 {
+		return cmd, false
+	}
+	if move, ok := p.ware1OuterTrackLane(s, cmd, keepAim); ok {
+		return move, true
+	}
+	if !s.OnGround || x < -214 || x > 174 || y < -2100 || y > -2032 {
 		return cmd, false
 	}
 	for _, mover := range s.Movers {
@@ -546,7 +617,7 @@ func (p *Planner) ware1TrackUnderpass(s quake.Snapshot, cmd quake.UserCmd, keepA
 func (p *Planner) ware1TrackLadder(s quake.Snapshot, cmd quake.UserCmd, keepAim bool) (quake.UserCmd, bool) {
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
 	g := p.World.Geometry
-	if !ware1CubeTrial(s) || !p.ware1Cubes.secondCubePicked || p.ware1Cubes.trackLadderClimbed ||
+	if !ware1CubeTrial(s) || !p.ware1Cubes.secondCubePicked ||
 		g == nil || s.Health <= 0 || (!keepAim && campaignConfirmedThreat(s)) ||
 		x < 128 || x > 192 || y < -2083 || y > -1940 || z < -339 {
 		return cmd, false
@@ -568,7 +639,7 @@ func (p *Planner) ware1TrackLadder(s quake.Snapshot, cmd quake.UserCmd, keepAim 
 	center := (model.Min[0]+model.Max[0])/2 + ladder.Origin[0]
 	front := model.Min[1] + ladder.Origin[1] - 16
 	// Switch to climbing before a full walking step would clip the face.
-	if y < front-2 || math.Abs(x-center) > 4 {
+	if y < front-7 || math.Abs(x-center) > 4 {
 		if !s.OnGround {
 			return cmd, false
 		}
@@ -606,7 +677,7 @@ func (p *Planner) ware1TrackLadder(s quake.Snapshot, cmd quake.UserCmd, keepAim 
 func (p *Planner) ware1LeaveTrackLadder(s quake.Snapshot, cmd quake.UserCmd, keepAim bool) (quake.UserCmd, bool) {
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
 	g := p.World.Geometry
-	if !ware1CubeTrial(s) || !p.ware1Cubes.secondCubePicked || p.ware1Cubes.trackLadderClimbed ||
+	if !ware1CubeTrial(s) || !p.ware1Cubes.secondCubePicked ||
 		g == nil || s.Health <= 0 || x < 128 || x > 192 || y < -1940 || y > -1908 || z < -98 || z > -32 {
 		return cmd, false
 	}
@@ -692,7 +763,8 @@ func (p *Planner) ware1CubeVent(s quake.Snapshot, cmd quake.UserCmd) (quake.User
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
 	if !ware1CubeTrial(s) || !p.ware1Cubes.thirdCubePicked || p.ware1Cubes.flagPicked ||
 		p.World.Geometry == nil || !s.OnGround || s.Health <= 0 || campaignConfirmedThreat(s) ||
-		x < -42 || (x < -38 && z < -42) || x > 228 || y < -1954 || y > -1620 || z < -106 || z > -37 ||
+		x < -42 || (x < -38 && z < -42) || x > 240 || y < -1954 || y > -1620 || z < -106 || z > -37 ||
+		(x > 228 && (y > -1808 || math.Abs(z+103.875) > 2)) ||
 		(y < -1936 && (x < 92 || math.Abs(z+103.875) > 2)) {
 		return cmd, false
 	}
@@ -914,7 +986,7 @@ func (p *Planner) ware1StairDescent(s quake.Snapshot, cmd quake.UserCmd) (quake.
 		x >= 608 && x <= 672 && y >= -1160 && y <= -850 && z >= -234 && z <= -70 &&
 		math.Abs(first.Position[0]-640) <= 2 && first.Position[1] >= y-8 && first.Position[1] <= -842:
 		centerX, speed, source = 640, 115, "ware1_storage_stair_descent"
-	case p.ware1Cubes.thirdCubePicked && x >= -352 && x <= -318 && y >= -1320 && y <= -1292 && z >= -26 && z <= -14 &&
+	case p.ware1Cubes.thirdCubePicked && x >= -352 && x <= -318 && y >= -1336 && y <= -1292 && z >= -26 && z <= -14 &&
 		(first.ToArea == 2327 || first.ToArea == 2319):
 		// The two vent steps are close together. Move slowly enough to
 		// check each tread before reaching the next drop.
@@ -998,15 +1070,37 @@ func (p *Planner) ware1ClimbRouteLadder(s quake.Snapshot, cmd quake.UserCmd) (qu
 	return cmd, true
 }
 
+func (p *Planner) ware1StagingDescent() bool {
+	// A fall below the return ladder requires the same shaft again.
+	// The cargo hoists stay powered, so the button is no longer our goal.
+	return p.goalPoint == ware1HoistStaging && p.ware1Cubes.storageHoistsStarted &&
+		!p.ware1Cubes.storageHoistExited && !p.ware1Cubes.flagPicked
+}
+
 func (p *Planner) ware1StorageLowerLift(s quake.Snapshot, cmd quake.UserCmd, keepAim bool) (quake.UserCmd, bool) {
+	p.observeWare1StorageLift(s)
+	if p.jump != nil && p.jump.ware1LiftExit || p.planWare1ObstructedLiftExit(s) {
+		decision := p.World.Command
+		move, ok := p.jumpCommand(quake.UserCmd{Msec: cmd.Msec})
+		if !keepAim {
+			p.World.Command.MoveSource = "ware1_obstructed_lift_exit"
+			return move, ok
+		}
+		decision.Skill = p.World.Command.Skill
+		decision.MoveSource = "ware1_obstructed_lift_exit"
+		decision.MoveLimitReason = p.World.Command.LimitReason
+		p.World.Command = decision
+		return copyRouteMovement(cmd, move, s), ok
+	}
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
 	g := p.World.Geometry
-	if !ware1CubeTrial(s) || !p.ware1Cubes.thirdCubePicked || p.ware1Cubes.storageHoistsStarted ||
+	staging := p.ware1StagingDescent()
+	if !ware1CubeTrial(s) || !p.ware1Cubes.thirdCubePicked || p.ware1Cubes.storageHoistsStarted && !staging ||
 		g == nil || s.Health <= 0 || !keepAim && campaignConfirmedThreat(s) {
 		return cmd, false
 	}
 	const exitY = -720
-	if s.OnGround && p.goalPoint == ware1HoistButtonApproach && math.Abs(z+487.875) <= 2 &&
+	if s.OnGround && (p.goalPoint == ware1HoistButtonApproach || staging) && math.Abs(z+487.875) <= 2 &&
 		x >= 455 && x <= 524 && y >= -744 && (y <= -700 || x >= 460 && y <= -669) {
 		// Keep moving along the open north aisle after leaving the deck.
 		// A combat strafe south here runs into the blocked side of the shaft.
@@ -1031,7 +1125,7 @@ func (p *Planner) ware1StorageLowerLift(s quake.Snapshot, cmd quake.UserCmd, kee
 	if lift.Model == 0 {
 		return cmd, false
 	}
-	if s.OnGround && p.goalPoint == ware1HoistButtonApproach && math.Abs(z+487.875) <= 2 &&
+	if s.OnGround && (p.goalPoint == ware1HoistButtonApproach || staging) && math.Abs(z+487.875) <= 2 &&
 		lift.SolidKnown && lift.Solid == 31 && math.Abs(lift.Origin[2]) <= 1 &&
 		x >= 380 && x < 460 && y >= -680 && y <= -669 {
 		// Once the hoist rises, its shaft blocks the direct turn toward
@@ -1054,6 +1148,11 @@ func (p *Planner) ware1StorageLowerLift(s quake.Snapshot, cmd quake.UserCmd, kee
 	below[2]--
 	foot := g.TracePlayerWithMovers(s.Self, below, s.Ducked, []quake.Mover{lift})
 	riding := s.OnGround && foot.Valid && !foot.StartSolid && foot.Fraction < 1 && foot.Normal[2] >= .7
+	if riding && staging {
+		// The static west bank also passes the ground trace. When the
+		// cab is below it, step back to the waiting spot first.
+		_, riding = g.MoverFooting(lift, s.Self, 2)
+	}
 	if !riding && (keepAim || y < -786) {
 		return cmd, false
 	}
@@ -1090,6 +1189,118 @@ func (p *Planner) ware1StorageLowerLift(s quake.Snapshot, cmd quake.UserCmd, kee
 	}
 	p.World.Command.MoveSource = "ware1_storage_lower_lift"
 	return move, true
+}
+
+// Door 42 reverses each time an actor underneath blocks its descent.
+// The platform may never touch the low floor. Use the open east aisle
+// only with a real obstruction and a verified zero-damage walk-off.
+// A fallen actor can block door 42 for multiple cycles after it drops
+// out of the enemy list. Observe an actual reversal short of the lower
+// stop. Never infer an obstruction from one sample of an ascending car.
+type ware1LiftTravel struct {
+	id, frame            int
+	height               float64
+	descending, reversed bool
+}
+
+func (p *Planner) observeWare1StorageLift(s quake.Snapshot) {
+	w := &p.ware1Cubes.lowerLift
+	if !p.Campaign || s.Map != "ware1" || s.Health <= 0 || s.Teammate != nil || !p.ware1Cubes.thirdCubePicked || !s.OnGround ||
+		s.Self[0] < 350 || s.Self[0] > 450 || s.Self[1] < -808 || s.Self[1] > -666 || !p.World.Geometry.MovementComplete() {
+		*w = ware1LiftTravel{}
+		return
+	}
+	if w.frame == s.Frame && w.id > 0 {
+		return
+	}
+	for _, m := range s.Movers {
+		if m.Model != 42 || !m.SolidKnown || m.Solid != 31 || m.Angles != (quake.Vec3{}) || m.ID <= 0 {
+			continue
+		}
+		if _, ok := p.World.Geometry.MoverFooting(m, s.Self, 2); !ok {
+			break
+		}
+		z := m.Origin[2]
+		if w.id != m.ID || s.Frame != w.frame+1 || math.Abs(z-w.height) > 7 || z <= -242 || z >= -120 {
+			*w = ware1LiftTravel{id: m.ID, frame: s.Frame, height: z}
+			return
+		}
+		if z < w.height {
+			w.descending = true
+		}
+		if z > w.height && w.descending && w.height < -155 {
+			w.reversed = true
+		}
+		w.frame, w.height = s.Frame, z
+		return
+	}
+	*w = ware1LiftTravel{}
+}
+
+func (p *Planner) planWare1ObstructedLiftExit(s quake.Snapshot) bool {
+	if s.Map != "ware1" || p.jump != nil || p.elevator != nil || !s.OnGround || s.Ducked || s.Health <= 0 ||
+		p.Nav == nil || (p.goalPoint != ware1HoistButtonApproach || p.ware1Cubes.storageHoistsStarted) && !p.ware1StagingDescent() || !ware1CubeTrial(s) ||
+		!p.ware1Cubes.thirdCubePicked || !p.World.Geometry.MovementComplete() ||
+		s.Self[0] < 370 || s.Self[0] > 432 || s.Self[1] < -766 || s.Self[1] > -700 ||
+		s.Self[2] < -422 || s.Self[2] > -365 || math.Hypot(s.SelfVelocity[0], s.SelfVelocity[1]) > 32 {
+		return false
+	}
+	g := p.World.Geometry
+	deck := false
+	for _, m := range s.Movers {
+		if m.Model == 42 && m.SolidKnown && m.Solid == 31 && m.Origin[2] < -125 {
+			_, deck = g.MoverFooting(m, s.Self, 2)
+			break
+		}
+	}
+	if !deck {
+		return false
+	}
+	w := p.ware1Cubes.lowerLift
+	occupied := w.reversed && w.frame == s.Frame && w.id > 0
+	for _, e := range s.Enemies {
+		lo, hi, solid := e.SolidBounds()
+		if solid && e.Origin[2] < s.Self[2]-36 && e.Origin[2]+hi[2] > -513 &&
+			e.Origin[0]+hi[0] > 360 && e.Origin[0]+lo[0] < 440 &&
+			e.Origin[1]+hi[1] > -792 && e.Origin[1]+lo[1] < -680 {
+			occupied = true
+			break
+		}
+	}
+	if !occupied {
+		return false
+	}
+	for _, y := range []float64{-702, -686, -720} {
+		end := quake.Vec3{520, y, -487.875}
+		if estimatedDropDamage(s.Self[2]-end[2], s.SelfVelocity[2], s.Gravity) != 0 {
+			return false
+		}
+		above := end
+		above[2] = s.Self[2]
+		if t := g.TracePlayerWithEntities(s.Self, above, false, s.Movers, s.CollisionBodies); !t.Valid || t.StartSolid || t.Fraction < 1 || g.LaserMoveHazard(s.Self, above) {
+			continue
+		}
+		clear := true
+		for _, x := range []float64{480, 500, 520, 540} {
+			a, b := above, end
+			a[0], b[0], b[2] = x, x, end[2]-4
+			foot := g.TracePlayerWithEntities(a, b, false, s.Movers, s.CollisionBodies)
+			if !foot.Valid || foot.StartSolid || foot.Fraction >= 1 || foot.Normal[2] < .7 || math.Abs(foot.End[2]-end[2]) > 2 ||
+				g.PlayerTouchesHazard(foot.End) || g.LaserMoveHazard(a, foot.End) {
+				clear = false
+				break
+			}
+		}
+		if !clear {
+			continue
+		}
+		if _, ok := p.Nav.Route(end, p.goalPoint); !ok {
+			continue
+		}
+		p.jump = &jumpFlight{from: s.Self, landing: end, frame: s.Frame, speed: 138, phase: 2, drop: true, ware1LiftExit: true}
+		return true
+	}
+	return false
 }
 
 func (p *Planner) ware1StorageHoistButton(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {

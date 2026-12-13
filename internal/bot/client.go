@@ -23,9 +23,12 @@ import (
 )
 
 type Client struct {
+	campaignClock                           campaignFrameClock
 	travelProgress                          CampaignProgress
+	visitCoverage                           CampaignCoverage
 	travelRecovery                          bool
 	travelWall                              campaignWallRecovery
+	floorPath                               *campaignFloorPath
 	exitWall                                campaignWallRecovery
 	finaleReady, finalCinematic             bool
 	campaignWon                             bool
@@ -115,6 +118,7 @@ type Client struct {
 	attacks                                 int
 	worldFile                               string
 	traceFile                               io.Writer
+	campaignJournal                         *campaignJournal
 	demo                                    *quake.DemoRecorder
 	demoErr                                 error
 	stopFile                                string
@@ -789,7 +793,7 @@ func (c *Client) run(ctx context.Context) error {
 			continue
 		}
 		if c.framePaced && c.gameFrames > 0 && c.firstMoveFrame >= 0 &&
-			c.lastMoveFrame-c.firstMoveFrame >= c.gameFrames && c.latestFrame > c.lastMoveFrame {
+			c.budgetFrames() >= c.gameFrames && c.latestFrame > c.lastMoveFrame {
 			if c.connected {
 				_ = c.command("disconnect")
 			}
@@ -1489,6 +1493,10 @@ func (c *Client) run(ctx context.Context) error {
 						}
 					}
 				}
+			}
+			// Late traversal controllers also replace movement. In particular
+			// the turbine swimmer must not overwrite a checkpoint hold.
+			if c.combatControl.campaignEvaluation && !safetyStop && !holdPosition && !c.idle {
 				if move, ok := c.planner.base2LeaveWestJumpLedge(c.planner.World.Snapshot, cmd); ok {
 					cmd = move
 				}
@@ -1552,6 +1560,19 @@ func (c *Client) run(ctx context.Context) error {
 				}
 				if move, ok := c.planner.jail1CanalSwim(c.planner.World.Snapshot, cmd); ok {
 					cmd = move
+				}
+				if directCombat {
+					cmd = c.planner.hangarBridgeDuringCombat(c.planner.World.Snapshot, cmd)
+				}
+				if move, ok := c.planner.labFreightMove(c.planner.World.Snapshot, cmd); ok {
+					cmd = move
+				}
+				if c.travelRecovery {
+					if move, ok := c.planner.climbObservedCampaignLadder(c.planner.World.Snapshot, cmd); ok {
+						cmd = move
+					} else if move, ok := c.planner.descendObservedCampaignLadder(c.planner.World.Snapshot, cmd); ok {
+						cmd = move
+					}
 				}
 				if directCombat && ware1CubeTrial(c.planner.World.Snapshot) {
 					cmd = c.planner.ware1ShaftCombatMove(cmd)
@@ -1694,8 +1715,16 @@ func (c *Client) run(ctx context.Context) error {
 					cmd = move
 				}
 				cmd = c.planner.ware1AvoidPrematureReturn(c.planner.World.Snapshot, cmd)
+				cmd = c.planner.guardUnfinishedReturn(c.planner.World.Snapshot, cmd)
 				cmd = c.planner.ware2CloseParasiteRetreat(c.planner.World.Snapshot, cmd)
 				cmd = c.planner.guardWare2ReturnExit(c.planner.World.Snapshot, cmd)
+				cmd = c.planner.guardJail1Alarm(c.planner.World.Snapshot, cmd)
+				cmd = c.planner.guardMineApproachLava(c.planner.World.Snapshot, cmd)
+				if c.travelRecovery {
+					cmd = c.planner.holdCampaignLift(c.planner.World.Snapshot, cmd)
+					cmd = c.planner.guardJail5RockEdge(c.planner.World.Snapshot, cmd)
+					cmd = c.planner.campaignBreathe(c.planner.World.Snapshot, cmd)
+				}
 			}
 			if err := c.send(quake.MovePacket(cmd, c.previous, clientSequence), false); err != nil {
 				return err
@@ -1704,6 +1733,7 @@ func (c *Client) run(ctx context.Context) error {
 			if c.planner.Campaign && c.combatControl.campaignEvaluation && c.framePaced {
 				if safetyStop || holdPosition || c.idle {
 					c.travelProgress.reset()
+					c.visitCoverage = CampaignCoverage{}
 					c.travelWall = campaignWallRecovery{}
 				} else {
 					stall = c.observeTravel(cmd)
@@ -1746,6 +1776,7 @@ func (c *Client) run(ctx context.Context) error {
 				entry := struct {
 					CombatAdvice       *CombatAdvice           `json:"combat_advice,omitempty"`
 					Combat             *policy.Capture         `json:"combat_policy,omitempty"`
+					CampaignControl    *campaignControl        `json:"campaign_control,omitempty"`
 					LightSource        string                  `json:"light_source"`
 					Connection         int                     `json:"connection"`
 					ObserverKill       bool                    `json:"test_observer_kill,omitempty"`
@@ -1782,6 +1813,7 @@ func (c *Client) run(ctx context.Context) error {
 					PMStateKnown       bool                    `json:"pm_state_known"`
 					CheckedWallSlide   bool                    `json:"checked_wall_slide"`
 					CollisionBodies    []quake.Object          `json:"collision_bodies,omitempty"`
+					CompactSolids      bool                    `json:"compact_solids,omitempty"`
 					SelfVelocity       quake.Vec3              `json:"self_velocity"`
 					Gravity            int16                   `json:"gravity"`
 					GunFrame           int                     `json:"gun_frame"`
@@ -1905,6 +1937,22 @@ func (c *Client) run(ctx context.Context) error {
 					goal := c.planner.goalPoint
 					entry.GoalPoint = &goal
 				}
+				if j := c.campaignJournal; j != nil {
+					control := compactControl(combat, len(entry.Route))
+					entry.Combat, entry.CampaignControl = j.eventControl(combat, control)
+					if err := j.observe(entry.Spawncount, entry.Health, stall, &entry); err != nil {
+						return err
+					}
+					// Never present a shortened observation as a training sample.
+					entry.CampaignControl = control
+					entry.Combat = nil
+					entry.Route = entry.Route[:min(len(entry.Route), 3)]
+					entry.Resources = nil
+					entry.Obstacles = nil
+					entry.Pickups = nil
+					entry.CollisionBodies = compactCollisionBodies(entry.CollisionBodies)
+					entry.CompactSolids = true
+				}
 				data, err := json.Marshal(entry)
 				if err != nil {
 					return err
@@ -1919,6 +1967,9 @@ func (c *Client) run(ctx context.Context) error {
 			c.previous = cmd
 			c.moves++
 			if c.framePaced && !safetyStop {
+				if c.combatControl.campaignEvaluation {
+					c.campaignClock.record(c.spawncount, frame)
+				}
 				c.lastMoveFrame = frame
 				if err := c.publishScenarioCompletion(); err != nil {
 					return err

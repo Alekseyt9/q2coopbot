@@ -79,7 +79,8 @@ func (c *Client) captureCheckpointRequest() error {
 	} else if c.testCampaignCaptureWindow != nil && !c.shouldHoldOnMap() {
 		capture.Error = "campaign capture window no longer active"
 	} else {
-		state, err := c.planner.CaptureCheckpoint()
+		turbine := c.testCampaignCaptureWindow != nil && c.testCampaignCaptureWindow.Milestone == "jail1_turbine"
+		state, err := c.planner.capturePlannerCheckpoint(turbine)
 		if err != nil {
 			capture.Error = err.Error()
 		} else {

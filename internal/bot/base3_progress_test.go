@@ -618,21 +618,14 @@ func TestBase3KeyLiftWaitsForUpperStop(t *testing.T) {
 }
 
 func TestBase3WaitsOutsideKeyLiftShaft(t *testing.T) {
-	assets := filepath.Join("..", "..", "workspace", "runtime", "q2go", "baseq2")
-	if _, err := os.Stat(filepath.Join(assets, "maps", "base3.aas")); os.IsNotExist(err) {
-		t.Skip("requires base3 BSP")
-	}
-	g, err := quake.LoadMap(assets, "base3")
-	if err != nil {
-		t.Fatal(err)
-	}
+	g, nav := loadMatrixLevel(t, "base3")
 	s := quake.Snapshot{Map: "base3", Frame: 356, Self: quake.Vec3{827.625, 282.375, -423.875},
 		OnGround: true, PMStateKnown: true, PMFlags: 4, Gravity: 800, Health: 100,
 		Movers: []quake.Mover{{ID: 251, Model: 37, Solid: 31, SolidKnown: true}}}
 	gate, exit := quake.Vec3{832, 264, -299}, quake.Vec3{832, 267, -161}
 	board := quake.Waypoint{Position: gate, Model: 37, ToArea: 1732, Rise: 190, Kind: 11, ElevatorPhase: "board"}
-	p := Planner{goalPoint: quake.Vec3{-416, -312, -327.625},
-		World:    World{Geometry: &g, Snapshot: s, Campaign: &CampaignDecision{State: "collect_base3_blue_key"}},
+	p := Planner{Campaign: true, Nav: nav, goalPoint: quake.Vec3{-416, -312, -327.625},
+		World:    World{Geometry: g, Snapshot: s, Campaign: &CampaignDecision{State: "collect_base3_blue_key"}},
 		elevator: &elevatorRide{model: 37, toArea: 1732, gate: gate, exit: exit, stage: "wait_bottom"}}
 	cmd := quake.UserCmd{Msec: 100}
 	got := p.elevatorCommand(cmd, board)
@@ -640,9 +633,20 @@ func TestBase3WaitsOutsideKeyLiftShaft(t *testing.T) {
 	if p.elevator.stage != "wait_bottom" || got.Yaw != heading || got.Forward <= 0 || got.Up != 0 {
 		t.Fatalf("want to clear the lift shaft, got %+v and stage %q", got, p.elevator.stage)
 	}
-	p.World.Snapshot.Self[1] = 247
-	if got := p.elevatorCommand(cmd, board); got != cmd || p.elevator.stage != "wait_bottom" {
-		t.Fatalf("want to wait outside the shaft, got %+v and stage %q", got, p.elevator.stage)
+	p.World.Snapshot.Self = quake.Vec3{832, 249.625, -423.875}
+	if !p.liftWalkOut(p.World.Snapshot) {
+		t.Fatal("missing route back into the shaft")
+	}
+	for i := 0; i < 34; i++ {
+		p.World.Snapshot.Frame++
+		if got := p.elevatorCommand(cmd, board); p.elevator == nil || p.elevator.stage != "wait_bottom" {
+			t.Fatalf("premature replan at frame %d, got %+v and state %q", i, got, p.World.Elevator)
+		}
+		p.World.Snapshot.Self[1] = 247
+	}
+	p.World.Snapshot.Movers[0].Origin[2] = -186
+	if got := p.elevatorCommand(cmd, board); p.elevator == nil || p.elevator.stage == "wait_bottom" || got.Forward == 0 && got.Side == 0 {
+		t.Fatalf("failed to board after descent: %+v %q", got, p.World.Elevator)
 	}
 }
 

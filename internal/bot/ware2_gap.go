@@ -26,7 +26,12 @@ func (p *Planner) ware2GapMove(s quake.Snapshot, cmd quake.UserCmd) (quake.UserC
 			egress := quake.Vec3{1896, 782, ware2GapLanding[2]}
 			return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, egress, "ware2_gap_egress", 180)
 		}
-		if !s.OnGround || x < 1662 || x > 1810 || y < 514 || y > 649 || z < -234 || z > -220 {
+		// Area 372 ends on the step up to the jump bank. The next AAS
+		// reach is already a jump at x=1654, but takeoff from this edge
+		// sends the player east into the trench instead of across it.
+		atStep := x >= 1648 && x < 1662 && y >= 531 && y <= 557 && math.Abs(z+223.875) <= 2 &&
+			len(p.World.Route) > 0 && p.World.Route[0].Kind == 5 && p.World.Route[0].ToArea == 279
+		if !s.OnGround || x < 1662 && !atStep || x > 1810 || y < 514 || y > 649 || z < -234 || z > -220 {
 			return cmd, false
 		}
 		for _, mover := range s.Movers {

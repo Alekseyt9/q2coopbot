@@ -81,9 +81,46 @@ func TestJail1CanalSwimClimbsWhileFollowingUnderwaterReach(t *testing.T) {
 	if move, ok = p.jail1CanalSwim(s, cmd); !ok || move.Up >= 0 || move.Side >= 0 || move.Buttons != cmd.Buttons || move.Yaw != cmd.Yaw {
 		t.Fatalf("expected to dive north toward the divider opening, got %+v %t", move, ok)
 	}
+	s.Self = quake.Vec3{-1071.875, -2046.875, -123.5}
+	if move, ok = p.jail1CanalSwim(s, cmd); !ok || move.Up >= 0 || move.Side >= 0 {
+		t.Fatalf("missed submerged waist at the divider surface: %+v %t", move, ok)
+	}
+	s.Self[2] = -121
+	if _, ok = p.jail1CanalSwim(s, cmd); ok {
+		t.Fatal("attempted a dive above the waterline")
+	}
 	s.Self = quake.Vec3{-1071.875, -2016, -160}
 	if move, ok = p.jail1CanalSwim(s, cmd); !ok || move.Up != 0 || move.Forward >= 0 {
 		t.Fatalf("expected to swim west through the divider, got %+v %t", move, ok)
+	}
+	s.Self = quake.Vec3{-1373.875, -2013.875, -131.125}
+	p.World.Route = []quake.Waypoint{{Position: quake.Vec3{-1396.93, -2019.96, -160}, Kind: 8, ToArea: 4172}}
+	if move, ok = p.jail1CanalSwim(s, cmd); !ok || move.Up >= 0 || move.Buttons != cmd.Buttons {
+		t.Fatalf("expected dive below overhang: %+v", move)
+	}
+	s.Self[2] = -160
+	if move, ok = p.jail1CanalSwim(s, cmd); !ok || move.Forward >= 0 || move.Up != 0 {
+		t.Fatalf("expected turn below overhang: %+v", move)
+	}
+}
+
+func TestJail1ExitButtonApproachOverClosedPlatform(t *testing.T) {
+	g, n := loadMatrixLevel(t, "jail1")
+	s := quake.Snapshot{Map: "jail1", Health: 55, OnGround: true, Self: quake.Vec3{-2156, 308, 48.125}, Movers: []quake.Mover{{Model: 61, SolidKnown: true, Solid: 31}, {Model: 25, SolidKnown: true, Solid: 31}}}
+	p := Planner{Campaign: true, Nav: n, campaignDestination: "jail2", jail1Gate: jail1GateProgress{activated: true}, World: World{Geometry: g, Goal: "reach_level_exit", Campaign: &CampaignDecision{}}}
+	goal, ok := p.jail1ExitGoal(s, p.World.Campaign)
+	if !ok || goal != jail1ExitButtonStand {
+		t.Fatal(goal)
+	}
+	cmd := quake.UserCmd{Msec: 100, Yaw: -8318, Pitch: 505, Buttons: 1}
+	move, ok := p.jail1ExitMove(s, cmd)
+	step := predictCombatGroundStep(s, move)
+	if !ok || step == nil || step.Displacement[1] < 8 || move.Buttons != cmd.Buttons || move.Yaw != cmd.Yaw || move.Pitch != cmd.Pitch || p.World.Command.MoveSource != "jail1_exit_deck" {
+		t.Fatal("failed to approach exit button", move)
+	}
+	s.Movers[0].Origin[2] = -46
+	if _, ok := p.jail1ExitMove(s, cmd); ok {
+		t.Fatal("tried to walk on a descending platform")
 	}
 }
 

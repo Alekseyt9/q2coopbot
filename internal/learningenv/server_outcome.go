@@ -36,6 +36,23 @@ var damagePattern = regexp.MustCompile(`^sv_test_damage spawncount=(-?\d+) serve
 // ReadDamageEvents mirrors the native v1 telemetry contract. No permissive
 // partial parsing: a missing ready marker or malformed event invalidates it.
 func ReadDamageEvents(r io.Reader) ([]DamageEvent, error) {
+	return readDamageEvents(r, nil)
+}
+
+// ReadCampaignDamageEvents also recognizes the simulation the engine
+// runs while reloading a visited level. The saved world clock advances
+// before the new server frame counter starts. Validate these events, but
+// do not credit any of them to the player in the new visit.
+func ReadCampaignDamageEvents(r io.Reader) ([]DamageEvent, int, error) {
+	initializing := 0
+	events, err := readDamageEvents(r, &initializing)
+	if err != nil {
+		return nil, 0, err
+	}
+	return events, initializing, nil
+}
+
+func readDamageEvents(r io.Reader, initializing *int) ([]DamageEvent, error) {
 	s := bufio.NewScanner(r)
 	s.Buffer(make([]byte, 4096), 1024*1024)
 	ready := false
@@ -71,7 +88,7 @@ func ReadDamageEvents(r io.Reader) ([]DamageEvent, error) {
 			}
 		}
 		e := DamageEvent{Map: m[3], Spawncount: n[1], Frame: n[2], GameFrame: n[4], Attacker: n[5], Target: n[6], Inflictor: n[7], Mod: n[8], HealthBefore: n[9], HealthAfter: n[10], Take: n[11], Armor: n[12], Power: n[13], Protection: n[14], TargetClass: m[15], AttackerClass: m[16], Shot: uint32(shot)}
-		if e.Frame < 1 || e.HealthBefore-e.Take != e.HealthAfter {
+		if e.HealthBefore-e.Take != e.HealthAfter || (e.Frame < 1 && (initializing == nil || e.GameFrame < 1)) {
 			return nil, fmt.Errorf("inconsistent damage event")
 		}
 		key := fmt.Sprintf("%s/%d", e.Map, e.Spawncount)
@@ -79,6 +96,10 @@ func ReadDamageEvents(r io.Reader) ([]DamageEvent, error) {
 			return nil, fmt.Errorf("nonmonotonic server damage")
 		}
 		last[key] = e.Frame
+		if e.Frame == 0 {
+			(*initializing)++
+			continue
+		}
 		events = append(events, e)
 	}
 	if err := s.Err(); err != nil {

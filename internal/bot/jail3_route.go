@@ -81,7 +81,7 @@ func (p *Planner) jail3BypassInmate(s quake.Snapshot, cmd quake.UserCmd) (quake.
 	if s.Map != "jail3" || !p.campaignActive(s) || p.campaignDestination != "jail2" || p.World.Campaign == nil ||
 		p.World.Campaign.State != "approach_exit" || p.World.Goal != "reach_level_exit" ||
 		!s.OnGround || s.Health <= 0 || !g.HasCollision() || s.Self[1] < -1680 || s.Self[1] > -1220 ||
-		math.Abs(s.Self[0]+832) > 48 || math.Abs(s.Self[2]-840) > 6 || campaignConfirmedThreat(s) {
+		math.Abs(s.Self[0]+832) > 64 || math.Abs(s.Self[2]-840) > 6 || campaignConfirmedThreat(s) {
 		return cmd, false
 	}
 	for _, body := range s.CollisionBodies {

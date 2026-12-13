@@ -48,6 +48,22 @@ func (p *Planner) ware1EntryRampRejoin(s quake.Snapshot, cmd quake.UserCmd) (qua
 // navigation areas. Follow the floor into the ramp's connected approach.
 func (p *Planner) ware1FuseRampFoot(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if p.ware1CubeRequired(s) && !p.ware1Cubes.fusePicked && p.World.Goal == "reach_level_exit" &&
+		s.OnGround && s.Health > 0 && p.Nav != nil && p.World.Geometry.MovementComplete() && p.jump == nil && p.elevator == nil &&
+		x >= -1255 && x <= -1241 && y >= -91 && y <= -58 && math.Abs(z+39.875) < 1 &&
+		len(p.World.Route) > 0 && (p.World.Route[0].Kind == 2 ||
+		y >= -60.25 && p.World.Route[0].Kind == 7 && p.World.Route[0].ToArea == 1257 && p.Nav.ExactAreaFor(s.Self) == 1286) {
+		// AAS 1284 has no outgoing reach. Its fallback connector grazes a
+		// wall. The two strips meet just south of the wall at y=-59.75.
+		to := quake.Vec3{-1247, -59.75, z}
+		if y >= -60.25 {
+			to = quake.Vec3{-1262, y, z}
+		}
+		if move, ok := p.bunk1SupportedCombatMoveAtSpeed(s, cmd, to, "ware1_fuse_lower_corner", 105); ok {
+			p.routeKnown = false
+			return move, true
+		}
+	}
 	if !p.ware1CubeRequired(s) || p.ware1Cubes.fusePicked || p.World.Goal != "reach_level_exit" ||
 		!s.OnGround || s.Health <= 0 ||
 		p.Nav == nil || !p.World.Geometry.MovementComplete() || p.jump != nil || p.elevator != nil ||
@@ -306,6 +322,7 @@ type ware1CubeProgress struct {
 	cargoTrainKnown        bool
 	cargoTrainOrigin       quake.Vec3
 	cargoTrainSeenAt       int
+	lowerLift              ware1LiftTravel
 }
 
 var (
@@ -415,8 +432,9 @@ func (p *Planner) ware1CubeGoal() (quake.Vec3, bool) {
 	if progress.floorDoorActivated && (!progress.thirdCubePicked || !progress.trackLadderClimbed && !storageReached) {
 		// The gate to the east is opened from its far side. Approach
 		// the supply train room from the conveyor entrance to the south.
-		if s.OnGround && s.Self[1] < -2171 && math.Abs(s.Self[2]+199.875) < 4 {
+		if !progress.trainBankReached && p.ware1OnTrainBank(s) {
 			progress.trainBankReached = true
+			p.routeKnown = false
 		}
 		goal := ware1TrainEntrance
 		if progress.trainActivated && progress.trainBankReached {

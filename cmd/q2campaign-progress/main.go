@@ -16,6 +16,7 @@ import (
 
 func replay(r io.Reader, out io.Writer) error {
 	var watch bot.CampaignProgress
+	var coverage bot.CampaignCoverage
 	scan := bufio.NewScanner(r)
 	scan.Buffer(make([]byte, 64<<10), 32<<20)
 	enc := json.NewEncoder(out)
@@ -29,7 +30,11 @@ func replay(r io.Reader, out io.Writer) error {
 		if f.Map == "" || f.Frame <= 0 || f.Command.Msec == 0 {
 			return fmt.Errorf("line %d: missing map, frame or sent command", rows)
 		}
-		if e := watch.Observe(f); e != nil {
+		e := watch.Observe(f)
+		if alert := coverage.Observe(f); e == nil {
+			e = alert
+		}
+		if e != nil {
 			if err := enc.Encode(e); err != nil {
 				return err
 			}

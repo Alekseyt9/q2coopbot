@@ -14,7 +14,7 @@ func (m *MapInfo) StaticPointContents(point Vec3) (int, bool) {
 	}
 	contents := 0
 	c := m.collision
-	for _, index := range c.worldBrushes {
+	for _, index := range c.nearbyBrushes(point, point, Vec3{}, Vec3{}) {
 		b := c.brushes[index]
 		inside := true
 		for side := b.first; side < b.first+b.count; side++ {

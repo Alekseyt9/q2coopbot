@@ -11,6 +11,8 @@ import (
 )
 
 type combatControl struct {
+	campaignWall                       campaignCombatWall
+	campaignSpacing                    campaignSpacing
 	earlyRocketSpacing                 bool
 	earlyRocketState                   earlyRocketSpacingState
 	grenadeReleaseProbeFrame           int
@@ -259,6 +261,20 @@ func (c *Client) combatCommand(o policy.Observation, now time.Time) (quake.UserC
 		guarded, spacingChanges = c.guardEarlyRocketSpacing(o, guarded)
 		changes = append(changes, spacingChanges...)
 	}
+	spaced := false
+	wallMove := ""
+	if b.campaignEvaluation && b.mode == "learned" && b.executionContract == policy.StockWeaponsFireCombatExecution && os.Getenv("Q2_CAMPAIGN_COMBAT_WALL") == "1" {
+		if next, reason := b.campaignWall.choose(c.planner, snapshot, b.life, limited, guarded, safetyChanges); reason != "" {
+			guarded, wallMove = next, reason
+			changes = append(changes, policy.Intervention{Component: "movement", Reason: reason})
+		}
+	}
+	if b.campaignEvaluation && b.mode == "learned" && os.Getenv("Q2_CAMPAIGN_CLOSE_SPACING") == "1" {
+		if next, ok := b.campaignSpacing.choose(c.planner, snapshot, guarded); ok {
+			guarded, spaced = next, true
+			changes = append(changes, policy.Intervention{Component: "movement", Reason: "campaign_close_spacing"})
+		}
+	}
 	if math.Abs(converted.PitchDelta-a.PitchDelta) > .01 {
 		changes = append(changes, policy.Intervention{Component: "pitch", Reason: "protocol_pitch_limit"})
 	}
@@ -294,6 +310,12 @@ func (c *Client) combatCommand(o policy.Observation, now time.Time) (quake.UserC
 		b.previousTarget = &policy.TargetIntent{Identity: o.Identity, Entity: a.TargetEntity, Track: a.TargetTrack}
 	}
 	c.planner.World.Command = CommandDecision{MoveSource: "policy", AimSource: "policy", proposedCommand: proposed}
+	if wallMove != "" {
+		c.planner.World.Command.MoveSource = wallMove
+	}
+	if spaced {
+		c.planner.World.Command.MoveSource = "campaign_close_spacing"
+	}
 	for _, change := range changes {
 		if change.Component == "movement" {
 			c.planner.World.Command.MoveLimitReason = change.Reason

@@ -66,15 +66,33 @@ func (p *Planner) regroupEntryRoute(s quake.Snapshot, goal quake.Vec3) ([]quake.
 	if !s.OnGround || g == nil || !g.HasCollision() || p.Nav == nil {
 		return nil, false
 	}
-	if route, ok := p.regroupEntryRouteStep(s, goal, 16); ok {
+	reachable := p.Nav.ReachableStarts(goal)
+	if len(reachable) == 0 {
+		return nil, false
+	}
+	if route, ok := p.regroupEntryRouteSearch(s, goal, 16, reachable); ok {
 		return route, true
 	}
 	// A coarse grid can skip the narrow strip connecting an isolated spawn.
-	return p.regroupEntryRouteStep(s, goal, 4)
+	return p.regroupEntryRouteSearch(s, goal, 4, reachable)
 }
 
 func (p *Planner) regroupEntryRouteStep(s quake.Snapshot, goal quake.Vec3, step float64) ([]quake.Waypoint, bool) {
+	return p.regroupEntryRouteSearch(s, goal, step, p.Nav.ReachableStarts(goal))
+}
+
+func (p *Planner) regroupEntryRouteSearch(s quake.Snapshot, goal quake.Vec3, step float64, reachable []bool) ([]quake.Waypoint, bool) {
 	g := p.World.Geometry
+	if len(reachable) == 0 {
+		return nil, false
+	}
+	// This connector never changes elevation. If the entire candidate
+	// grid lies in a disconnected component, avoid thousands of pointless
+	// player-hull and support traces. Reuse the same step arithmetic.
+	if !p.hasRegroupCandidate(s.Self, step, reachable) {
+		return nil, false
+	}
+	lowCeiling := !g.PlayerMoveClear(s.Self, s.Self) && g.CrouchMoveClear(s.Self, s.Self)
 	var supports []quake.Mover
 	for _, mover := range s.Movers {
 		if mover.SolidKnown && mover.Solid == 31 {
@@ -82,14 +100,14 @@ func (p *Planner) regroupEntryRouteStep(s quake.Snapshot, goal quake.Vec3, step 
 		}
 	}
 	type node struct {
-		at   quake.Vec3
-		path []quake.Waypoint
+		at            quake.Vec3
+		parent, depth int
 	}
-	queue := []node{{at: s.Self}}
+	queue := []node{{at: s.Self, parent: -1}}
 	seen := map[quake.Vec3]bool{s.Self: true}
 	for head := 0; head < len(queue); head++ {
 		current := queue[head]
-		if float64(len(current.path))*step >= 256 {
+		if float64(current.depth)*step >= 256 {
 			continue
 		}
 		for _, dir := range []quake.Vec3{{-1, 0, 0}, {1, 0, 0}, {0, -1, 0}, {0, 1, 0}} {
@@ -103,7 +121,7 @@ func (p *Planner) regroupEntryRouteStep(s quake.Snapshot, goal quake.Vec3, step 
 			// A ducked player can leave a low ceiling outside the standing AAS.
 			// Reconnect only across supported flat ground; the movement guard
 			// retains crouch until the entire commanded hull fits standing.
-			crouching := !g.PlayerMoveClear(s.Self, s.Self) && g.CrouchMoveClear(s.Self, s.Self) && g.CrouchStepClear(current.at, dir[0], dir[1], step)
+			crouching := lowCeiling && g.CrouchStepClear(current.at, dir[0], dir[1], step)
 			if (!standing && !crouching) || g.PlayerTouchesHazard(at) || g.LaserMoveHazard(current.at, at) {
 				continue
 			}
@@ -121,14 +139,37 @@ func (p *Planner) regroupEntryRouteStep(s quake.Snapshot, goal quake.Vec3, step 
 				continue
 			}
 			seen[at] = true
-			path := append(append([]quake.Waypoint(nil), current.path...), quake.Waypoint{Position: at, Kind: 2})
-			if route, ok := p.Nav.Route(at, goal); ok && g.PlayerMoveClear(at, at) {
-				return append(path, route...), true
+			queue = append(queue, node{at: at, parent: head, depth: current.depth + 1})
+			if area := p.Nav.AreaFor(at); area >= 0 && area < len(reachable) && reachable[area] && g.PlayerMoveClear(at, at) {
+				if route, ok := p.Nav.Route(at, goal); ok {
+					path := make([]quake.Waypoint, current.depth+1, current.depth+1+len(route))
+					for i := len(queue) - 1; i > 0; i = queue[i].parent {
+						path[queue[i].depth-1] = quake.Waypoint{Position: queue[i].at, Kind: 2}
+					}
+					return append(path, route...), true
+				}
 			}
-			queue = append(queue, node{at: at, path: path})
 		}
 	}
 	return nil, false
+}
+
+func (p *Planner) hasRegroupCandidate(from quake.Vec3, step float64, reachable []bool) bool {
+	if step != 4 && step != 16 {
+		return true
+	}
+	n := int(128 / step)
+	for ring := 1; ring <= n; ring++ {
+		for i := -ring; i <= ring; i++ {
+			for _, off := range [4][2]int{{i, ring}, {i, -ring}, {ring, i}, {-ring, i}} {
+				at := quake.Vec3{from[0] + float64(off[0])*step, from[1] + float64(off[1])*step, from[2]}
+				if area := p.Nav.AreaFor(at); area >= 0 && area < len(reachable) && reachable[area] {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // The collision floor can be slightly below the actual spawn support.

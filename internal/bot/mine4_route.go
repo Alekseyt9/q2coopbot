@@ -120,6 +120,29 @@ func (p *Planner) mine4RailApproach(s quake.Snapshot, cmd quake.UserCmd) (quake.
 		p.World.Command.MoveSource = "mine4_drill_bridge_hold"
 		return cmd, true
 	}
+	if !s.OnGround && d.State == mine4DrillApproachState && p.World.Goal == "reach_level_exit" &&
+		x >= -278 && x < -170 && y >= -802 && y <= -738 && z >= 211 && z <= 249 {
+		// A small downward seam briefly removes the ground flag. Only
+		// continue east when the next few steps land on this shelf.
+		if s.SelfVelocity[0] > 0 && cmd.Msec == 100 {
+			move := worldMove(cmd, s, -156-x, -774-y, 112, true)
+			move.Up = 0
+			at := s
+			for i := 0; i < 4; i++ {
+				next, why := p.World.Geometry.ForecastDryStep(at, move)
+				if why != "" || next.Self[0] <= at.Self[0] || next.Self[1] < -801 || next.Self[1] > -738 ||
+					next.Self[2] < 211 || next.Self[2] > 249 || p.World.Geometry.PlayerTouchesHazard(next.Self) {
+					break
+				}
+				if next.OnGround {
+					p.World.Command.MoveSource = "mine4_drill_south_bend"
+					p.World.Command.MovePoint = &next.Self
+					return move, true
+				}
+				at = next
+			}
+		}
+	}
 	if !s.OnGround || p.World.Goal != "reach_level_exit" {
 		return cmd, false
 	}
@@ -158,7 +181,9 @@ func (p *Planner) mine4RailApproach(s quake.Snapshot, cmd quake.UserCmd) (quake.
 				return move, true
 			}
 		}
-		if x >= -250 && x <= -113 && y >= -802 && y <= -738 && z >= 211 && z <= 249 {
+		if x >= -278 && x <= -113 && y >= -802 && y <= -738 && z >= 211 && z <= 249 {
+			// The entry leg ends near x=-267. Overlap that lane so a
+			// single walk command cannot return us to the north AAS edge.
 			// Follow the low side of the bend. The diagonal AAS connection
 			// points directly into its raised rock at the north edge.
 			target := quake.Vec3{-98, -731, 216}
@@ -490,9 +515,15 @@ func (p *Planner) planMine4CavernDrop(s quake.Snapshot) bool {
 	}
 	// The far end of the rim overhangs the lower shelf. Use the checked
 	// short walk-off here instead of the AAS reach across the open canyon.
-	return p.planWalkOffRoute([]quake.Waypoint{
+	r := []quake.Waypoint{
 		{Kind: 7, ToArea: 2998, Position: s.Self},
 		{Kind: 7, ToArea: 2998, Position: quake.Vec3{-536, -532, 212.125}},
+	}
+	// On the mandatory descent the ordinary 25 HP reserve can strand
+	// a damaged player indefinitely. Still require a clear landing,
+	// at least 15 HP left and no visible fight on the rim.
+	return p.planWalkOffRouteWithRisk(r, func(health int16, damage int) bool {
+		return affordableDrop(health, damage) || p.Campaign && !campaignConfirmedThreat(s) && len(s.Projectiles) == 0 && damage >= 0 && damage <= 5 && int(health)-damage >= 15
 	})
 }
 

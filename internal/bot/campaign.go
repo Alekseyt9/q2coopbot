@@ -179,6 +179,19 @@ func (p *Planner) campaignGoal(s quake.Snapshot) (quake.Vec3, bool) {
 	} else if s.Map == "boss2" && next == "" {
 		return p.campaignBoss2Goal(s, d)
 	}
+	// These objectives may own the entire visit before the normal exit
+	// selection below. Bind the real native destination while collecting
+	// items, including when a diagnostic snapshot interrupts the route.
+	if !unitTravel && p.campaignMap == "" && len(p.CampaignRoute) != 0 &&
+		(s.Map == "ware1" && next == "bunk1" || s.Map == "bunk1" && next == "ware2" ||
+			s.Map == "ware2" && next == "jail1" || s.Map == "jail1" && next == "jail2") {
+		for _, x := range p.World.Geometry.Exits() {
+			if to, _ := campaignExitDestination(x.Destination); to == next {
+				p.campaignMap, p.campaignDestination, p.campaignTransition = s.Map, to, x.Destination
+				break
+			}
+		}
+	}
 	if !unitTravel && next == "ware2" {
 		if goal, ok := p.bunk1WarehouseGoal(s); ok {
 			return goal, true
@@ -244,8 +257,12 @@ func (p *Planner) campaignGoal(s quake.Snapshot) (quake.Vec3, bool) {
 	destination := ""
 	matching := 0
 	mineExit := p.drillingAreaExitModel(s.Map, next)
+	palaceExit := p.palaceExitModel(s.Map, next, unitTravel)
 	for i := range exits {
 		x := &exits[i]
+		if palaceExit != 0 && x.Model != palaceExit {
+			continue
+		}
 		if mineExit != 0 && x.Model != mineExit {
 			continue
 		}
@@ -349,6 +366,41 @@ func (p *Planner) campaignGoal(s quake.Snapshot) (quake.Vec3, bool) {
 			return goal, ok
 		}
 	}
+	if !unitTravel && s.Teammate == nil {
+		if at, state, ok := p.campaignPumpGoal(s, destination); ok {
+			d.State = state
+			return at, true
+		}
+		if at, state, ok := p.campaignFinalUnitGoal(s, *selected, destination); ok {
+			d.State = state
+			return at, true
+		}
+	}
+	if !unitTravel && s.Map == "hangar1" && destination == "lab" {
+		if p.hangarBridgeNeedsPlate(s) {
+			d.State = "extend_hangar_bridge"
+			return hangarBridgePlate, true
+		}
+		if at, ok := p.campaignExitContact(*selected, s.Self); ok {
+			d.State = "enter_research_lab"
+			return at, true
+		}
+	}
+	if !unitTravel && s.Map == "lab" && destination == "hangar1" {
+		goal, state, ok := p.researchLabGoal(s, *selected)
+		d.State = state
+		return goal, ok
+	}
+	if !unitTravel && s.Map == "hangar1" && destination == "hangar2" && s.Teammate == nil {
+		if inventoryCount(s, "Commander's Head") > 0 && p.Nav != nil && p.Nav.ExactAreaFor(hangarScanner) > 0 {
+			d.State = "use_hangar_scanner"
+			return hangarScanner, true
+		}
+		if at, ok := p.campaignExitContact(*selected, s.Self); ok {
+			d.State = "approach_hangar_exit"
+			return at, true
+		}
+	}
 	if !unitTravel && destination == "bunk1" && p.ware1ReturnViaCargoHoist(s) {
 		return ware1HoistStaging, true
 	}
@@ -411,8 +463,18 @@ func (p *Planner) campaignGoal(s quake.Snapshot) (quake.Vec3, bool) {
 			return goal, true
 		}
 	}
+	if !unitTravel && (s.Map == "jail4" || s.Map == "jail3") {
+		if point, state, ok := p.prisonObjective(s, destination); ok {
+			d.State = state
+			return point, true
+		}
+	}
 	if !unitTravel && s.Map == "jail5" && destination == "jail3" && s.Teammate == nil &&
 		s.Health > 0 && inventoryCount(s, "Pyramid Key") == 0 {
+		if p.jail5NeedsWallButton(s) {
+			d.State = "open_jail5_key_corridor"
+			return jail5WallStand, true
+		}
 		if at, ok := p.campaignPlacedItemGoal("key_pyramid"); ok {
 			d.State = "collect_jail5_pyramid_key"
 			return at, true

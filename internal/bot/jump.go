@@ -26,6 +26,7 @@ type jumpFlight struct {
 	warehouseRoof     bool
 	ware1CargoDrop    bool
 	ware1PitRimDrop   bool
+	ware1LiftExit     bool
 	ware1TrackDrop    bool
 	ware1TrackLeap    int
 	ware1Shaft        bool

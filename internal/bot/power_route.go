@@ -357,16 +357,22 @@ func (p *Planner) power2CoolingApproachCorner(s quake.Snapshot, cmd quake.UserCm
 		}
 		return move, ok
 	}
-	if s.Ducked || x < -278 || x > -170 || y < 388 || y > 512 {
+	if s.Ducked || x < -310 || x > -170 || y < 388 || y > 554 {
 		return cmd, false
 	}
 	// The AAS waypoint grazes the corner. Use the clear lane south of
 	// the wall, then turn north onto the approach to the stairs.
-	target := quake.Vec3{x, 521, z}
-	if x > -236 {
-		target = quake.Vec3{-244, 414, z}
+	target := quake.Vec3{-284, 566, z}
+	if x > -236 && y < 436 {
+		target = quake.Vec3{-252, 414, z}
 	}
-	return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, "power2_cooling_approach_corner", 145)
+	move, ok := p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, "power2_cooling_approach_corner", 145)
+	if ok && y > 500 {
+		// The approach crosses a different AAS area. Discard its old
+		// southbound connector once we are aligned with the staircase.
+		p.routeKnown = false
+	}
+	return move, ok
 }
 
 func power2CoolingDetourPoint(s quake.Snapshot) (quake.Vec3, bool) {

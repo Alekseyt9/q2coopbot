@@ -913,7 +913,15 @@ func (d *Decoder) Snapshot(f Frame) Snapshot {
 	} else {
 		s.Weapon = gun
 	}
-	for _, entity := range f.Entities {
+	// Reconstruct the server's edict order once. Iterating the delta map
+	// directly changes the order of simultaneous contacts between replays.
+	ids := make([]int, 0, len(f.Entities))
+	for id := range f.Entities {
+		ids = append(ids, id)
+	}
+	sort.Ints(ids)
+	for _, id := range ids {
+		entity := f.Entities[id]
 		if entity.RenderFX&128 != 0 && entity.Model != 0 {
 			// RF_BEAM uses the entity frame field for beam diameter.
 			s.Beams = append(s.Beams, BeamObservation{ID: entity.Number, Origin: entity.Origin, End: entity.OldOrigin, Frame: f.Number})
@@ -939,7 +947,8 @@ func (d *Decoder) Snapshot(f Frame) Snapshot {
 		s.LastTeammateEntity = d.lastTeammateEntity
 		s.TeammateAgeFrames = &age
 	}
-	for _, entity := range f.Entities {
+	for _, id := range ids {
+		entity := f.Entities[id]
 		path := strings.ToLower(d.Config[32+entity.Model])
 		if entity.Number != d.PlayerNumber && entity.Solid != 0 && entity.Solid != 31 {
 			s.CollisionBodies = append(s.CollisionBodies, Object{ID: entity.Number, ModelPath: path, Origin: entity.Origin, Solid: entity.Solid, Frame: entity.Frame, Angles: entity.Angles, Skin: entity.Skin})
@@ -991,7 +1000,6 @@ func (d *Decoder) Snapshot(f Frame) Snapshot {
 			s.Pickups = append(s.Pickups, Object{ID: entity.Number, Class: "item_" + kind, Origin: entity.Origin, Frame: entity.Frame, HealthAmount: healthModelAmount(path)})
 		}
 	}
-	sort.Slice(s.CollisionBodies, func(i, j int) bool { return s.CollisionBodies[i].ID < s.CollisionBodies[j].ID })
 	return s
 }
 func YawTo(from, to Vec3, delta int16) int16 {

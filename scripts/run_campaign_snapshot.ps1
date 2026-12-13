@@ -9,11 +9,17 @@ param(
     [string]$CaptureMap = 'base1',
     [ValidateRange(-1,500)][int]$CaptureIndex = -1,
     [ValidateRange(0,1000000)][int]$CaptureFromFrame = 0,
+    [ValidateRange(24,120)][int]$BarrierLeadFrames = 30,
     [double[]]$CaptureCenter,
     [ValidateRange(0,65536)][double]$CaptureRadius = 0,
-    [ValidateSet('','bunk1_descent','bunk1_bridge','bunk1_pool_button')][string]$Milestone = '',
+    [ValidateSet('','bunk1_descent','bunk1_bridge','bunk1_pool_button','ware1_train','ware1_third_cube','ware1_hoist','jail1_turbine')][string]$Milestone = '',
+    [switch]$FullSourceTrace,
+    [switch]$CompactReplays,
+    [switch]$NavigationTrace,
     [ValidatePattern('^[a-z0-9_]{1,32}$')][string]$StartSpot,
     [switch]$CampaignProfile,
+    [switch]$CombatWall,
+    [switch]$Lockstep,
     [ValidateRange(1024,65535)][int]$Port = 31840,
     [ValidateRange(0,2147483647)][int]$Seed = 103,
     [ValidateRange(10,3600)][int]$CaptureSeconds = 120,
@@ -33,13 +39,14 @@ if ($ResumeFrom) {
     $Seed = $prior.seed
     $CaptureMap = $prior.capture_map
     $CaptureIndex = $prior.capture_window.route_index
-    $StartSpot = $prior.start_spot
-    if ($StartSpot -and $StartSpot -cnotmatch '^[a-z0-9_]{1,32}$') { throw 'Invalid start spot in resume report' }
+    if ($prior.start_spot) { $StartSpot = $prior.start_spot }
 }
 $index = if ($CaptureIndex -ge 0) { $CaptureIndex } else { [Array]::IndexOf($Route,$CaptureMap) }
 if ($index -lt 0 -or $index -ge $Route.Length-1 -or $Route[$index] -cne $CaptureMap) { throw 'CaptureMap must match a nonterminal route visit' }
-if ($Milestone -and ($CaptureMap -ne 'bunk1' -or $Route[$index+1] -ne 'ware1')) { throw 'Expected bunk1 to ware1 for milestone' }
+if ($Milestone -like 'bunk1_*' -and ($CaptureMap -ne 'bunk1' -or $Route[$index+1] -ne 'ware1')) { throw 'Expected bunk1 to ware1 for milestone' }
+if ($Milestone -like 'ware1_*' -and ($CaptureMap -ne 'ware1' -or $Route[$index+1] -ne 'bunk1')) { throw 'Expected ware1 to bunk1 for milestone' }
 $window = @{route_index=$index; min_frame=$CaptureFromFrame; milestone=$Milestone}
+if ($Milestone -eq 'jail1_turbine' -and ($CaptureMap -ne 'jail1' -or $Route[$index+1] -ne 'jail2')) { throw 'Expected jail1 to jail2 for turbine capture' }
 if ($prior) { $window = $prior.capture_window }
 if ($CaptureCenter -or $CaptureRadius) {
     if ($CaptureCenter.Count -ne 3 -or $CaptureRadius -le 0) { throw 'Use three coordinates and a positive radius' }
@@ -49,6 +56,9 @@ if ($CaptureCenter -or $CaptureRadius) {
 $features = @{}
 if ($CampaignProfile) {
     $features = (Get-Content -Raw "$PSScriptRoot/campaign_profile.json" | ConvertFrom-Json -AsHashtable).environment
+    $features.Q2_CAMPAIGN_COMBAT_WALL = if ($CombatWall) { '1' } else { '0' }
+} elseif ($CombatWall) {
+    throw 'CombatWall requires CampaignProfile'
 }
 foreach ($map in $Route) {
     if ($map -cnotmatch '^[a-z0-9_]{1,32}$') { throw 'Invalid map name' }
@@ -68,7 +78,8 @@ $report = [ordered]@{
     diagnostic_only=$true; accepted=$false; seed=$Seed; route=$Route; capture_map=$CaptureMap
     resume_frames=$ResumeFrames; continuations=@(); weights_sha256=(Get-FileHash $Weights).Hash
     start_spot=$StartSpot; capture_window=$window; profile_environment=$features
-    resume_from=$ResumeFrom
+    compact_replays=[bool]($CompactReplays -or $NavigationTrace); navigation_trace=[bool]$NavigationTrace
+    resume_from=$ResumeFrom; lockstep_requested=[bool]$Lockstep
     stall_recovery=$(if ($CampaignProfile) { $features.Q2_CAMPAIGN_STALL_RECOVERY -eq '1' } else { $env:Q2_CAMPAIGN_STALL_RECOVERY -eq '1' })
 }
 function Start-SnapshotClient($config, $label) {
@@ -83,7 +94,14 @@ function Invoke-SnapshotOperation($action,$extra,$label) {
     $path = Join-Path $out "$label.json"
     $op | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $path -Encoding utf8
     $result = & $tool --config $path 2> (Join-Path $out "$label.err")
-    if ($LASTEXITCODE) { throw "Checkpoint $action failed, see $label.err" }
+    if ($LASTEXITCODE) {
+        $reason = (Get-Content -LiteralPath "$out/$label.err" -Tail 1)
+        if ($action -eq 'save' -and (Test-Path -LiteralPath "$out/source-control.json.state.json")) {
+            $receipt = Get-Content -LiteralPath "$out/source-control.json.state.json" -Raw | ConvertFrom-Json
+            if ($receipt.error) { $reason = "$reason ($($receipt.error), frame $($receipt.frame))" }
+        }
+        throw "Checkpoint $action failed. $reason. See $label.err"
+    }
     $result | ConvertFrom-Json
 }
 function Get-LoadoutSignature($row) {
@@ -101,12 +119,34 @@ function Get-WorldSignature($row) {
     $bytes = [Text.Encoding]::UTF8.GetBytes(($state | ConvertTo-Json -Compress -Depth 14))
     [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))
 }
-function Get-ContinuationDigest($path) {
+function Get-ContinuationDigest($path, $generation) {
     # Snapshot entity order can change across clients. Compare by entity ID.
     $hash = [Security.Cryptography.IncrementalHash]::CreateHash([Security.Cryptography.HashAlgorithmName]::SHA256)
     try {
+        $receipts = [Collections.Generic.HashSet[string]]::new()
+        if ($Lockstep) {
+            # The server may finish an extra step after the last observation.
+            # Require both receipts for each interval actually compared.
+            # Start-Process holds a writable handle while q2ded is running.
+            foreach ($eventLine in (Get-Content -LiteralPath "$out/server.log")) {
+                if ($eventLine -match "^sv_test_step version=1 phase=(begin|end) spawncount=$generation frame=(\d+) seq=(\d+) actor=(\d+)$") {
+                    if (!$receipts.Add(($Matches[1..4] -join '/'))) { throw 'Duplicate native step' }
+                }
+            }
+        }
+        $expectedFrame = 1
         foreach ($line in [IO.File]::ReadLines($path)) {
             $row = $line | ConvertFrom-Json
+            if ($Lockstep) {
+                if ($row.spawncount -ne $generation -or $row.frame -ne $expectedFrame) { throw 'Gap or map change in single-map lockstep replay' }
+                $expectedFrame++
+                if ($row.episode_frame -lt $ResumeFrames) {
+                    $suffix = "$($row.client_sequence)/$($row.self_entity)"
+                    if (!$receipts.Contains("begin/$($row.frame)/$suffix") -or !$receipts.Contains("end/$expectedFrame/$suffix")) {
+                        throw "Missing native command acknowledgement at frame $($row.frame)"
+                    }
+                }
+            }
             $state = [ordered]@{
                 map=$row.map; frame=$row.frame; position=$row.self; health=$row.health
                 armor=$row.armor; ammo=$row.ammo; weapon=$row.weapon; command=$row.sent_command
@@ -152,7 +192,11 @@ try {
     $env:Q2COOPBOT_TEST_RCON = [guid]::NewGuid().ToString('N')
     $entry = $Route[0]
     if ($StartSpot) { $entry += '$' + $StartSpot }
-    @('set g_test_checkpoint_state 1', ('map "' + $entry + '"')) | Set-Content -Encoding ascii -LiteralPath "$runtime/baseq2/entry.cfg"
+    $startup = @('set g_test_checkpoint_state 1')
+    # The checkpoint tool arms lockstep before loading. The source
+    # must allow safety-stop packets during long navigation computations.
+    $startup += 'map "' + $entry + '"'
+    $startup | Set-Content -Encoding ascii -LiteralPath "$runtime/baseq2/entry.cfg"
     $serverArgs = "-portable +set ip 127.0.0.1 +set noipx 1 +set dedicated 1 +set coop 1 +set deathmatch 0 +set cheats 1 +set maxclients 4 +set port $Port +set timescale 2 +set skill 1 +set rcon_password $env:Q2COOPBOT_TEST_RCON +set sv_harness_instance $instance +set sv_test_unlimited_loopback 1 +set g_test_damage 1 +set g_test_seed $Seed +exec entry.cfg"
     $server = Start-Process "$runtime/q2ded.exe" -ArgumentList $serverArgs -WorkingDirectory $runtime -WindowStyle Hidden -PassThru `
         -RedirectStandardOutput "$out/server.log" -RedirectStandardError "$out/server.err"
@@ -168,7 +212,8 @@ try {
         client=@{name='U1'; game_dir="$runtime/baseq2"}
         combat=@{mode='learned'; provider_file=$Weights; checked_wall_slide=$true; execution_contract='stock_weapons_fire_v1'}
         run=@{mode='campaign'; duration="$($CaptureSeconds+20)s"; game_frames=20*($CaptureSeconds+20); frame_paced=$true; campaign_route=$Route}
-        output=@{trace_jsonl=$trace; combat_capture=$true; record_demo=$false}
+        output=@{trace_jsonl=$trace; combat_capture=$true; record_demo=$false; campaign_compact=(!$FullSourceTrace)
+            navigation_trace=[bool]($NavigationTrace -and !$FullSourceTrace); stop_file="$out/stop-source"}
         test=@{campaign_checkpoint_diagnostic=$true; checkpoint_control="$out/source-control.json"; hold_position_map=$CaptureMap; campaign_capture_window=$window}
     }
     if ($prior) {
@@ -185,18 +230,32 @@ try {
         $bot = Start-SnapshotClient $cfg 'source'
         $deadline = (Get-Date).AddSeconds($CaptureSeconds)
         $anchor = $null
+        $lastFresh = Get-Date
+        $lastObserved = ''
         do {
             Start-Sleep -Milliseconds 100
             if ($bot.HasExited -or (Get-Date) -gt $deadline) { throw 'No capture window reached' }
+            if ($server.HasExited) { throw 'Server exited before capture' }
             if (Test-Path $trace) {
                 foreach ($line in Get-Content -LiteralPath $trace -Tail 3) {
                     try { $anchor = $line | ConvertFrom-Json -ErrorAction Stop } catch { continue }
                 }
             }
-        } until ($anchor.map -eq $CaptureMap -and $anchor.on_ground -and $anchor.health -gt 0 -and
+            $observed = "$($anchor.spawncount)/$($anchor.frame)"
+            if ($observed -ne $lastObserved) {
+                $lastObserved = $observed
+                $lastFresh = Get-Date
+            } elseif (((Get-Date) - $lastFresh).TotalSeconds -gt 30) {
+                throw "No fresh server frame for 30 seconds at $observed"
+            }
+            if ($anchor.campaign.route_index -gt $index) {
+                throw "Capture visit $index ended before the requested condition was reached"
+            }
+        } until ($anchor.map -eq $CaptureMap -and ($anchor.on_ground -or $Milestone -eq 'jail1_turbine') -and $anchor.health -gt 0 -and
                  $anchor.frame -ge 12 -and $anchor.arbitration.move_source -eq 'test_hold' -and
                  [int]$anchor.campaign.route_index -eq $index)
-        $barrier = @{id=$instance;map=$CaptureMap;generation=$anchor.spawncount;frame=([int]$anchor.frame+30);controls=@($cfg.test.checkpoint_control)}
+        $report.barrier_lead_frames = $BarrierLeadFrames
+        $barrier = @{id=$instance;map=$CaptureMap;generation=$anchor.spawncount;frame=([int]$anchor.frame+$BarrierLeadFrames);controls=@($cfg.test.checkpoint_control)}
         $save = Invoke-SnapshotOperation save @{barrier=$barrier} save
         $capture = Get-Content "$package/sidecar/U1.json" -Raw | ConvertFrom-Json
         if (!$save.barrier_verified -or $capture.frame -ne $barrier.frame -or $capture.planner.map -ne $CaptureMap -or
@@ -204,8 +263,12 @@ try {
             throw 'Native save or campaign objective mismatch'
         }
         if ($capture.frame -lt $CaptureFromFrame -or $capture.health -le 0) { throw 'Invalid capture frame or health' }
+        if ([bool]$capture.planner.turbine_swim -ne ($Milestone -eq 'jail1_turbine')) { throw 'Unexpected checkpoint movement mode' }
         $report.capture = $capture
-        if (!$bot.HasExited) { $bot.Kill(); $bot.WaitForExit() }
+        if (!$bot.HasExited) {
+            [IO.File]::WriteAllText($cfg.output.stop_file, 'captured')
+            if (!$bot.WaitForExit(3000)) { $bot.Kill(); $bot.WaitForExit(); $report.source_forced_stop=$true }
+        }
     }
     if (!$report.source_world_sha256) {
         $savedRow = Get-Content -LiteralPath $trace -Tail 64 | ForEach-Object {
@@ -216,12 +279,16 @@ try {
         $report.source_world_sha256 = Get-WorldSignature $savedRow
     }
     foreach ($n in 1..$Replays) {
+        $cfg.output.Remove('stop_file')
+        $cfg.output.campaign_compact = [bool]($CompactReplays -or $NavigationTrace)
+        $cfg.output.navigation_trace = [bool]$NavigationTrace
         $elapsed = [Diagnostics.Stopwatch]::StartNew()
-        $load = Invoke-SnapshotOperation load @{bind_participants=$true;hold_after_load=$true} "load-$n"
+        $load = Invoke-SnapshotOperation load @{bind_participants=$true;hold_after_load=$true;campaign_lockstep=[bool]$Lockstep} "load-$n"
         $report.last_load = $load
         if (!$load.rng_restored -or !$load.world_unadvanced) { throw "Missing native RNG or clock receipt $n" }
         $control = "$out/control-$n.json"
         $cfg.test = @{campaign_checkpoint_diagnostic=$true; checkpoint_control=$control; checkpoint_restore=$package; checkpoint_mode='resume'}
+        $cfg.test.synchronous = [bool]$Lockstep
         $cfg.run.game_frames = $ResumeFrames
         $cfg.run.duration = "$([int]($ResumeFrames/10)+15)s"
         $cfg.output.trace_jsonl = "$out/resume-$n.jsonl"
@@ -239,22 +306,30 @@ try {
         if (($receipt.planner.campaign.traversal | ConvertTo-Json -Compress -Depth 10) -cne
             ($capture.planner.campaign.traversal | ConvertTo-Json -Compress -Depth 10)) { throw "Traversal memory mismatch $n" }
         $release = @{id=$load.load_anchor.id;map=$CaptureMap;frame=$receipt.frame;generation=$receipt.generation;controls=@($control)}
-        $null = Invoke-SnapshotOperation release @{release=$release} "release-$n"
+        $released = Invoke-SnapshotOperation release @{release=$release; notify_campaign_resume=[bool]$Lockstep} "release-$n"
+        if (!$released.barrier_verified) { throw "Unverified native barrier release $n" }
         if (!$bot.WaitForExit(($ResumeFrames*100)+20000) -or $bot.ExitCode) { throw "Continuation failed $n" }
         $first = Get-Content $cfg.output.trace_jsonl -First 1 | ConvertFrom-Json
         $last = Get-Content $cfg.output.trace_jsonl -Tail 1 | ConvertFrom-Json
         $report.restored_world_sha256 = Get-WorldSignature $first
+        if ([bool]$receipt.planner.turbine_swim -ne [bool]$capture.planner.turbine_swim) { throw 'Restore movement mode mismatch' }
         if ($report.restored_world_sha256 -cne $report.source_world_sha256) {
             throw "Restored observations differ from saved world $n"
         }
         if ($first.map -ne $CaptureMap -or $first.health -ne $capture.health -or
             $first.spawncount -ne $receipt.generation -or $first.frame -ne $receipt.frame -or
             (Get-LoadoutSignature $first) -ne $report.loadout -or
-            ($first.self -join ',') -ne ($capture.self -join ',') -or $last.episode_frame -lt $ResumeFrames) {
-            throw "Restored player state or duration mismatch $n"
+            ($first.self -join ',') -ne ($capture.self -join ',')) {
+            throw "Restored player state mismatch $n"
+        }
+        if ($last.episode_frame -lt $ResumeFrames) {
+            $reason = Get-Content -LiteralPath "$out/server.log" -Tail 100 |
+                Where-Object { $_ -match '^(Lockstep |ERROR:|Server fatal error|Changing map|Game over)' } | Select-Object -Last 1
+            throw "Short continuation $n on $($last.map) at frame $($last.frame), $($last.episode_frame) of $ResumeFrames intervals. $reason"
         }
         $report.continuations += @{generation=$receipt.generation; frames=$last.episode_frame; start=$first.self; replay_seconds=[Math]::Round($elapsed.Elapsed.TotalSeconds,3)
-            trace_sha256=(Get-ContinuationDigest $cfg.output.trace_jsonl)
+            trace_sha256=(Get-ContinuationDigest $cfg.output.trace_jsonl $receipt.generation)
+            verified_steps=$(if ($Lockstep) { $ResumeFrames } else { $null })
             health=$first.health; last_map=$last.map; end=$last.self; end_health=$last.health}
     }
     $report.matching_end_states = @($report.continuations | ForEach-Object {

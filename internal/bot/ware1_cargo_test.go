@@ -34,6 +34,11 @@ func TestWare1StairDescentUsesSupportedTreads(t *testing.T) {
 		p.World.Command.MoveSource != "ware1_vent_stair_descent" {
 		t.Fatalf("wanted a supported vent stair step while preserving fire, got %+v", move)
 	}
+	s.Self = quake.Vec3{-323.75, -1322.375, -15.875}
+	move, ok = p.ware1StairDescent(s, fire)
+	if !ok || move.Side >= 0 || move.Forward >= 0 || move.Buttons != fire.Buttons {
+		t.Fatalf("expected a short step onto vent stairs from the southern approach, got %+v", move)
+	}
 	p.ware1Cubes.thirdCubePicked = false
 	p.World.Campaign = &CampaignDecision{State: "collect_ware1_power_cube"}
 	p.World.Route[0] = quake.Waypoint{Position: quake.Vec3{640, -1136.9, -72}, Kind: 2, ToArea: 2214}
@@ -107,6 +112,29 @@ func TestWare1CargoRouteReleasesLoweredHatchButton(t *testing.T) {
 	s.Movers[0].Origin[2] = -240
 	if p.ware1CargoHatchLowered(s, 12) {
 		t.Fatal("a hatch still away from its lower stop is not settled")
+	}
+}
+
+func TestWare1VentReturnsFromEastEdgeAfterThirdCube(t *testing.T) {
+	t.Setenv("Q2_WARE1_POWER_CUBE_ROUTE", "1")
+	g, n := loadMatrixLevel(t, "ware1")
+	p := Planner{Campaign: true, Nav: n, World: World{Geometry: g, Goal: "reach_level_exit"}}
+	p.ware1Cubes.thirdCubePicked = true
+	s := quake.Snapshot{Map: "ware1", Health: 46, Self: quake.Vec3{238, -1809.375, -103.875}, PMStateKnown: true, PMFlags: 4, OnGround: true, Gravity: 800}
+	cmd := quake.UserCmd{Msec: 100}
+	for i := 0; i < 8; i++ {
+		move, ok := p.ware1CubeVent(s, cmd)
+		if !ok {
+			t.Fatalf("left vent at %v", s.Self)
+		}
+		next, why := g.ForecastDryStep(s, move)
+		if why != "" || !next.OnGround {
+			t.Fatal(s.Self, why)
+		}
+		s = next
+	}
+	if s.Self[0] >= 228 || s.Self[1] > -1860 {
+		t.Fatal("missed shelf", s.Self)
 	}
 }
 
@@ -349,6 +377,13 @@ func TestWare1LeavesLoweredWestPlatformTowardConnectedFloor(t *testing.T) {
 		t.Fatal("west edge did not reach the checked lower floor")
 	}
 	p.jump = nil
+	s.Self = quake.Vec3{-1180.875, -1820.5, -97.875}
+	p.World.Route = append([]quake.Waypoint{{Kind: 2, Position: quake.Vec3{-1196.875, -1820.5, -97.875}}}, p.World.Route...)
+	if !p.planWare1WestPlatformExit(s) || p.jump == nil || p.jump.landing[2] > -160 {
+		t.Fatal("detour on top of the platform hid the unsupported walk")
+	}
+	p.jump = nil
+	p.World.Route = p.World.Route[1:]
 	s.Self[0] = -1240
 	if p.planWare1WestPlatformExit(s) {
 		t.Fatal("not standing over the platform")
@@ -525,6 +560,43 @@ func TestWare1ResumesExtendedLadderFromUnderpass(t *testing.T) {
 	move, ok = p.ware1TrackLadder(s, quake.UserCmd{Msec: 100}, false)
 	if !ok || move.Pitch >= 0 || move.Up != 0 || p.World.Command.MoveSource != "ware1_ladder_climb" {
 		t.Fatalf("want to start climbing from the last crouched step, got %+v and %+v", move, p.World.Command)
+	}
+	// A later fall from either side of the west bank must not require
+	// losing the already collected cubes, nor a fresh switch activation.
+	p.ware1Cubes.trackLadderClimbed = true
+	p.ware1Cubes.flagPicked = true
+	for _, start := range []quake.Vec3{{-331.5, -2025.5, -327.875}, {-799, -2003.25, -327.875}, {-784, -2080, -327.875}} {
+		r := s
+		r.Self, r.SelfVelocity = start, quake.Vec3{}
+		r.OnGround, r.Ducked = start[0] != -799, start[0] == -331.5
+		if !r.OnGround {
+			r.PMFlags = 0
+		} else if !r.Ducked {
+			r.PMFlags = 4
+		}
+		reached := false
+		for i := 0; i < 165; i++ {
+			cmd := quake.UserCmd{Msec: 100}
+			move, ok := p.ware1TrackUnderpass(r, cmd, false)
+			if !ok {
+				move, ok = p.ware1TrackLadder(r, cmd, false)
+			}
+			if !ok {
+				t.Fatalf("track recovery from %v halted at %v after %d", start, r.Self, i)
+			}
+			if p.World.Command.MoveSource == "ware1_ladder_climb" {
+				reached = true
+				break
+			}
+			next, err := g.ForecastDryStep(r, move)
+			if err != "" || !next.OnGround {
+				t.Fatalf("track recovery from %v lost floor at %v: %s", start, r.Self, err)
+			}
+			r = next
+		}
+		if !reached {
+			t.Fatalf("track recovery from %v did not reach ladder: %v", start, r.Self)
+		}
 	}
 }
 
@@ -827,6 +899,41 @@ func TestWare1RaisedCubeRoutesAroundNorthFace(t *testing.T) {
 	}
 }
 
+func TestWare1TrainBankIncludesSupportedLandingOnTheLip(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	if _, err := os.Stat(root + "/maps/ware1.aas"); os.IsNotExist(err) {
+		t.Skip("requires ware1 BSP/AAS")
+	}
+	g, err := quake.LoadMap(root, "ware1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nav, err := quake.LoadAAS(root + "/maps/ware1.aas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := quake.Snapshot{Map: "ware1", Health: 99, OnGround: true,
+		Self: quake.Vec3{-697, -2153.625, -199.875}}
+	p := Planner{Nav: nav, World: World{Geometry: &g, Snapshot: s}, routeKnown: true,
+		ware1Cubes: ware1CubeProgress{fusePicked: true, floorDoorActivated: true}}
+	if goal, ok := p.ware1CubeGoal(); !ok || goal != ware1TrainConsole || !p.ware1Cubes.trainBankReached || p.routeKnown {
+		t.Fatalf("landed at track edge but still returning to entrance: %v %+v", goal, p.ware1Cubes)
+	}
+	s.OnGround = false
+	if p.ware1OnTrainBank(s) {
+		t.Fatal("mid-air position counted as landing")
+	}
+	s.OnGround = true
+	s.Self = quake.Vec3{-800, -2048, -231.875}
+	if p.ware1OnTrainBank(s) {
+		t.Fatal("center rail counted as bank")
+	}
+	s.Self = quake.Vec3{-697, -2150, -199.875}
+	if p.ware1OnTrainBank(s) {
+		t.Fatal("overhanging position without support accepted")
+	}
+}
+
 func TestWare1ContinuesTrackJumpFromRailWhileFiring(t *testing.T) {
 	const root = "../../workspace/runtime/q2go/baseq2"
 	aas := root + "/maps/ware1.aas"
@@ -981,6 +1088,40 @@ func TestWare1HoistLandingResumesLastCubeAfterRespawn(t *testing.T) {
 	p.World.Snapshot.Self = ware1TrainEntrance
 	if goal, ok := p.ware1CubeGoal(); !ok || goal != ware1TrainEntrance {
 		t.Fatalf("want to retain train reentry for the lower approach, got %v (%t)", goal, ok)
+	}
+}
+
+func TestWare1SecondStorageLiftDescent(t *testing.T) {
+	t.Setenv("Q2_WARE1_POWER_CUBE_ROUTE", "1")
+	g, n := loadMatrixLevel(t, "ware1")
+	p := Planner{Campaign: true, Nav: n, goalPoint: ware1HoistStaging, World: World{Geometry: g, Goal: "reach_level_exit"},
+		ware1Cubes: ware1CubeProgress{fusePicked: true, thirdCubePicked: true, storageHoistsStarted: true}}
+	for _, tc := range []struct {
+		at     quake.Vec3
+		height float64
+	}{
+		{quake.Vec3{366.125, -690.875, -231.875}, -250},
+		{quake.Vec3{391.375, -694.75, -351.875}, -120},
+		{quake.Vec3{400, -720, -481.875}, -250},
+		{quake.Vec3{470, -720, -487.875}, 0},
+	} {
+		s := quake.Snapshot{Map: "ware1", Health: 23, Self: tc.at, Gravity: 800, PMStateKnown: true, OnGround: true, Movers: []quake.Mover{{Model: 42, Origin: quake.Vec3{0, 0, tc.height}, Solid: 31, SolidKnown: true}}}
+		cmd := quake.UserCmd{Msec: 100}
+		move, ok := p.ware1StorageLowerLift(s, cmd, false)
+		if !ok || move.Forward == 0 && move.Side == 0 {
+			t.Errorf("stopped at %v: %+v", s.Self, move)
+			continue
+		}
+		f, why := g.ForecastDryMove(nil, s, move)
+		if why != "" || quake.Horizontal(f.Position, s.Self) < 2 || tc.at[2] > -470 && f.Position[1] >= s.Self[1] ||
+			tc.at[2] <= -470 && f.Position[0] <= s.Self[0] {
+			t.Errorf("bad descent at %v: %v %v", tc.at, f, why)
+		}
+		p.ware1Cubes.flagPicked = true
+		if _, ok := p.ware1StorageLowerLift(s, cmd, false); ok {
+			t.Error("capture return route after last cube")
+		}
+		p.ware1Cubes.flagPicked = false
 	}
 }
 

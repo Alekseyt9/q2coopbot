@@ -44,6 +44,7 @@ type World struct {
 	Updated           time.Time          `json:"updated"`
 }
 type Planner struct {
+	failedWalks                 *campaignWalkMemory
 	cornerDetourRetry           int
 	cover                       *coverCycle
 	coverRetry                  int
@@ -71,7 +72,14 @@ type Planner struct {
 	ware2Power                  ware2PowerProgress
 	jail1Turbine                jail1TurbineProgress
 	jail1Gate                   jail1GateProgress
+	cellBlockOpen               bool
+	jail5WallPending            bool
+	jail1Alarm                  bool
 	jail2YellowSwitchPressed    bool
+	labPanels                   labPanelState
+	labReserve                  labReserveSearch
+	palace                      campaignPalace
+	pumps                       PumpEvidence
 	mintroStairsClimbed         bool
 	mine2Switches               [2]bool
 	boss1Switches               [2]bool
@@ -113,6 +121,7 @@ type Planner struct {
 	bunk1ForcefieldCleared      bool
 	bunk1ForcefieldCrossed      bool
 	bunk1ForcefieldEgressed     bool
+	bunk1CrateLaneReached       bool
 	bunk1CrateRoomReached       bool
 	bunk1CrateLiftOpened        bool
 	bunk1DescentDoorOpened      bool
@@ -120,6 +129,8 @@ type Planner struct {
 	bunk1LavaBridgeCrossed      bool
 	bunk1PoolButtonPressed      bool
 	bunk1PoolSubmergedAt        int
+	airRecovery                 campaignAirRecovery
+	shoreExit                   *campaignShoreExit
 	bunk1PoolLiftLanded         bool
 	testCampaignGoals           []quake.Vec3
 	testCampaignGoalIndex       int
@@ -148,6 +159,8 @@ type Planner struct {
 	pickupBanned                map[quake.Vec3]int
 	pickupNext                  int
 	healthActive                bool
+	healthSearch                campaignHealthSearch
+	dryLanding                  *campaignDryLanding
 	healthTarget, healthLast    quake.Vec3
 	healthAt                    int
 	healthBanned                map[quake.Vec3]healthRetry
@@ -320,6 +333,13 @@ func (p *Planner) setMap(name, root string) {
 	p.ware2Power = ware2PowerProgress{}
 	p.jail1Turbine = jail1TurbineProgress{}
 	p.jail1Gate = jail1GateProgress{}
+	p.cellBlockOpen = false
+	p.jail5WallPending = false
+	p.jail1Alarm = false
+	p.labPanels = labPanelState{}
+	p.labReserve = labReserveSearch{}
+	p.palace = campaignPalace{}
+	p.pumps = PumpEvidence{}
 	if name != "" && name != "jail2" && name != "jail3" && name != "jail4" && name != "jail5" {
 		p.jail2YellowSwitchPressed = false
 	}
@@ -364,11 +384,16 @@ func (p *Planner) setMap(name, root string) {
 	p.bunk1ForcefieldCleared = false
 	p.bunk1PoolButtonPressed = false
 	p.bunk1PoolSubmergedAt = 0
+	p.airRecovery = campaignAirRecovery{}
+	p.shoreExit = nil
 	p.resetBunk1Ware1Traversal()
 	p.campaignOpenedDoors = nil
+	p.failedWalks = nil
 	p.campaignDependencyRetry = 0
 	p.campaignExitOverride, p.campaignExitBlock = 0, nil
 	p.healthBanned = nil
+	p.healthSearch = campaignHealthSearch{}
+	p.dryLanding = nil
 	p.base2GateKitMissing = false
 	p.resources = nil
 	p.pickup, p.pickupBanned, p.pickupNext = nil, nil, 0
@@ -462,6 +487,9 @@ func (p *Planner) setMap(name, root string) {
 	if p.Campaign && name == "bunk1" {
 		removeBunk1BlockedWallReaches(n, p.World.Geometry)
 	}
+	if p.Campaign && name == "jail1" {
+		removeJail1SealedPassage(n, p.World.Geometry)
+	}
 	p.Nav = n
 	p.World.AASLoaded = true
 	p.World.Areas = len(n.Areas)
@@ -473,6 +501,7 @@ func (p *Planner) setMap(name, root string) {
 }
 func (p *Planner) update(s quake.Snapshot, root string) {
 	p.setMap(s.Map, root)
+	p.observeCampaignHealthSearch(s)
 	if p.campaignActive(s) {
 		// Insane prisoners use monster models but the game treats them as
 		// noncombatants. Their collision bodies still constrain movement.
@@ -517,6 +546,7 @@ func (p *Planner) update(s quake.Snapshot, root string) {
 	p.observeUrgentRetreat(s)
 	previous := p.World.Snapshot
 	p.observeLasers(previous, s)
+	p.observeJail1Alarm(s)
 	p.observeRespawnRegroup(previous, s)
 	p.doorPrevious = previous
 	if previous.Frame > 0 && !previous.OnGround && s.OnGround && p.elevator == nil && !p.routeOK {
@@ -556,7 +586,7 @@ func (p *Planner) update(s quake.Snapshot, root string) {
 			p.ware1Cubes.storageHoistExited = false
 			p.campaignDependency, p.campaignDependencyRetry = nil, 0
 		}
-		if s.Map == "bunk1" && p.campaignDestination == "ware1" && bunk1ReturnEnabled() && p.bunk1CrateRoomReached {
+		if s.Map == "bunk1" && p.campaignDestination == "ware1" && bunk1ReturnEnabled() && (p.bunk1CrateRoomReached || p.bunk1CrateLaneReached) {
 			p.resetBunk1Ware1Traversal()
 			p.campaignDependency, p.campaignDependencyRetry = nil, 0
 		}
@@ -673,9 +703,18 @@ func (p *Planner) update(s quake.Snapshot, root string) {
 	campaignPoint := goal
 	p.hasGoal = true
 	finalEscape := campaign && p.World.Campaign != nil && p.World.Campaign.State == "boss2_escape_pod" && len(s.Enemies) == 0
-	deferPickups := finalEscape || campaign && p.ware2LowerExitButtonBeforePickups(s)
-	if !deferPickups && !searching && (s.Health < 45 || p.preparingForExit(s)) {
-		if health, ok := p.healthGoal(s); ok {
+	// The gate cab departs automatically and has no call button above.
+	// Resume the health search after the return ride.
+	gateRide := campaign && s.Map == "jail1" && p.World.Campaign != nil && p.World.Campaign.State == "descend_jail1_gate_lift"
+	deferPickups := finalEscape || gateRide || campaign && p.ware2LowerExitButtonBeforePickups(s)
+	seekHealth := s.Health < 45 || p.preparingForExit(s)
+	continueHealth := campaign && p.healthActive && s.Health > 0 && s.Health < 75 && s.Teammate == nil &&
+		!p.exitPreparationDone() && !campaignConfirmedThreat(s)
+	if !deferPickups && !searching && (seekHealth || continueHealth) {
+		// The exit radius starts an attempt. Do not cancel the accepted
+		// kit every time a step toward it crosses that radius. The usual
+		// progress budget still expires and no new kit is acquired outside.
+		if health, ok := p.healthGoal(s); ok && (seekHealth || health == p.healthTarget) {
 			goal = health
 			p.World.Goal = "recover_health"
 		}
@@ -744,6 +783,7 @@ func (p *Planner) update(s quake.Snapshot, root string) {
 		goal = point
 	}
 	p.goalPoint = goal
+	p.refreshFailedWalks(s, goal)
 	// A button is a subtask of following this player, not an override for a
 	// newly selected health objective or an already restored close contact.
 	if p.World.Goal != "follow_teammate" && p.World.Goal != "reach_level_exit" {
@@ -808,7 +848,7 @@ func (p *Planner) update(s quake.Snapshot, root string) {
 			p.route, p.routeOK = p.campaignDependencyRoute(s, goal)
 		} else if campaign && p.campaignExitOverride != 0 {
 			nav := p.campaignDependencyNavigator(s)
-			p.route, p.routeOK = nav.Route(s.Self, goal)
+			p.route, p.routeOK = p.campaignWalkRoute(nav, s, goal)
 			if !p.routeOK && s.OnGround {
 				// A respawn can start outside the connected AAS. Rejoin
 				// using the same closed-door filter as the exit route.
@@ -816,6 +856,16 @@ func (p *Planner) update(s quake.Snapshot, root string) {
 				probe.Nav = nav
 				p.route, p.routeOK = probe.regroupEntryRoute(s, goal)
 			}
+		} else if campaign && s.Map == "city2" && (goal == computerGreenPanel || goal == computerFieldPanel) && p.World.Goal == "reach_level_exit" && !p.palace.GreenOpened {
+			// The shortest way to the panel goes through its own closed door.
+			blockers := []quake.Mover{{Model: 93}, {Model: 94}}
+			if goal == computerFieldPanel {
+				for _, id := range []int{32, 106, 132} {
+					blockers = append(blockers, quake.Mover{Model: id})
+				}
+			}
+			nav := p.campaignNavigatorAvoiding(blockers, 0)
+			p.route, p.routeOK = p.campaignWalkRoute(nav, s, goal)
 		} else if campaign && s.Map == "fact1" && p.campaignDestination == "fact2" && p.World.Goal == "reach_level_exit" {
 			p.route, p.routeOK = p.fact1HazardDetour(s, goal)
 		} else if campaign && s.Map == "mine1" && p.World.Goal == "reach_level_exit" {
@@ -832,7 +882,7 @@ func (p *Planner) update(s quake.Snapshot, root string) {
 				p.route, p.routeOK = p.ware1CubeRoute(s, goal)
 			}
 			if !p.routeOK {
-				p.route, p.routeOK = p.Nav.Route(s.Self, goal)
+				p.route, p.routeOK = p.campaignWalkRoute(p.Nav, s, goal)
 			}
 			// A visible player can take priority immediately after spawning,
 			// while the spawn area still lacks outgoing AAS links.
@@ -994,6 +1044,20 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 		}
 	}
 	if move, active := p.bunk1SpawnLiftRejoin(s, cmd); active {
+		return move
+	}
+	if s.Map == "hangar1" || s.Map == "lab" {
+		if move, active := p.hangarTravelMove(s, cmd); active {
+			return move
+		}
+	}
+	if move, active := p.prisonReaderMove(s, cmd); active {
+		return move
+	}
+	if move, active := p.campaignFinalPanelMove(s, cmd); active {
+		return move
+	}
+	if move, active := p.campaignPumpPanelMove(s, cmd); active {
 		return move
 	}
 	if move, active := p.power1StairMove(s, cmd); active {
@@ -1635,6 +1699,17 @@ func (p *Planner) commandAt(prev quake.UserCmd, now time.Time) (result quake.Use
 	}
 	if move, ok := p.ware1ShaftHop(s, cmd); ok {
 		return move
+	}
+	// On the short sill the AAS still points back to the corridor.
+	// Do not arm a drop away from the cab while boarding or riding.
+	if p.Campaign && s.Map == "lab" && p.World.Campaign != nil &&
+		(p.World.Campaign.State == "ascend_lab_freight" || p.World.Campaign.State == "descend_lab_freight") {
+		probe := cmd
+		probe.Msec = 100
+		if move, ok := p.labFreightMove(s, probe); ok {
+			move.Msec = cmd.Msec
+			return move
+		}
 	}
 	if p.planBase2PoolWalkOff(s) || p.planFact1BridgeCrestDrop(s) || p.planFact1LaserLedgeDrop(s) || p.planBunk1WestCorridorRise(s) || p.planBunk1UpperKitReturn(s) || p.planBunk1SouthShelfJump(s) || p.planWare1CubeCrateDrop(s) ||
 		p.planWare1WestPlatformExit(s) || p.planWare1BarrelDismount(s) || p.planWalkOff() ||

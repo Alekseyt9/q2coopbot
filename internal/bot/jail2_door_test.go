@@ -92,6 +92,16 @@ func TestJail2LeavesReturnLiftTowardDetention(t *testing.T) {
 	}
 }
 
+func TestJail2BlueGateLastStep(t *testing.T) {
+	g, n := loadMatrixLevel(t, "jail2")
+	s := quake.Snapshot{Map: "jail2", Self: quake.Vec3{-83, -312.25, 12.125}, Health: 12, Gravity: 800, OnGround: true, Movers: []quake.Mover{{ID: 9, Model: 49, Solid: 31, SolidKnown: true}, {ID: 10, Model: 50, Solid: 31, SolidKnown: true}}}
+	p := Planner{Campaign: true, Nav: n, World: World{Geometry: g, Goal: "reach_level_exit", Campaign: &CampaignDecision{State: "unlock_jail2_blue_doors"}}}
+	move, ok := p.jail2TouchBlueGateTrigger(s, quake.UserCmd{Msec: 100})
+	if !ok || move.Side >= 0 || move.Up != 0 {
+		t.Fatal("did not approach trigger from step", move)
+	}
+}
+
 func TestJail2CampaignGetsBlueKeyBeforeApproachingExit(t *testing.T) {
 	const root = "../../workspace/runtime/q2go/baseq2"
 	if _, err := os.Stat(root + "/maps/jail2.aas"); os.IsNotExist(err) {

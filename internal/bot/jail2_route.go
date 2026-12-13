@@ -208,8 +208,16 @@ func (p *Planner) jail2TouchBlueGateTrigger(s quake.Snapshot, cmd quake.UserCmd)
 	if s.Map != "jail2" || d == nil || d.State != "unlock_jail2_blue_doors" ||
 		p.World.Goal != "reach_level_exit" || !s.OnGround || s.Health <= 0 ||
 		p.jump != nil || p.elevator != nil || campaignConfirmedThreat(s) ||
-		math.Abs(x) > 90 || y < -330 || y > -294 || math.Abs(z-16.125) > 2 {
+		math.Abs(x) > 90 || y < -330 || y > -294 || z < 11 || z > 18.125 {
 		return cmd, false
+	}
+	if z < 14.125 {
+		// The west side of this vestibule has a four-unit step before
+		// the trigger. A straight standing sweep cannot climb it.
+		if x > -45 || y > -304 {
+			return cmd, false
+		}
+		return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, quake.Vec3{x, -301, 16.125}, "jail2_blue_gate_step", 75)
 	}
 	// The trigger volume sits four units in front of the solid doors.
 	// A full hull can touch it at the collision plane of the closed pair.

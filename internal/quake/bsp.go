@@ -27,6 +27,9 @@ type MapEntity struct {
 	Wait       float64 `json:"wait,omitempty"`
 	Lip        float64 `json:"lip,omitempty"`
 	Height     float64 `json:"height,omitempty"`
+	Speed      float64 `json:"speed,omitempty"`
+	Accel      float64 `json:"accel,omitempty"`
+	Decel      float64 `json:"decel,omitempty"`
 	Map        string  `json:"map,omitempty"`
 }
 type MapInfo struct {
@@ -394,13 +397,14 @@ type CollisionMap struct {
 	sideSurfaces []groundSurface
 	brushes      []bspBrush
 	worldBrushes []int
+	grid         *brushGrid
 }
 
 func (m *CollisionMap) ClearShot(from, to Vec3) bool {
 	if m == nil {
 		return false
 	}
-	for _, index := range m.worldBrushes {
+	for _, index := range m.nearbyBrushes(from, to, Vec3{}, Vec3{}) {
 		brush := m.brushes[index]
 		if brush.contents&3 == 0 {
 			continue
@@ -447,7 +451,7 @@ func (m *MapInfo) PlayerTouchesHazard(at Vec3) bool {
 		return true
 	}
 	c := m.collision
-	for _, index := range c.worldBrushes {
+	for _, index := range c.nearbyBrushes(at, at, Vec3{-16, -16, -24}, Vec3{16, 16, 32}) {
 		brush := c.brushes[index]
 		if brush.contents&(8|16) == 0 {
 			continue
@@ -476,7 +480,7 @@ func (m *MapInfo) PlayerTouchesHazard(at Vec3) bool {
 }
 
 func (m *CollisionMap) boxClearLeaving(from, to, mins, maxs Vec3, allowLeaving bool) bool {
-	for _, index := range m.worldBrushes {
+	for _, index := range m.nearbyBrushes(from, to, mins, maxs) {
 		brush := m.brushes[index]
 		if brush.contents&3 == 0 {
 			continue
@@ -546,7 +550,7 @@ func (m *CollisionMap) groundContactInset(origin Vec3, maxDrop, inset float64) (
 	best := math.Inf(1)
 	var normal Vec3
 	var surface groundSurface
-	for _, index := range m.worldBrushes {
+	for _, index := range m.nearbyBrushes(start, end, Vec3{}, Vec3{}) {
 		brush := m.brushes[index]
 		if brush.contents&1 == 0 {
 			continue
@@ -678,6 +682,11 @@ func parseMapEntities(text string) []MapEntity {
 					e.Wait, _ = strconv.ParseFloat(props["wait"], 64)
 					e.Lip, _ = strconv.ParseFloat(props["lip"], 64)
 					e.Height, _ = strconv.ParseFloat(props["height"], 64)
+					if class == "func_plat" {
+						e.Speed, _ = strconv.ParseFloat(props["speed"], 64)
+						e.Accel, _ = strconv.ParseFloat(props["accel"], 64)
+						e.Decel, _ = strconv.ParseFloat(props["decel"], 64)
+					}
 					if strings.HasPrefix(props["model"], "*") {
 						e.Model, _ = strconv.Atoi(strings.TrimPrefix(props["model"], "*"))
 					}
@@ -876,6 +885,7 @@ func LoadMap(root, name string) (MapInfo, error) {
 	info := MapInfo{Name: name, BSPSource: source, Planes: len(planes) / 20, Nodes: len(nodes) / 28, Leaves: len(leaves) / 28, Brushes: len(brushes) / 12, Entities: coopMapEntities(parseMapEntities(string(entities))), Models: modelBounds, collision: c, lighting: lighting, LightingError: lightError,
 		visibility: parseBSPVisibility(visibilityData, nodes, leaves, c.planes)}
 	info.initStaticLasers()
+	c.buildBrushGrid()
 	info.BSPSHA256 = fmt.Sprintf("%x", sha256.Sum256(data))
 	return info, nil
 }

@@ -32,6 +32,36 @@ func (p *Planner) elevatorCommand(cmd quake.UserCmd, board quake.Waypoint) quake
 		p.detourUntil = time.Time{}
 	}
 	ride := p.elevator
+	// A fall can leave the player directly below a boarding point, or on
+	// a different walkable floor while waiting for landing confirmation.
+	// Replan only from a fixed floor with a verified walk out. A moving
+	// platform underfoot, an airborne player and a sole lift route retain
+	// their existing controller.
+	if p.Campaign && s.OnGround && s.Health > 0 && s.Teammate == nil && p.Nav != nil &&
+		(ride.stage == "landing_unconfirmed" || ride.stage == "landing_probe" && quake.Horizontal(s.Self, ride.gate) > 192 && quake.Horizontal(s.Self, ride.exit) > 192 ||
+			(ride.stage == "approach" || ride.stage == "board" || ride.stage == "wait_bottom" || ride.stage == "landing_probe") && s.Self[2] < ride.gate[2]-56) &&
+		p.replanDetachedLift(s, ride) {
+		p.elevator = nil
+		p.routeKnown = false
+		p.World.Elevator = "replan_detached_lift"
+		return cmd
+	}
+	// Boarding is a short local action. Combat can carry the player
+	// several rooms away without a teleport or a respawn. A stale board
+	// command would otherwise steer directly through intervening walls.
+	if p.Campaign && s.OnGround && (ride.stage == "board" || ride.stage == "wait_bottom") &&
+		quake.Horizontal(s.Self, ride.gate) > 256 {
+		if model, ok := p.World.Geometry.Model(ride.model); ok {
+			for _, m := range s.Movers {
+				if m.Model == ride.model && m.SolidKnown && m.Solid == 31 && elevatorHullClear(s.Self, model, m.Origin) {
+					p.elevator = nil
+					p.routeKnown = false
+					p.World.Elevator = "replan_distant_boarding"
+					return cmd
+				}
+			}
+		}
+	}
 	setStage := func(stage string) {
 		if ride.stage != stage {
 			log.Printf("elevator model=%d stage=%s map=%s frame=%d", ride.model, stage, s.Map, s.Frame)
@@ -90,6 +120,20 @@ func (p *Planner) elevatorCommand(cmd quake.UserCmd, board quake.Waypoint) quake
 	// A func_plat's network origin moves from the BSP model origin minus the
 	// AAS rise to the model origin. Do not step onto a platform we cannot see.
 	if mover == nil {
+		// During a fight a passenger can already be several rooms past
+		// the exit by the time the lift controller resumes. Losing sight
+		// alone does not prove a landing. Require a walkable floor,
+		// separation from both ends and a fresh route starting on foot.
+		if p.Campaign && (ride.stage == "exit" || ride.stage == "landing_probe") &&
+			s.OnGround && s.Health > 0 && s.Teammate == nil && p.Nav != nil &&
+			quake.Horizontal(s.Self, ride.gate) > 192 && quake.Horizontal(s.Self, ride.exit) > 192 &&
+			p.World.Geometry.MovementComplete() && p.Nav.ExactAreaFor(s.Self) > 0 &&
+			p.goalPoint != (quake.Vec3{}) && p.liftWalkOut(s) {
+			p.elevator = nil
+			p.routeKnown = false
+			p.World.Elevator = "replan_detached_lift"
+			return cmd
+		}
 		if ride.stage == "ride" || ride.stage == "exit" || ride.stage == "landing_probe" {
 			p.World.Elevator = ride.stage + "_mover_hidden"
 			return cmd
@@ -113,6 +157,13 @@ func (p *Planner) elevatorCommand(cmd quake.UserCmd, board quake.Waypoint) quake
 	inside := s.Self[0] > model.Min[0]+mover.Origin[0]+12 && s.Self[0] < model.Max[0]+mover.Origin[0]-12 &&
 		s.Self[1] > model.Min[1]+mover.Origin[1]+12 && s.Self[1] < model.Max[1]+mover.Origin[1]-12
 	bottom := mover.Origin[2] <= model.Origin[2]-float64(board.Rise)+16
+	if bottom && p.Campaign && s.OnGround && s.Teammate == nil && ride.exit[2]-ride.gate[2] > 56 &&
+		(ride.stage == "exit" || ride.stage == "landing_probe" || ride.stage == "landing_unconfirmed") &&
+		math.Abs(s.Self[2]-ride.gate[2]) < 16 && quake.Horizontal(s.Self, ride.gate) < 80 {
+		// After being pushed back onto the boarding floor, a probe
+		// for the upper landing keeps walking into its supporting wall.
+		setStage("approach")
+	}
 	if s.Map == "mine4" && ride.model == 67 && !bottom && s.OnGround &&
 		s.Self[2] < 60 && s.Self[0] > model.Min[0]-24 && s.Self[0] < model.Min[0]+22 {
 		// After a respawn, approaching underneath the raised platform can
@@ -157,6 +208,11 @@ func (p *Planner) elevatorCommand(cmd quake.UserCmd, board quake.Waypoint) quake
 		}
 	}
 	if !bottom && (ride.stage == "approach" || ride.stage == "wait_bottom") {
+		if move, ok := p.clearRaisedLift(s, cmd, ride, model, *mover); ok {
+			setStage("wait_bottom")
+			p.World.Elevator = "clear_platform_descent"
+			return move
+		}
 		if move, ok := p.ware1ClearCubeLiftDescent(s, cmd, model, *mover); ok {
 			setStage("wait_bottom")
 			p.World.Elevator = "clear_platform_descent"
@@ -359,6 +415,11 @@ func (p *Planner) elevatorCommand(cmd quake.UserCmd, board quake.Waypoint) quake
 			// Keep aboard until the platform is close to the upper control-room corridor.
 			return cmd
 		}
+		if p.Campaign && s.Map == "waste3" && ride.model == 39 && mover.Origin[2] < model.Origin[2]-.125 {
+			// The west overhang stops a passenger leaving this lift
+			// during ascent and reverses the cab halfway up.
+			return cmd
+		}
 		if s.Map == "mine4" && ride.model == 67 && mover.Origin[2] < model.Origin[2]-.125 {
 			// The exit is on the upper floor. Stay on the deck until it
 			// reaches the top, even though its AAS reach allows an early exit.
@@ -426,6 +487,89 @@ func (p *Planner) completeElevator(cmd quake.UserCmd, ride *elevatorRide, s quak
 	p.World.Route = p.route[p.routeIndex:]
 	log.Printf("elevator model=%d completed map=%s frame=%d", ride.model, s.Map, s.Frame)
 	return cmd
+}
+
+func (p *Planner) replanDetachedLift(s quake.Snapshot, ride *elevatorRide) bool {
+	g := p.World.Geometry
+	if !g.MovementComplete() || p.Nav.ExactAreaFor(s.Self) < 1 || p.goalPoint == (quake.Vec3{}) {
+		return false
+	}
+	// The AAS boarding point is on top of the thick base3 platform,
+	// 125 units above the waiting floor. Stepping out of its shaft is
+	// deliberate. A fresh route goes straight back under the same lift
+	// before its return timer expires.
+	if ride.model == 37 && base3KeyRouteActive(p.World) &&
+		(ride.stage == "approach" || ride.stage == "wait_bottom") &&
+		math.Abs(s.Self[2]+423.875) <= 8 && quake.Horizontal(s.Self, ride.gate) < 80 {
+		return false
+	}
+	model, ok := g.Model(ride.model)
+	if !ok {
+		return false
+	}
+	for _, m := range s.Movers {
+		if m.Model != ride.model || !m.SolidKnown || m.Solid != 31 || !elevatorHullClear(s.Self, model, m.Origin) {
+			continue
+		}
+		return p.liftWalkOut(s)
+	}
+	return false
+}
+
+// A push during combat can strand an approach or an exit on the wrong
+// side of a wall. Abandon only the local ride, keeping the campaign goal.
+func (p *Planner) releaseBlockedLift(s quake.Snapshot, k travelKey) bool {
+	r := p.elevator
+	if !p.Campaign || r == nil || r.model != k.liftModel || r.stage != k.liftStage ||
+		p.Nav == nil || !s.OnGround || s.Health <= 0 || s.Teammate != nil || p.jump != nil ||
+		p.World.Geometry == nil || !p.World.Geometry.MovementComplete() || p.goalPoint == (quake.Vec3{}) {
+		return false
+	}
+	if k.liftSeen {
+		if !p.replanDetachedLift(s, r) {
+			return false
+		}
+	} else if k.liftStage != "approach" || quake.Horizontal(s.Self, r.gate) <= 256 ||
+		p.Nav.ExactAreaFor(s.Self) < 1 || !p.liftWalkOut(s) {
+		return false
+	}
+	p.elevator = nil
+	p.routeKnown = false
+	return true
+}
+
+func (p *Planner) liftWalkOut(s quake.Snapshot) bool {
+	g := p.World.Geometry
+	below := s.Self
+	below[2] -= 2
+	// A fully lowered door leaves a six-unit sill above the static
+	// corridor. Verify its network position and current hull support.
+	if s.Map == "bunk1" {
+		for _, m := range s.Movers {
+			if m.Model == 118 && m.SolidKnown && m.Solid == 31 && m.Origin == (quake.Vec3{0, 0, -122}) {
+				if _, ok := g.MoverFooting(m, s.Self, 1); ok {
+					below[2] -= 6
+				}
+			}
+		}
+	}
+	floor := g.TracePlayer(s.Self, below, s.Ducked)
+	if !floor.Valid || floor.StartSolid || floor.Fraction >= 1 || floor.Normal[2] < .7 || g.PlayerTouchesHazard(s.Self) {
+		return false
+	}
+	r, ok := p.campaignDependencyNavigator(s).Route(s.Self, p.goalPoint)
+	if !ok {
+		return false
+	}
+	for _, pt := range r {
+		if pt.Kind != 2 || pt.Model != 0 || pt.ElevatorPhase != "" {
+			return false
+		}
+		if quake.Horizontal(pt.Position, s.Self) > 20 {
+			return true
+		}
+	}
+	return false
 }
 
 func elevatorMove(cmd quake.UserCmd, s quake.Snapshot, target quake.Vec3) quake.UserCmd {

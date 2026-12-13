@@ -19,17 +19,19 @@ import (
 )
 
 type Config struct {
-	HoldAfterLoad    bool     `json:"hold_after_load,omitempty"`
-	Release          *Barrier `json:"release,omitempty"`
-	BindParticipants bool     `json:"bind_participants,omitempty"`
-	Barrier          *Barrier `json:"barrier,omitempty"`
-	Version          int      `json:"version"`
-	Action           string   `json:"action"`
-	Server           string   `json:"server"`
-	Instance         string   `json:"instance"`
-	RuntimeRoot      string   `json:"runtime_root"`
-	CheckpointDir    string   `json:"checkpoint_dir"`
-	TimeoutMS        int      `json:"timeout_ms"`
+	CampaignLockstep     bool     `json:"campaign_lockstep,omitempty"`
+	NotifyCampaignResume bool     `json:"notify_campaign_resume,omitempty"`
+	HoldAfterLoad        bool     `json:"hold_after_load,omitempty"`
+	Release              *Barrier `json:"release,omitempty"`
+	BindParticipants     bool     `json:"bind_participants,omitempty"`
+	Barrier              *Barrier `json:"barrier,omitempty"`
+	Version              int      `json:"version"`
+	Action               string   `json:"action"`
+	Server               string   `json:"server"`
+	Instance             string   `json:"instance"`
+	RuntimeRoot          string   `json:"runtime_root"`
+	CheckpointDir        string   `json:"checkpoint_dir"`
+	TimeoutMS            int      `json:"timeout_ms"`
 }
 type File struct {
 	Name   string `json:"name"`
@@ -63,6 +65,12 @@ var identifier = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 var mapLine = regexp.MustCompile(`(?m)^map\s+: ([a-zA-Z0-9_]+)\s*$`)
 
 func (c Config) Validate() error {
+	if c.CampaignLockstep && (c.Action != "load" || !c.BindParticipants || !c.HoldAfterLoad) {
+		return fmt.Errorf("campaign lockstep requires a bound and held load")
+	}
+	if c.NotifyCampaignResume && (c.Action != "release" || c.Release == nil || c.Release.Boundary != "" || len(c.Release.Controls) != 1) {
+		return fmt.Errorf("campaign resume notification requires a single planner restore barrier")
+	}
 	if c.HoldAfterLoad && (c.Action != "load" || !c.BindParticipants) {
 		return fmt.Errorf("load hold requires bound participants")
 	}
@@ -541,6 +549,25 @@ func Run(ctx context.Context, c Config, password string) (Result, error) {
 		bindings, err := participantBindings(c.CheckpointDir, manifest.Barrier)
 		if err != nil {
 			return result, err
+		}
+		// Live sources must allow safety-stop packets. Arm the gate before
+		// loading, so a reconnect receives the native lockstep inventory.
+		if c.CampaignLockstep {
+			if len(bindings) != 1 || manifest.Barrier.Boundary != "" {
+				return result, fmt.Errorf("campaign lockstep requires one noncombat participant")
+			}
+			for _, name := range bindings {
+				if !identifier.MatchString(name) {
+					return result, fmt.Errorf("invalid campaign lockstep participant")
+				}
+				if _, err = request(ctx, c.Server, password, "set sv_test_lockstep_client "+name, timeout); err != nil {
+					return result, err
+				}
+				reply, err = request(ctx, c.Server, password, "sv_test_lockstep_client", timeout)
+				if err != nil || !strings.Contains(reply, `"sv_test_lockstep_client" is "`+name+`"`) {
+					return result, fmt.Errorf("campaign lockstep participant not confirmed")
+				}
+			}
 		}
 		reply, err = request(ctx, c.Server, password, "maxclients", timeout)
 		if err != nil {

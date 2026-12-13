@@ -248,6 +248,52 @@ func (q routeQueue) Less(i, j int) bool { return q[i].cost < q[j].cost }
 func (q routeQueue) Swap(i, j int)      { q[i], q[j] = q[j], q[i] }
 func (q *routeQueue) Push(x any)        { *q = append(*q, x.(queueItem)) }
 func (q *routeQueue) Pop() any          { old := *q; x := old[len(old)-1]; *q = old[:len(old)-1]; return x }
+
+// ReachableStarts marks areas with a directed path to goal. It is an
+// inexpensive filter for a local search with many candidate start points.
+// Build from the supplied graph, including any removed door or hazard links.
+// Route still chooses the actual minimum-cost walk for a successful probe.
+func (n *Navigator) ReachableStarts(goal Vec3) []bool {
+	if n == nil {
+		return nil
+	}
+	dst := n.AreaFor(goal)
+	if dst < 0 || dst >= len(n.Areas) {
+		return nil
+	}
+	// Compressed reverse adjacency avoids an allocation for every area.
+	offset := make([]int, len(n.Areas)+1)
+	for _, out := range n.Edges {
+		for _, e := range out {
+			offset[e.To]++
+		}
+	}
+	for i := 1; i < len(offset); i++ {
+		offset[i] += offset[i-1]
+	}
+	from := make([]int, offset[len(n.Areas)])
+	for src, out := range n.Edges {
+		for _, e := range out {
+			offset[e.To]--
+			from[offset[e.To]] = src
+		}
+	}
+	reachable := make([]bool, len(n.Areas))
+	queue := make([]int, 1, len(n.Areas))
+	queue[0] = dst
+	reachable[dst] = true
+	for head := 0; head < len(queue); head++ {
+		at := queue[head]
+		for _, src := range from[offset[at]:offset[at+1]] {
+			if !reachable[src] {
+				reachable[src] = true
+				queue = append(queue, src)
+			}
+		}
+	}
+	return reachable
+}
+
 func (n *Navigator) Route(start, goal Vec3) ([]Waypoint, bool) {
 	src, dst := n.AreaFor(start), n.AreaFor(goal)
 	if src < 0 || dst < 0 {

@@ -150,3 +150,57 @@ func TestBunk1DelaysRepeatedlyUnreachableHealth(t *testing.T) {
 		t.Fatal("critical health should keep the shorter retry interval")
 	}
 }
+
+func TestCampaignHealthBudgetAcrossDifferentKits(t *testing.T) {
+	p := Planner{Campaign: true, routeKnown: true, healthActive: true}
+	s := quake.Snapshot{Map: "bunk1", Self: quake.Vec3{-1026.5, 1025.375, -39.875}, Health: 19, Frame: 100, OnGround: true}
+	items := []quake.Object{{Class: "item_health", Origin: quake.Vec3{-720, 976, -128.875}}, {Class: "item_health", Origin: quake.Vec3{-648, 976, -128.875}}, {Class: "item_health", Origin: quake.Vec3{-936, 152, 15}}}
+	s.Pickups = items
+	for i := 0; i <= 260; i++ {
+		s.Frame = 100 + i
+		p.World.Goal = "recover_health"
+		if i > 0 && i%6 == 0 {
+			p.World.Goal = "reach_level_exit"
+		}
+		p.healthTarget = healthStand(items[(i/55)%len(items)].Origin)
+		p.observeCampaignHealthSearch(s)
+		p.observeCampaignHealthSearch(s)
+	}
+	if p.healthSearch.spent != 217 || p.healthSearch.until != 0 {
+		t.Fatal("counted non-search or repeated frames", p.healthSearch)
+	}
+	for i := 0; i < 4; i++ {
+		s.Frame++
+		p.World.Goal = "recover_health"
+		p.observeCampaignHealthSearch(s)
+	}
+	if p.healthSearch.until <= s.Frame || p.routeKnown || p.healthActive {
+		t.Fatal("infinite carousel", p.healthSearch)
+	}
+	s.Self = quake.Vec3{-767, 988, -39.875}
+	if _, ok := p.healthGoal(s); ok {
+		t.Fatal("repeated detour to lower floor")
+	}
+	s.Health = 18
+	s.Frame++
+	p.observeCampaignHealthSearch(s)
+	if p.healthSearch.until == 0 {
+		t.Fatal("damage mistaken for treatment")
+	}
+	s.Health = 28
+	s.Frame++
+	p.observeCampaignHealthSearch(s)
+	if p.healthSearch.until != 0 || p.healthSearch.spent != 0 {
+		t.Fatal("actual healing did not reset budget")
+	}
+}
+
+func TestCampaignHealthBudgetAllowsPassingKit(t *testing.T) {
+	g, n := loadMatrixLevel(t, "bunk1")
+	p := Planner{Campaign: true, Nav: n, World: World{Geometry: g}, healthSearch: campaignHealthSearch{until: 400}}
+	s := quake.Snapshot{Map: "bunk1", Self: quake.Vec3{-968, 128, 24.125}, Health: 19, Frame: 300, OnGround: true}
+	s.Pickups = []quake.Object{{Class: "item_health", Origin: quake.Vec3{-1000, 128, 15}}}
+	if at, ok := p.healthGoal(s); !ok || at != healthStand(s.Pickups[0].Origin) {
+		t.Fatal("missed kit on the way", at)
+	}
+}

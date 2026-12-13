@@ -8,6 +8,24 @@ import (
 
 const nativeDamage = "sv_test_damage spawncount=2 server_frame=11 g_test_damage version=1 map=base1 frame=13 attacker=1 target=67 inflictor=90 mod=1 health_before=5 health_after=-5 take=10 armor=0 power=0 protection=0 target_class=monster_parasite attacker_class=player shot=4294967295"
 
+func TestCampaignSeparatesValidatedLevelWarmup(t *testing.T) {
+	header := "g_test_damage ready version=1\n"
+	warm := strings.Replace(nativeDamage, "server_frame=11", "server_frame=0", 1) + "\n"
+	log := header + warm + warm + nativeDamage + "\n"
+	if _, err := ReadDamageEvents(strings.NewReader(log)); err == nil {
+		t.Fatal("ordinary trial accepted zero frame")
+	}
+	events, pre, err := ReadCampaignDamageEvents(strings.NewReader(log))
+	if err != nil || pre != 2 || len(events) != 1 || events[0].Frame != 11 {
+		t.Fatal(events, pre, err)
+	}
+	for _, bad := range []string{log + warm, strings.Replace(log, "take=10", "take=11", 1), strings.Replace(log, "frame=13", "frame=0", 1), warm + nativeDamage} {
+		if events, n, err := ReadCampaignDamageEvents(strings.NewReader(bad)); err == nil || events != nil || n != 0 {
+			t.Fatal("accepted invalid warmup", n, events, err)
+		}
+	}
+}
+
 func TestReadDamageRequiresConfirmedConsistentNativeContext(t *testing.T) {
 	text := "g_test_damage ready version=1\r\n" + nativeDamage + "\r\n"
 	events, err := ReadDamageEvents(strings.NewReader(text))

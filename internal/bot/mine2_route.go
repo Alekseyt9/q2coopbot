@@ -21,7 +21,9 @@ var mine2LiftMiddleExit = quake.Vec3{-100, -672, -335.875}
 const mine2LiftMiddleZ = -381.625
 const mine2LiftLowerZ = mine2LiftMiddleZ - 196
 
-var mine2LiftRecall = quake.Vec3{-64, -608, -335.875}
+// The last 12 units rise up the beveled console. The floor-height
+// point at y=-608 is inside the brush and has no walkable area.
+var mine2LiftRecall = quake.Vec3{-64, -624, -335.875}
 var mine2LiftLowerConsole = quake.Vec3{382, -403, -325.5}
 
 func (p *Planner) mine2LowerLiftGoal(s quake.Snapshot) (quake.Vec3, bool) {
@@ -94,6 +96,30 @@ func (p *Planner) mine2LowerLiftMove(s quake.Snapshot, cmd quake.UserCmd) (quake
 			}
 		}
 		break
+	}
+	if p.goalPoint == mine2LiftRecall && s.Teammate == nil && x >= -87 && x <= -41 && y >= -649 && y <= -604 &&
+		z >= -338 && z <= -316 && cmd.Msec == 100 && g.MovementComplete() {
+		// The sloped face is steeper than a walkable surface. Hold
+		// forward pressure for the few frames up to the button, even
+		// when PMove briefly clears the ground flag. The cab itself
+		// still has to be observed at the middle stop before boarding.
+		for _, m := range s.Movers {
+			if m.Model != 38 || !m.SolidKnown || m.Solid != 31 || m.Origin != (quake.Vec3{}) {
+				continue
+			}
+			move := worldMove(cmd, s, -64-x, -596-y, 260, true)
+			move.Up = 0
+			next, why := g.ForecastDryMove(nil, s, move)
+			if why != "" || next.Position[1] < y-.25 || next.Position[1] > -603.875 ||
+				math.Abs(next.Position[0]+64) > 24 || next.Position[2] < -338 || next.Position[2] > -314 ||
+				g.PlayerTouchesHazard(next.Position) {
+				break
+			}
+			p.World.Command.MoveSource = "mine2_lift_middle_recall"
+			p.World.Command.MoveLimitReason = ""
+			p.World.Command.LimitReason = ""
+			return move, true
+		}
 	}
 	if p.goalPoint == mine2LiftRecall && s.OnGround &&
 		quake.Horizontal(s.Self, mine2LiftRecall) <= 24 && math.Abs(z-mine2LiftRecall[2]) <= 4 {

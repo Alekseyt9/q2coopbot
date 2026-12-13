@@ -6,9 +6,58 @@ import (
 	"q2coopbot/internal/quake"
 )
 
+var jail5WallStand = quake.Vec3{799, 3080, -151.875}
+
+// The AAS has an ordinary walk through the middle of solid wall 38.
+// The passage opens from a low switch, reached via the western stairs.
+// Keep this task across visibility changes until movement is observed.
+func (p *Planner) jail5NeedsWallButton(s quake.Snapshot) bool {
+	if p.World.Geometry == nil || s.Map != "jail5" {
+		return false
+	}
+	seen, pressed := false, false
+	for _, m := range s.Movers {
+		if !m.SolidKnown || m.Angles != (quake.Vec3{}) {
+			continue
+		}
+		switch m.Model {
+		case 38:
+			if m.Solid == 31 {
+				seen = true
+			} else if m.Solid == 0 {
+				pressed = true
+			}
+		case 1:
+			if m.Solid == 31 && m.Origin[1] > 0 && quake.Horizontal(s.Self, jail5WallStand) < 55 {
+				pressed = true
+			}
+		}
+	}
+	if pressed {
+		p.jail5WallPending = false
+	} else if seen && !p.jail5WallPending {
+		_, p.jail5WallPending = p.jail5WallButton()
+	}
+	return p.jail5WallPending
+}
+
+func (p *Planner) jail5WallButton() (quake.MapEntity, bool) {
+	var button quake.MapEntity
+	var target string
+	for _, e := range p.World.Geometry.Entities {
+		if e.Class == "func_button" && e.Model == 1 {
+			button = e
+		}
+		if e.Class == "func_wall" && e.Model == 38 {
+			target = e.TargetName
+		}
+	}
+	return button, target != "" && button.Target == target && button.Health == 0
+}
+
 func (p *Planner) collectingJail5Key(s quake.Snapshot) bool {
 	return s.Map == "jail5" && p.campaignActive(s) && p.campaignDestination == "jail3" &&
-		p.World.Campaign != nil && p.World.Campaign.State == "collect_jail5_pyramid_key" &&
+		p.World.Campaign != nil && (p.World.Campaign.State == "collect_jail5_pyramid_key" || p.World.Campaign.State == "open_jail5_key_corridor") &&
 		s.OnGround && s.Health > 0 && p.World.Geometry.HasCollision()
 }
 
@@ -37,6 +86,20 @@ func (p *Planner) guardJail5ReturnExit(s quake.Snapshot, cmd quake.UserCmd) quak
 }
 
 func (p *Planner) jail5EntryDoorStep(s quake.Snapshot, cmd quake.UserCmd) quake.UserCmd {
+	if p.jail5WallPending && p.collectingJail5Key(s) && p.World.Campaign.State == "open_jail5_key_corridor" &&
+		quake.Distance(s.Self, jail5WallStand) < 23 && p.World.Goal == "reach_level_exit" && p.jump == nil && p.elevator == nil {
+		if button, ok := p.jail5WallButton(); ok {
+			for _, m := range s.Movers {
+				if m.Model != button.Model || m.Origin != button.Origin || !m.SolidKnown || m.Solid != 31 {
+					continue
+				}
+				if move, active := p.campaignTouchButtonCommand(s, cmd, button, false); active {
+					p.World.Command.MoveSource = "jail5_corridor_switch"
+					return copyRouteMovement(cmd, move, s)
+				}
+			}
+		}
+	}
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
 	if !p.collectingJail5Key(s) || p.World.Goal != "reach_level_exit" || p.jump != nil || p.elevator != nil ||
 		math.Abs(x-96) > 40 || y < -510 || y > -393 || z < 22 || z > 34 ||

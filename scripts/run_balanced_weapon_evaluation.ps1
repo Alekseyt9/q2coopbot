@@ -135,8 +135,15 @@ if($ReportOnly){
     }
     if(!$env:Q2COOPBOT_DIAGNOSTIC_ENGINE_ROOT){throw 'Set Q2COOPBOT_DIAGNOSTIC_ENGINE_ROOT to the native objective engine'}
     $enginePath=Join-Path $env:Q2COOPBOT_DIAGNOSTIC_ENGINE_ROOT 'engine.json'
-    if((Read-Json $enginePath).capabilities -notcontains 'combat_objective_v1'){
+    $capabilities = (Read-Json $enginePath).capabilities
+    if($capabilities -notcontains 'combat_objective_v1'){
         throw 'Engine does not support native objectives'
+    }
+    if($InactivityFrames -and $capabilities -notcontains 'native_player_weapon_fire_v1'){
+        throw 'Inactivity stop requires a diagnostic engine with native_player_weapon_fire_v1'
+    }
+    if($InactivityFrames -and $BattleSafetyFrames -le $InactivityFrames){
+        throw 'Battle safety cap must exceed the inactivity interval'
     }
     $inputHashes[(Resolve-Path -LiteralPath $enginePath).Path]=Get-Sha256 $enginePath
     . "$PSScriptRoot/harness_manifest.ps1"
@@ -173,7 +180,6 @@ if($ReportOnly){
             }
             if($variant.mode -eq 'learned'){$argsMap.ProviderFile=$variant.model}
             if($InactivityFrames){
-                if($BattleSafetyFrames -le $InactivityFrames){throw 'Battle safety cap must exceed the inactivity interval'}
                 $argsMap.GameFrames=$BattleSafetyFrames
                 $argsMap.InactivityFrames=$InactivityFrames
             }

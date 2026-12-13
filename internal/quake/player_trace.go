@@ -19,6 +19,9 @@ type PlayerTrace struct {
 	End, Normal          Vec3
 	StartSolid, AllSolid bool
 	Valid                bool
+	// Ladder reflects the first blocking brush, just as PM_CheckSpecialMovement
+	// uses trace.contents. A ladder behind another blocker is not a contact.
+	Ladder bool `json:",omitempty"`
 }
 
 func (m *MapInfo) TracePlayer(from, to Vec3, ducked bool) PlayerTrace {
@@ -75,6 +78,7 @@ func (m *MapInfo) TracePlayerWithMovers(from, to Vec3, ducked bool, movers []Mov
 		if tr.Fraction < result.Fraction {
 			result.Fraction = tr.Fraction
 			result.Normal = rotateBrushVector(tr.Normal, mover.Angles)
+			result.Ladder = tr.Ladder
 		}
 	}
 	for axis := range from {
@@ -99,7 +103,7 @@ func (c *CollisionMap) tracePlayerHull(from, to, mins, maxs Vec3) PlayerTrace {
 	}
 	tr := PlayerTrace{Fraction: 1, End: to, Valid: true}
 	const playerSolid = 1 | 2 | 0x10000 | 0x2000000
-	for _, index := range c.worldBrushes {
+	for _, index := range c.nearbyBrushes(from, to, mins, maxs) {
 		brush := c.brushes[index]
 		if brush.contents&playerSolid == 0 || brush.count == 0 {
 			continue
@@ -150,6 +154,7 @@ func (c *CollisionMap) tracePlayerHull(from, to, mins, maxs Vec3) PlayerTrace {
 		}
 		if enter < leave && enter > -1 && enter < tr.Fraction {
 			tr.Fraction, tr.Normal = math.Max(0, enter), normal
+			tr.Ladder = brush.contents&0x20000000 != 0
 		}
 	}
 	for axis := range from {

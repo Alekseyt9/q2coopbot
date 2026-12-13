@@ -40,14 +40,26 @@
     "power2",
     "biggun",
     "hangar1",
+    "lab",
+    "hangar1",
     "hangar2",
     "command",
     "strike",
     "city1",
     "city2",
     "city3",
+    "city2",
+    "city3",
     "boss1",
     "boss2"
+  ],
+  "start_spots": [
+    "", "base1", "base2a", "base3b", "start", "", "ware1", "",
+    "", "jail1", "jail2b", "jail3b", "jail2b", "jail3", "jail5", "jail3", "jail4a", "jail3",
+    "start", "mintro", "mine1", "mine2b", "mine3b", "mine2a", "mine3", "mine4",
+    "start", "", "fact1_2", "pstart", "power1", "cool1b", "cool1",
+    "power2", "waste1", "waste2", "waste3", "waste1", "bstart",
+    "unitstart", "lstart", "lab", "hangar1", "entrance", "enter", "unitstart", "city2NL", "city3NL", "city2XH", "city3NH", "bosstart", "start"
   ],
   "unit_maps": [
     "jail4",

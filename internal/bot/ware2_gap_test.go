@@ -52,3 +52,19 @@ func TestWare2GapUsesTheSupportedEasternLedges(t *testing.T) {
 		t.Fatal("egress must not take over lower-floor movement")
 	}
 }
+
+func TestWare2StepToBankMustPrecedeAASJump(t *testing.T) {
+	g, n := loadMatrixLevel(t, "ware2")
+	s := quake.Snapshot{Map: "ware2", Self: quake.Vec3{1653.875, 549.875, -223.875}, SelfVelocity: quake.Vec3{70.375, 21.125, 0}, Health: 42, Frame: 24086, OnGround: true, Gravity: 800}
+	p := Planner{Nav: n, Campaign: true, campaignDestination: "jail1", goalPoint: quake.Vec3{2700, 1888, -239.875}, World: World{Geometry: g, Goal: "reach_level_exit", Snapshot: s, Route: []quake.Waypoint{{Position: quake.Vec3{1743, 553, -224}, Kind: 5, Jump: true, ToArea: 279}}}}
+	cmd := quake.UserCmd{Msec: 100, Up: 200, Forward: 400, Yaw: -14124, Buttons: 1}
+	got, ok := p.ware2GapMove(s, cmd)
+	step := predictCombatGroundStep(s, got)
+	if !ok || step == nil || step.Displacement[0] <= 0 || step.Displacement[1] > 2 || got.Up != 0 || got.Buttons != cmd.Buttons || got.Yaw != cmd.Yaw || p.jump != nil {
+		t.Fatal("failed to approach bank on foot", got)
+	}
+	s.Movers = []quake.Mover{{Model: 23, SolidKnown: true, Solid: 31}}
+	if _, ok := p.ware2GapMove(s, cmd); ok {
+		t.Fatal("ignored obstruction")
+	}
+}

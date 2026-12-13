@@ -36,6 +36,11 @@ func validateCampaignCheckpointDiagnostic(c Config) error {
 	} else if c.CheckpointMode != "resume" || c.TestHoldPositionMap != "" || c.TestCampaignCaptureWindow != nil {
 		return fmt.Errorf("campaign diagnostic restore requires resume without a hold")
 	}
+	if c.CheckpointRestore != "" {
+		// In lockstep the restored client must wait for the broker's
+		// release notification before sending its first user command.
+		c.TestSynchronous = false
+	}
 	c.TestCampaignCheckpointDiagnostic = false
 	c.TestCampaignCaptureWindow = nil
 	c.TestHoldPositionMap, c.CheckpointControl, c.CheckpointRestore, c.CheckpointMode = "", "", "", ""

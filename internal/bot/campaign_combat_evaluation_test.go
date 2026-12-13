@@ -43,7 +43,14 @@ func TestCampaignCheckpointDiagnosticIsolation(t *testing.T) {
 	if err := validateCampaignCheckpointDiagnostic(restore); err != nil {
 		t.Fatal(err)
 	}
+	restore.TestSynchronous = true
+	if err := validateCampaignCheckpointDiagnostic(restore); err != nil {
+		t.Fatal(err)
+	}
 	for _, mutate := range []func(*Config){
+		func(c *Config) { c.TestSynchronous = true },
+		func(c *Config) { *c = restore; c.TestCombatBarrier = true },
+		func(c *Config) { *c = restore; c.TestCampaignCaptureWindow = &CampaignCaptureWindow{RouteIndex: 1} },
 		func(c *Config) { c.TestCampaignCombatEvaluation = true },
 		func(c *Config) { c.Host = "192.168.1.1" },
 		func(c *Config) { c.TestHoldPositionMap = "base3" },

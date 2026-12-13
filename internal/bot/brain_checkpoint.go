@@ -11,6 +11,7 @@ import (
 // A future save barrier must bind it to the same native state before loading.
 // Motor actions, visible entities, health and inventory are never restored.
 type PlannerCheckpoint struct {
+	TurbineSwim   bool                 `json:"turbine_swim,omitempty"`
 	Campaign      *CampaignCheckpoint  `json:"campaign,omitempty"`
 	Version       int                  `json:"version"`
 	Map           string               `json:"map"`
@@ -50,6 +51,10 @@ func cloneCheckpointPoint(point *quake.Vec3) *quake.Vec3 {
 }
 
 func (p *Planner) CaptureCheckpoint() (PlannerCheckpoint, error) {
+	return p.capturePlannerCheckpoint(false)
+}
+
+func (p *Planner) capturePlannerCheckpoint(turbine bool) (PlannerCheckpoint, error) {
 	if p.campaignDependency != nil && p.campaignDependency.Parent != nil {
 		return PlannerCheckpoint{}, fmt.Errorf("checkpoint of nested local activation is not supported yet")
 	}
@@ -73,7 +78,11 @@ func (p *Planner) CaptureCheckpoint() (PlannerCheckpoint, error) {
 			state.Campaign.PreparationSpent = &spent
 		}
 	}
-	if s.Frame <= 0 || s.Map == "" || s.Health <= 0 || !s.OnGround || len(s.Projectiles) > 0 || p.jump != nil || p.elevator != nil || p.grenadeThrowPending(s) || isHandGrenade(s.Weapon) && s.GunFrame >= 1 && s.GunFrame <= 15 {
+	if turbine && !p.turbineCheckpointReady(s) {
+		return state, fmt.Errorf("unverified turbine approach")
+	}
+	state.TurbineSwim = turbine
+	if s.Frame <= 0 || s.Map == "" || s.Health <= 0 || (!s.OnGround && !turbine) || len(s.Projectiles) > 0 || p.jump != nil || p.elevator != nil || p.grenadeThrowPending(s) || isHandGrenade(s.Weapon) && s.GunFrame >= 1 && s.GunFrame <= 15 {
 		return state, fmt.Errorf("planner checkpoint requires a living grounded idle motor state")
 	}
 	if p.hasGoal {
@@ -96,6 +105,13 @@ func (p *Planner) CaptureCheckpoint() (PlannerCheckpoint, error) {
 }
 
 func (state PlannerCheckpoint) validate(mapName string) error {
+	if state.TurbineSwim {
+		c := state.Campaign
+		if mapName != "jail1" || c == nil || c.Map != mapName || c.Destination != "jail2" || c.UnitTrip != nil || c.Traversal == nil ||
+			c.Traversal.Jail1 == nil || !c.Traversal.Jail1.TurbineStopped || !c.Traversal.Jail1.FuseSeen {
+			return fmt.Errorf("invalid turbine checkpoint")
+		}
+	}
 	if state.Campaign != nil {
 		c := state.Campaign
 		if err := validateCampaignRoute(c.Route); err != nil {
@@ -152,13 +168,20 @@ func (state PlannerCheckpoint) validate(mapName string) error {
 // to its new network frame, so future observations cannot leak into the past.
 // Use this on a fresh Planner; reusing an active motor is intentionally refused.
 func (p *Planner) RestoreCheckpoint(state PlannerCheckpoint, fresh quake.Snapshot, root string) error {
+	return p.restorePlannerCheckpoint(state, fresh, root, false)
+}
+
+func (p *Planner) restorePlannerCheckpoint(state PlannerCheckpoint, fresh quake.Snapshot, root string, diagnostic bool) error {
 	if err := state.validate(fresh.Map); err != nil {
 		return err
 	}
 	if (state.Campaign != nil) != p.Campaign || state.Campaign != nil && (state.Campaign.NextMap != p.CampaignNextMap || !slices.Equal(state.Campaign.Route, p.CampaignRoute) || !slices.Equal(state.Campaign.UnitMaps, p.CampaignUnitMaps)) {
 		return fmt.Errorf("campaign checkpoint/config mismatch")
 	}
-	if fresh.Frame <= 0 || fresh.Health <= 0 || !fresh.OnGround || p.observed || p.jump != nil || p.elevator != nil || p.grenadeThrow != nil || len(p.resources) > 0 {
+	if state.TurbineSwim && !diagnostic {
+		return fmt.Errorf("turbine checkpoint requires campaign diagnostic resume")
+	}
+	if fresh.Frame <= 0 || fresh.Health <= 0 || (!fresh.OnGround && !state.TurbineSwim) || p.observed || p.jump != nil || p.elevator != nil || p.grenadeThrow != nil || len(p.resources) > 0 {
 		return fmt.Errorf("restore requires a fresh grounded planner")
 	}
 	resources := map[int]*ResourceMemory{}
@@ -178,6 +201,9 @@ func (p *Planner) RestoreCheckpoint(state PlannerCheckpoint, fresh quake.Snapsho
 		p.campaignDestination = state.Campaign.Destination
 		p.campaignRouteIndex = state.Campaign.RouteIndex
 		p.restoreTraversal(state.Campaign.Traversal, fresh)
+		if state.TurbineSwim && !p.turbineCheckpointReady(fresh) {
+			return fmt.Errorf("restored swimmer lacks native turbine evidence")
+		}
 		if state.Campaign.UnitTrip != nil {
 			trip, err := restoreCampaignUnitTrip(state.Campaign.UnitTrip, fresh)
 			if err != nil {

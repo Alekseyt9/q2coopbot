@@ -120,10 +120,17 @@ func campaignOcclusionTravel(w World) bool {
 		_, eastOpen := w.Campaign.RememberedOpenDoors[49]
 		_, westOpen := w.Campaign.RememberedOpenDoors[50]
 		return w.Campaign.State == "collect_jail2_blue_key" || w.Campaign.State == "unlock_jail2_blue_doors" ||
+			w.Campaign.State == "unlock_jail2_red_door" || w.Campaign.State == "disable_jail2_yellow_lasers" ||
 			w.Campaign.State == "approach_exit" && eastOpen && westOpen
+	}
+	if s.Map == "lab" || s.Map == "hangar1" {
+		return true
 	}
 	if s.Map == "jail3" {
 		return w.Campaign.State == "collect_jail3_red_key"
+	}
+	if s.Map == "mintro" {
+		return w.Campaign.State == "approach_mintro_stairs" || w.Campaign.State == "approach_exit"
 	}
 	if s.Map == "mine1" {
 		return w.Campaign.State == "start_mine1_operations" || w.Campaign.State == "approach_exit"

@@ -1105,14 +1105,18 @@ func (p *Planner) fact2EntryGoal(s quake.Snapshot, d *CampaignDecision) (quake.V
 	switch button.model {
 	case 68, 69, 57:
 		d.State = "approach_fact2_first_machine"
-	case 38:
+	case 38, 74:
 		if x >= 574 && x <= 1490 && y > -1180 && y < -630 && z > -37 && z <= 28 {
 			// A respawn can put the player back on the entry catwalk.
 			// Reach the first machine's lower lane without touching its switch again.
 			d.State = "rejoin_fact2_first_machine"
 			return quake.Vec3{1448, -1172, -39.875}, true
 		}
-		d.State = "approach_fact2_second_machine"
+		if button.model == 38 || x >= 1275 && x <= 1526 && y >= -1464 && y <= -1115 && math.Abs(z+39.875) <= 4 {
+			// A later respawn can put the player behind the same
+			// platform with the second switch already pressed.
+			d.State = "approach_fact2_second_machine"
+		}
 	case 49:
 		if fact2SeventhBridgeSide(s.Self) {
 			return quake.Vec3{-518, -896, 88.125}, true
@@ -1212,7 +1216,7 @@ func (p *Planner) fact2LeaveFirstMachine(s quake.Snapshot, cmd quake.UserCmd) (q
 		return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, target, "fact2_first_machine_south_rejoin", 135)
 	}
 	if x < 1275 || x > 1526 || y > -1115 || y < -1390 || math.Abs(z+39.875) > 4 ||
-		y > -1160 && x < 1430 ||
+		y > -1160 && x < 1430 && !(p.World.Navigation == "unreachable" && x > 1388 && y <= -1146) ||
 		x < 1292 && y < -1360 && p.World.Navigation != "unreachable" {
 		return cmd, false
 	}

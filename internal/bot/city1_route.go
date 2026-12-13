@@ -18,6 +18,10 @@ func (p *Planner) city1RejoinStreet(s quake.Snapshot, cmd quake.UserCmd, keepAim
 	ducked := s.Ducked
 	switch {
 	case x >= -405 && x <= -350 && y >= -2410 && y <= -2300:
+		if len(p.World.Route) > 0 && p.World.Route[0].Position[1] < y-64 && p.Nav.ExactAreaFor(s.Self) > 0 {
+			// The upper plate is reached by the south stairs.
+			return cmd, false
+		}
 		// The north end of the strip joins the westbound street.
 		target = quake.Vec3{-396, -2294, 328.125}
 	case x >= -560 && x <= -490 && y >= -2768 && y <= -2732 && p.Nav.ExactAreaFor(s.Self) <= 0:

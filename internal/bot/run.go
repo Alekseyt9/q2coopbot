@@ -32,6 +32,8 @@ type Config struct {
 	CombatDiagnosticNominalAim             bool
 	CombatLiveCompanion                    bool
 	CombatCapture                          bool
+	CampaignCompact                        bool
+	NavigationTrace                        bool
 	TestCampaignCombatEvaluation           bool
 	TestCampaignCheckpointDiagnostic       bool
 	Campaign                               bool
@@ -245,6 +247,12 @@ func Run(ctx context.Context, cfg Config) (runErr error) {
 		}
 	}
 	campaignCombat := cfg.TestCampaignCombatEvaluation || cfg.TestCampaignCheckpointDiagnostic
+	if cfg.NavigationTrace && !cfg.CampaignCompact {
+		return fmt.Errorf("navigation_trace requires campaign_compact")
+	}
+	if cfg.CampaignCompact && (!campaignCombat || !cfg.CombatCapture || cfg.TracePath == "") {
+		return fmt.Errorf("campaign_compact requires an isolated campaign evaluation or snapshot trace")
+	}
 	naturalCombat := campaignCombat || cfg.CombatLiveCompanion
 	if cfg.TestCampaignCombatEvaluation {
 		if err := validateCampaignCombatEvaluation(cfg); err != nil {
@@ -342,7 +350,9 @@ func Run(ctx context.Context, cfg Config) (runErr error) {
 	if cfg.TestCombatOnly && !cfg.TestSynchronous {
 		return fmt.Errorf("combat-only fixture requires synchronous isolated capture")
 	}
-	if cfg.TestSynchronous && (cfg.Host != "127.0.0.1" || !cfg.CombatCapture || !cfg.FramePaced || !cfg.TestCombatBarrier || cfg.TestWeaponSwitchFixture != "parasite_blaster" && cfg.TestWeaponSwitchFixture != "parasite_shotgun" && cfg.TestWeaponSwitchFixture != "parasite_machinegun" && !multiWeaponFixture(cfg.TestWeaponSwitchFixture)) {
+	// A synchronized campaign restore has already passed the separate
+	// loopback, capture, resume and no-fixture checks above.
+	if cfg.TestSynchronous && !cfg.TestCampaignCheckpointDiagnostic && (cfg.Host != "127.0.0.1" || !cfg.CombatCapture || !cfg.FramePaced || !cfg.TestCombatBarrier || cfg.TestWeaponSwitchFixture != "parasite_blaster" && cfg.TestWeaponSwitchFixture != "parasite_shotgun" && cfg.TestWeaponSwitchFixture != "parasite_machinegun" && !multiWeaponFixture(cfg.TestWeaponSwitchFixture)) {
 		return fmt.Errorf("synchronous learning fixture requires loopback, capture, frame pacing, barrier and supported equipment")
 	}
 	if cfg.TestWeaponSwitchFixture == "parasite_shotgun" && !cfg.TestSynchronous {
@@ -635,7 +645,7 @@ func Run(ctx context.Context, cfg Config) (runErr error) {
 		}()
 		client.traceFile = file
 		if strings.HasSuffix(cfg.TracePath, ".jsonl.gz") {
-			compressed, err := gzip.NewWriterLevel(file, gzip.BestSpeed)
+			compressed, err := gzip.NewWriterLevel(file, campaignTraceLevel(cfg.NavigationTrace))
 			if err != nil {
 				return err
 			}
@@ -646,6 +656,18 @@ func Run(ctx context.Context, cfg Config) (runErr error) {
 				}
 			}()
 		}
+	}
+	if cfg.CampaignCompact {
+		journal, err := newCampaignJournal(cfg.TracePath+".events.jsonl.gz", cfg.NavigationTrace)
+		if err != nil {
+			return err
+		}
+		client.campaignJournal = journal
+		defer func() {
+			if err := journal.Close(); err != nil && runErr == nil {
+				runErr = fmt.Errorf("finish campaign events: %w", err)
+			}
+		}()
 	}
 	if cfg.DemoPath != "" {
 		client.demo = &quake.DemoRecorder{Path: cfg.DemoPath}

@@ -67,6 +67,119 @@ func travelSample() CampaignProgressFrame {
 	return CampaignProgressFrame{Snapshot: quake.Snapshot{Map: "base2", Health: 15, OnGround: true}, Spawn: 12, Goal: "reach_level_exit", Campaign: &CampaignDecision{State: "release_base2_shuttle_doors", RouteIndex: 3}, Decision: CommandDecision{MoveLimitReason: "static_hull_blocked"}, Command: quake.UserCmd{Msec: 100}}
 }
 
+func TestCampaignFrameBudgetSurvivesTransfersAndNetworkGaps(t *testing.T) {
+	c := Client{firstMoveFrame: 5, lastMoveFrame: 32}
+	c.combatControl.campaignEvaluation = true
+	for _, sample := range [][3]int{{25, 100, 0}, {25, 107, 7}, {25, 107, 7}, {26, 1, 7}, {26, 31, 37}, {27, 1, 37}, {27, 2, 38}} {
+		c.campaignClock.record(sample[0], sample[1])
+		if c.budgetFrames() != sample[2] {
+			t.Fatal(sample, c.budgetFrames())
+		}
+	}
+	c.combatControl.campaignEvaluation = false
+	if c.budgetFrames() != 27 {
+		t.Fatal("changed ordinary per-map budget")
+	}
+}
+
+func TestBlockedWalkRequiresQuietContactAndPreservesView(t *testing.T) {
+	const root = "../../workspace/runtime/q2go/baseq2"
+	for _, tt := range []struct {
+		name                   string
+		self, velocity, target quake.Vec3
+		yaw, delta, forward    int16
+	}{
+		{"lab", quake.Vec3{-736.125, 733.125, 16.125}, quake.Vec3{}, quake.Vec3{-640, 734.9, 16}, 2523, -2330, 400},
+		{"lab", quake.Vec3{-1184.75, 367.875, 16.125}, quake.Vec3{}, quake.Vec3{-1185, 374, 24}, 22370, -5986, 80},
+		{"waste1", quake.Vec3{-1472, -812, -599.875}, quake.Vec3{80, 0, 0}, quake.Vec3{-1376, -813.1, -600}, -757, 757, 80},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := os.Stat(root + "/maps/" + tt.name + ".aas"); os.IsNotExist(err) {
+				t.Skip("requires local maps")
+			}
+			g, err := quake.LoadMap(root, tt.name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			nav, err := quake.LoadAAS(root + "/maps/" + tt.name + ".aas")
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := quake.Snapshot{Map: tt.name, Self: tt.self, SelfVelocity: tt.velocity, Health: 100, OnGround: true, Gravity: 800, PMStateKnown: true, PMFlags: 4}
+			s.DeltaAngles[1] = tt.delta
+			cmd := quake.UserCmd{Msec: 100, Yaw: tt.yaw, Forward: tt.forward}
+			p := Planner{Campaign: true, Nav: nav, World: World{Geometry: &g, Snapshot: s, Goal: "reach_level_exit", Campaign: &CampaignDecision{State: "approach_exit"}, Command: CommandDecision{MoveSource: "route"}, Route: []quake.Waypoint{{Kind: 2, Position: tt.target}}}}
+			c := Client{planner: &p, travelRecovery: true}
+			for i := 0; i <= 30; i++ {
+				if got := c.recoverTravel(cmd); got != cmd {
+					t.Fatalf("early intervention at %d", i)
+				}
+				c.observeTravel(cmd)
+				p.World.Snapshot.Frame++
+			}
+			v := true
+			p.World.Snapshot.Enemies = []quake.Object{{ClearShot: &v}}
+			if c.recoverTravel(cmd) != cmd {
+				t.Fatal("intervened in combat")
+			}
+			p.World.Snapshot.Enemies = nil
+			got := c.recoverTravel(cmd)
+			if got == cmd || got.Yaw != cmd.Yaw || got.Pitch != cmd.Pitch || p.World.Command.MoveSource != "campaign_blocked_walk" || p.World.Command.MovePoint == nil {
+				t.Fatal("no checked escape", got)
+			}
+			at := *p.World.Command.MovePoint
+			if quake.Horizontal(s.Self, at) < 6 || !g.PlayerMoveClear(s.Self, at) {
+				t.Fatalf("unusable step to %v", at)
+			}
+		})
+	}
+}
+
+func TestCampaignProgressDistinguishesOccludedActors(t *testing.T) {
+	f := travelSample()
+	visible := false
+	f.Enemies = []quake.Object{{ID: 7, ClearShot: &visible}}
+	f.Decision = CommandDecision{MoveSource: "none", LimitReason: "no_movement_goal"}
+	var w CampaignProgress
+	var last *CampaignStall
+	for i := 1; i <= 151; i++ {
+		f.Frame = i
+		last = w.Observe(f)
+	}
+	if last == nil || last.Reason != "no_movement_goal" {
+		t.Fatal("missed blocked shelf", last)
+	}
+	visible = true
+	if _, ok := f.travel(); ok {
+		t.Fatal("counted visible opponent as quiet travel")
+	}
+}
+
+func TestCampaignProgressUnreachableSuppliesDoNotResetStationaryTime(t *testing.T) {
+	var w CampaignProgress
+	f := travelSample()
+	f.Decision.MoveLimitReason = "no_verified_landing"
+	var last *CampaignStall
+	for tick := 0; tick <= 600; tick++ {
+		f.Frame = 9375 + tick
+		f.Goal = "reach_level_exit"
+		if tick%300 < 25 {
+			f.Goal = "recover_health"
+		} else if tick%300 >= 270 {
+			f.Goal = "collect_item"
+		}
+		last = w.Observe(f)
+	}
+	if last == nil || last.Threshold != 600 || last.Frames != 600 {
+		t.Fatal("missed repeated blocked kit detours", last)
+	}
+	f.Frame++
+	f.Health += 10
+	if w.Observe(f) != nil || w.since != f.Frame {
+		t.Fatal("real pickup must clear the timer")
+	}
+}
+
 func TestCampaignProgressEscalation(t *testing.T) {
 	var w CampaignProgress
 	f := travelSample()

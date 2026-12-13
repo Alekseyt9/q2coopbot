@@ -113,7 +113,12 @@ function Install-RuntimePak([string]$Source, [string]$Target, [string]$PoolRoot)
     $digest = Get-RuntimeImmutableHash $Source
     $pool = Join-Path $PoolRoot $digest
     New-Item -ItemType Directory -Path $pool -Force | Out-Null
-    foreach ($index in 0..63) {
+    # Older shards are normally at NTFS's hard-link limit. Hash the newest
+    # candidate first instead of rereading gigabytes of full shards per job.
+    $existingShards = @(Get-ChildItem -LiteralPath $pool -File -Filter 'asset-*.pak' | ForEach-Object {
+        if ($_.Name -match '^asset-([0-9]{1,2})\.pak$' -and [int]$Matches[1] -lt 64) { [int]$Matches[1] }
+    } | Sort-Object -Descending -Unique)
+    foreach ($index in ($existingShards + @(0..63 | Where-Object { $_ -notin $existingShards }))) {
         $anchor = Join-Path $pool "asset-$index.pak"
         if (-not (Test-Path -LiteralPath $anchor)) {
             $temporary = Join-Path $pool ([guid]::NewGuid().ToString('N') + '.tmp')

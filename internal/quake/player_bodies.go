@@ -52,6 +52,7 @@ func (m *MapInfo) TracePlayerWithEntities(from, to Vec3, ducked bool, movers []M
 		if tr.Fraction < result.Fraction {
 			result.Fraction = tr.Fraction
 			result.Normal = tr.Normal
+			result.Ladder = false
 		}
 	}
 	for axis := range from {

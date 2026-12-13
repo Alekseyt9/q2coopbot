@@ -79,7 +79,10 @@ func (p *Planner) observeLasers(previous, s quake.Snapshot) {
 	if p.World.Geometry == nil || !p.World.Geometry.HasStaticLethalLasers() {
 		return
 	}
-	if previous.Frame >= s.Frame || previous.Map != "" && previous.Map != s.Map {
+	// A repeated observation of the current native frame is not a map
+	// restart. Keep one-shot relay evidence, but an observed live beam
+	// below still revokes the corresponding clearance immediately.
+	if previous.Frame > s.Frame || previous.Map != "" && previous.Map != s.Map {
 		p.laserEvidence = nil
 		p.base3KeyGunnerID = 0
 	}
@@ -277,27 +280,71 @@ func (p *Planner) ware1FuseLaserTransition(previous, s quake.Snapshot) map[quake
 		len(previous.Beams) == 0 || len(s.Beams) >= len(previous.Beams) {
 		return nil
 	}
-	g := p.World.Geometry
-	sources := 0
-	fuseRelay := false
+	origins := p.ware1FuseOrigins()
 	removed := make(map[quake.Vec3]bool)
+	for _, origin := range origins {
+		beam, wasOn := beamAt(previous.Beams, origin)
+		_, stillOn := beamAt(s.Beams, origin)
+		if !wasOn || stillOn || (s.DeltaFrame > 0 && !removedID(s.RemovedEntities, beam.ID)) {
+			return nil
+		}
+		removed[origin] = true
+	}
+	if len(removed) != 8 {
+		return nil
+	}
+	return removed
+}
+
+func (p *Planner) ware1FuseOrigins() []quake.Vec3 {
+	g := p.World.Geometry
+	if g == nil || g.Name != "ware1" {
+		return nil
+	}
+	sources, fuseRelay := 0, false
+	var origins []quake.Vec3
 	for _, e := range g.Entities {
 		if e.Target == "t290" {
 			sources++
 			fuseRelay = e.Class == "trigger_relay" && e.TargetName == "t287"
 		}
-		if e.Class != "target_laser" || e.TargetName != "t290" || e.SpawnFlags&1 == 0 {
-			continue
+		if e.Class == "target_laser" && e.TargetName == "t290" && e.SpawnFlags&1 != 0 {
+			origins = append(origins, e.Origin)
 		}
-		beam, wasOn := beamAt(previous.Beams, e.Origin)
-		_, stillOn := beamAt(s.Beams, e.Origin)
-		if !wasOn || stillOn || (s.DeltaFrame > 0 && !removedID(s.RemovedEntities, beam.ID)) {
-			return nil
-		}
-		removed[e.Origin] = true
 	}
-	if sources != 1 || !fuseRelay || len(removed) != 8 {
+	if sources != 1 || !fuseRelay || len(origins) != 8 {
 		return nil
 	}
-	return removed
+	return origins
+}
+
+func (p *Planner) ware1FuseConfirmed() bool {
+	if !p.ware1Cubes.fusePicked {
+		return false
+	}
+	origins := p.ware1FuseOrigins()
+	for _, o := range origins {
+		if m := p.laserEvidence[o]; m == nil || m.offReason != "ware1_fuse_relay" {
+			return false
+		}
+	}
+	return len(origins) == 8
+}
+
+func (p *Planner) restoreWare1Fuse(s quake.Snapshot) {
+	if s.Map != "ware1" || !p.ware1Cubes.fusePicked {
+		return
+	}
+	origins := p.ware1FuseOrigins()
+	for _, o := range origins {
+		if _, live := beamAt(s.Beams, o); live {
+			return
+		}
+	}
+	if p.laserEvidence == nil {
+		p.laserEvidence = make(map[quake.Vec3]*laserMemory)
+	}
+	for _, o := range origins {
+		p.laserEvidence[o] = &laserMemory{offReason: "ware1_fuse_relay"}
+	}
 }
