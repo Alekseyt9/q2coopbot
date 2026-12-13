@@ -272,6 +272,33 @@ func TestJail2RedReturnUsesTheNorthOpening(t *testing.T) {
 	}
 }
 
+func TestJail2RejoinsOpenGateFromOuterStep(t *testing.T) {
+	g, n := loadMatrixLevel(t, "jail2")
+	p := Planner{Campaign: true, Nav: n, campaignDestination: "jail3", World: World{Geometry: g, Goal: "reach_level_exit"}}
+	s := quake.Snapshot{Map: "jail2", Self: quake.Vec3{107.625, -298.875, 8.125}, Health: 26, OnGround: true, Gravity: 800, PMStateKnown: true, PMFlags: 4}
+	cmd := quake.UserCmd{Msec: 100, Yaw: -4909, Buttons: 1}
+	if _, ok := p.jail2CrossOpeningBlueGate(s, cmd); ok {
+		t.Fatal("unobserved gate")
+	}
+	s.Movers = []quake.Mover{{ID: 427, Model: 49, SolidKnown: true, Solid: 31, Origin: quake.Vec3{98, 0, 0}}, {ID: 428, Model: 50, SolidKnown: true, Solid: 31, Origin: quake.Vec3{-98, 0, 0}}}
+	for i := 0; i < 12; i++ {
+		p.World.Snapshot = s
+		move, ok := p.jail2CrossOpeningBlueGate(s, cmd)
+		if !ok || move.Yaw != cmd.Yaw || move.Buttons != cmd.Buttons {
+			t.Fatal("lost crossing", i, s.Self, move)
+		}
+		next, why := g.ForecastDryStep(s, move)
+		if why != "" || !next.OnGround || next.Self[2] < 12 {
+			t.Fatal("lost support", i, why, next.Self)
+		}
+		if next.Self[1] > -244 {
+			return
+		}
+		s = next
+	}
+	t.Fatal("blocked by open gate")
+}
+
 func TestJail2StaysOnLandingWhileBlueGateOpens(t *testing.T) {
 	const root = "../../workspace/runtime/q2go/baseq2"
 	if _, err := os.Stat(root + "/maps/jail2.aas"); os.IsNotExist(err) {

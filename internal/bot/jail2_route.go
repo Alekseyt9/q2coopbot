@@ -243,9 +243,10 @@ func (p *Planner) jail2TouchBlueGateTrigger(s quake.Snapshot, cmd quake.UserCmd)
 func (p *Planner) jail2CrossOpeningBlueGate(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
 	x, y, z := s.Self[0], s.Self[1], s.Self[2]
 	g := p.World.Geometry
+	lowStep := math.Abs(z-8.125) < 1 && y < -295 && y >= -330 && math.Abs(x) > 65
 	if s.Map != "jail2" || p.campaignDestination != "jail3" || s.Teammate != nil ||
 		!g.MovementComplete() || !s.OnGround || s.Health <= 0 || p.jump != nil || p.elevator != nil ||
-		math.Abs(x) > 125 || y < -334 || y >= -244 || math.Abs(z-16.125) > 4 {
+		math.Abs(x) > 125 || y < -334 || y >= -244 || math.Abs(z-16.125) > 4 && !lowStep {
 		return cmd, false
 	}
 	movingOrOpen := false
@@ -257,6 +258,11 @@ func (p *Planner) jail2CrossOpeningBlueGate(s quake.Snapshot, cmd quake.UserCmd)
 	}
 	if !movingOrOpen {
 		return cmd, false
+	}
+	if lowStep {
+		// The outer stair points into the open leaf. Step inward and
+		// up onto the central landing before trying to cross the gate.
+		return p.bunk1SupportedCombatMoveAtSpeed(s, cmd, quake.Vec3{0, -308, 16.125}, "jail2_blue_gate_step", 130)
 	}
 	// The open sides of the landing drop into the lower prison. Stay
 	// within the middle of the opening while the leaves are sliding away.

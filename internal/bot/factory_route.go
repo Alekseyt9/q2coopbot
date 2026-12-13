@@ -1068,14 +1068,13 @@ func (p *Planner) fact2EntryGoal(s quake.Snapshot, d *CampaignDecision) (quake.V
 	if s.OnGround && x >= 1380 && x < 1510 && y > -1240 && y < -1140 && math.Abs(z+39.875) < 3 {
 		p.fact2EntryLiftRidden = true
 	}
-	if s.OnGround && x >= 574 && x < 1040 && y > -850 && y < -480 && math.Abs(z+167.875) < 3 &&
-		p.fact2EntryButtons&(1<<3) == 0 {
+	if s.OnGround && x >= 574 && x < 1040 && y > -850 && y < -480 && math.Abs(z+167.875) < 3 {
 		// The lower floor is reachable again after a fall from the
 		// catwalk. Preserve the pressed buttons and take the lift back up.
 		p.fact2EntryLiftRidden = false
 	}
 	button, ok := p.fact2PendingControl()
-	if !p.fact2EntryLiftRidden && ok && button.model == 38 && s.OnGround && fact2FirstMachineSouthFloor(s.Self) {
+	if !p.fact2EntryLiftRidden && ok && p.fact2EntryButtons&7 == 7 && s.OnGround && fact2FirstMachineSouthFloor(s.Self) {
 		p.fact2EntryLiftRidden = true
 	}
 	if !p.fact2EntryLiftRidden && ok && button.model == 56 &&
@@ -1105,7 +1104,7 @@ func (p *Planner) fact2EntryGoal(s quake.Snapshot, d *CampaignDecision) (quake.V
 	switch button.model {
 	case 68, 69, 57:
 		d.State = "approach_fact2_first_machine"
-	case 38, 74:
+	case 38, 74, 56, 55, 58:
 		if x >= 574 && x <= 1490 && y > -1180 && y < -630 && z > -37 && z <= 28 {
 			// A respawn can put the player back on the entry catwalk.
 			// Reach the first machine's lower lane without touching its switch again.
@@ -1113,8 +1112,8 @@ func (p *Planner) fact2EntryGoal(s quake.Snapshot, d *CampaignDecision) (quake.V
 			return quake.Vec3{1448, -1172, -39.875}, true
 		}
 		if button.model == 38 || x >= 1275 && x <= 1526 && y >= -1464 && y <= -1115 && math.Abs(z+39.875) <= 4 {
-			// A later respawn can put the player behind the same
-			// platform with the second switch already pressed.
+			// The raised platform is the only link to the remaining
+			// consoles, even after the conveyor switches are pressed.
 			d.State = "approach_fact2_second_machine"
 		}
 	case 49:

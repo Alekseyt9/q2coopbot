@@ -5,6 +5,25 @@ import (
 	"testing"
 )
 
+func TestJail3GuardReturnToPrisonAfterPyramidKey(t *testing.T) {
+	g, n := loadMatrixLevel(t, "jail3")
+	d := &CampaignDecision{State: "approach_exit", Exit: &quake.MapExit{Model: 16, Destination: "jail4$jail3b"}}
+	p := Planner{Campaign: true, Nav: n, World: World{Geometry: g, Campaign: d}}
+	s := quake.Snapshot{Map: "jail3", Health: 43, OnGround: true, PMStateKnown: true, Gravity: 800, PMFlags: 4,
+		Self: quake.Vec3{-1546.75, 454.25, 776.125}, SelfVelocity: quake.Vec3{104.125, 270.875, 0}}
+	s.DeltaAngles[1] = -16384
+	cmd := quake.UserCmd{Pitch: -5622, Yaw: -1442, Forward: -75, Side: -86, Buttons: 1, Msec: 100}
+	move := p.guardUnfinishedReturn(s, cmd)
+	step := predictCombatGroundStep(s, move)
+	if move.Buttons != cmd.Buttons || move.Yaw != cmd.Yaw || move.Pitch != cmd.Pitch || step == nil || step.Displacement[1] >= 0 {
+		t.Fatal("returned to jail5 during combat", move, step)
+	}
+	d.Exit = &quake.MapExit{Model: 24, Destination: "jail5$jail3"}
+	if p.guardUnfinishedReturn(s, cmd) != cmd {
+		t.Fatal("blocked planned entry")
+	}
+}
+
 func TestMine2RecallFromMine3UsesAccessibleTread(t *testing.T) {
 	g, n := loadMatrixLevel(t, "mine2")
 	p := Planner{Campaign: true, Nav: n, World: World{Geometry: g, Goal: "reach_level_exit", Campaign: &CampaignDecision{State: "descend_mine2_lower_lift"}}}

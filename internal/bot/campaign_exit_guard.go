@@ -21,6 +21,18 @@ func (p *Planner) guardUnfinishedReturn(s quake.Snapshot, cmd quake.UserCmd) qua
 	}
 	axis := 0
 	switch {
+	case s.Map == "jail3" && d.Exit.Model != 24:
+		// After bringing back the Pyramid Key, a retreat in the entry
+		// corridor can activate the return to jail5 a second time.
+		if s.Self[1] < 423 || s.Self[1] > 544 || s.Self[0] < -1670 || s.Self[0] > -1440 {
+			return cmd
+		}
+		for _, x := range p.World.Geometry.Exits() {
+			if x.Model == 24 && x.Destination == "jail5$jail3" {
+				return p.guardEntranceTrigger(s, cmd, &x, 1)
+			}
+		}
+		return cmd
 	case s.Map == "strike" && d.Exit.Model == 4 && d.Exit.Destination == "eou8_.cin+*city1$unitstart":
 		if s.Self[0] > -3760 || s.Self[0] < -3920 {
 			return cmd
@@ -89,9 +101,9 @@ func (p *Planner) guardUnfinishedReturn(s quake.Snapshot, cmd quake.UserCmd) qua
 func (p *Planner) guardEntranceTrigger(s quake.Snapshot, cmd quake.UserCmd, x *quake.MapExit, axis int) quake.UserCmd {
 	other := 1 - axis
 	// Most entrances start on the positive side of a thin exit trigger.
-	// The chamber in waste3 lies on the opposite side.
+	// The chambers in waste3 and jail3 lie on the opposite side.
 	sign, near, far := 1., x.Min[axis], x.Max[axis]
-	if s.Map == "waste3" && x.Model == 37 {
+	if s.Map == "waste3" && x.Model == 37 || s.Map == "jail3" && x.Model == 24 {
 		sign, near, far = -1, -x.Max[axis], -x.Min[axis]
 	}
 	at := sign * s.Self[axis]
@@ -102,7 +114,7 @@ func (p *Planner) guardEntranceTrigger(s quake.Snapshot, cmd quake.UserCmd, x *q
 	}
 	step := predictCombatGroundStep(s, cmd)
 	margin := 24.
-	if s.Map == "city2" || s.Map == "waste3" || s.Map == "jail4" || s.Map == "strike" {
+	if s.Map == "city2" || s.Map == "waste3" || s.Map == "jail3" || s.Map == "jail4" || s.Map == "strike" {
 		margin = 62
 	}
 	if step == nil || sign*step.Displacement[axis] >= 0 ||

@@ -25,7 +25,9 @@ func dryLandingBrake(s quake.Snapshot, cmd quake.UserCmd) quake.UserCmd {
 	return cmd
 }
 
-func (p *Planner) forecastLanding(s quake.Snapshot, cmd quake.UserCmd, plan campaignDryLanding) (quake.Vec3, bool) {
+// The crossing command is followed by braking until the first contact.
+// Both planned drops and exploratory detours use the same simulation.
+func (p *Planner) firstDryContact(s quake.Snapshot, cmd quake.UserCmd, low float64) (quake.Snapshot, bool) {
 	g := p.World.Geometry
 	at := s
 	for i := 0; i < 12; i++ {
@@ -33,58 +35,67 @@ func (p *Planner) forecastLanding(s quake.Snapshot, cmd quake.UserCmd, plan camp
 			cmd = dryLandingBrake(at, cmd)
 		}
 		next, why := g.ForecastDryStep(at, cmd)
-		if why != "" || next.Self[2] > at.Self[2]+.25 || next.Self[2] < plan.target[2]-5 ||
+		if why != "" || next.Self[2] > at.Self[2]+.25 || next.Self[2] < low ||
 			g.PlayerTouchesHazard(next.Self) || g.LaserMoveHazard(at.Self, next.Self) {
 			break
 		}
 		if next.OnGround {
-			// A lone walk-off followed by an ordinary walk has no
-			// paired landing point. During search (area zero), prove
-			// progress to the next walk on connected static ground.
-			if plan.area == 0 {
-				if math.Abs(next.Self[2]-plan.target[2]) > 14 ||
-					quake.Horizontal(next.Self, plan.target)+8 >= quake.Horizontal(s.Self, plan.target) ||
-					estimatedDropDamage(s.Self[2]-next.Self[2], s.SelfVelocity[2], s.Gravity) != 0 {
-					break
-				}
-			} else if math.Abs(next.Self[2]-plan.target[2]) > 4 || quake.Horizontal(next.Self, plan.target) > 34 {
-				break
-			}
-			// A temporary actor cannot serve as the floor.
-			below := next.Self
-			below[2]--
-			floor := g.TracePlayer(next.Self, below, next.Ducked)
-			if plan.loweredGate {
-				lift, ok := jail1LoweredGateCab(s)
-				if !ok {
-					break
-				}
-				if _, ok = g.MoverFooting(lift, next.Self, 1); !ok {
-					break
-				}
-				floor = g.TracePlayerWithEntities(next.Self, below, next.Ducked, []quake.Mover{lift}, nil)
-			}
-			if !floor.Valid || floor.StartSolid || floor.Fraction >= 1 || floor.Normal[2] < .7 {
-				break
-			}
-			area := p.Nav.ExactAreaFor(next.Self)
-			if area <= 0 {
-				break
-			}
-			if plan.area == 0 {
-				if _, ok := p.campaignDependencyNavigator(s).Route(next.Self, p.goalPoint); !ok {
-					break
-				}
-			} else if area != plan.area {
-				if path, ok := p.Nav.Route(next.Self, plan.target); !ok || len(path) > 4 {
-					break
-				}
-			}
-			return next.Self, true
+			return next, true
 		}
 		at = next
 	}
-	return quake.Vec3{}, false
+	return quake.Snapshot{}, false
+}
+
+func (p *Planner) forecastLanding(s quake.Snapshot, cmd quake.UserCmd, plan campaignDryLanding) (quake.Vec3, bool) {
+	g := p.World.Geometry
+	next, ok := p.firstDryContact(s, cmd, plan.target[2]-5)
+	if !ok {
+		return quake.Vec3{}, false
+	}
+	// A lone walk-off followed by an ordinary walk has no
+	// paired landing point. During search (area zero), prove
+	// progress to the next walk on connected static ground.
+	if plan.area == 0 {
+		if math.Abs(next.Self[2]-plan.target[2]) > 14 ||
+			quake.Horizontal(next.Self, plan.target)+8 >= quake.Horizontal(s.Self, plan.target) ||
+			estimatedDropDamage(s.Self[2]-next.Self[2], s.SelfVelocity[2], s.Gravity) != 0 {
+			return quake.Vec3{}, false
+		}
+	} else if math.Abs(next.Self[2]-plan.target[2]) > 4 || quake.Horizontal(next.Self, plan.target) > 34 {
+		return quake.Vec3{}, false
+	}
+	// A temporary actor cannot serve as the floor.
+	below := next.Self
+	below[2]--
+	floor := g.TracePlayer(next.Self, below, next.Ducked)
+	if plan.loweredGate {
+		lift, ok := jail1LoweredGateCab(s)
+		if !ok {
+			return quake.Vec3{}, false
+		}
+		if _, ok = g.MoverFooting(lift, next.Self, 1); !ok {
+			return quake.Vec3{}, false
+		}
+		floor = g.TracePlayerWithEntities(next.Self, below, next.Ducked, []quake.Mover{lift}, nil)
+	}
+	if !floor.Valid || floor.StartSolid || floor.Fraction >= 1 || floor.Normal[2] < .7 {
+		return quake.Vec3{}, false
+	}
+	area := p.Nav.ExactAreaFor(next.Self)
+	if area <= 0 {
+		return quake.Vec3{}, false
+	}
+	if plan.area == 0 {
+		if _, ok := p.campaignDependencyNavigator(s).Route(next.Self, p.goalPoint); !ok {
+			return quake.Vec3{}, false
+		}
+	} else if area != plan.area {
+		if path, ok := p.Nav.Route(next.Self, plan.target); !ok || len(path) > 4 {
+			return quake.Vec3{}, false
+		}
+	}
+	return next.Self, true
 }
 
 func (p *Planner) continueDryLanding(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
@@ -164,15 +175,23 @@ func (p *Planner) forecastUnpairedLedge(s quake.Snapshot, cmd quake.UserCmd, tar
 	return cmd, false
 }
 
-func (p *Planner) tryDryLanding(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+func (p *Planner) canStartDryLanding(s quake.Snapshot, cmd quake.UserCmd) bool {
 	r := p.World.Route
 	if !p.Campaign || p.World.Goal != "reach_level_exit" || p.Nav == nil || !p.World.Geometry.MovementComplete() || !s.OnGround || s.Teammate != nil ||
 		!s.PMStateKnown || s.PMType != 0 || s.PMTime != 0 || s.Gravity != 800 || s.Health <= 0 || p.elevator != nil || p.jump != nil || p.button != nil || p.bridgeLink != nil || p.campaignDependency != nil ||
 		cmd.Msec != 100 || cmd.Buttons != 0 || cmd.Forward != 0 || cmd.Side != 0 || cmd.Up != 0 || math.Hypot(s.SelfVelocity[0], s.SelfVelocity[1]) > 5 ||
 		s.SelfVelocity[2] < -30 || s.SelfVelocity[2] > 5 || campaignConfirmedThreat(s) || len(r) < 2 ||
 		p.World.Geometry.PlayerTouchesHazard(s.Self) {
+		return false
+	}
+	return true
+}
+
+func (p *Planner) tryDryLanding(s quake.Snapshot, cmd quake.UserCmd) (quake.UserCmd, bool) {
+	if !p.canStartDryLanding(s, cmd) {
 		return cmd, false
 	}
+	r := p.World.Route
 	if r[0].Kind == 2 && r[1].Kind == 2 && barrelTopContact(s) {
 		return p.forecastUnpairedLedge(s, cmd, r[0].Position, true)
 	}
@@ -224,15 +243,25 @@ func (p *Planner) tryDryLanding(s quake.Snapshot, cmd quake.UserCmd) (quake.User
 	if s.Map == "jail1" && area == 1932 && drop > 380 && drop < 395 && p.World.Campaign != nil && p.World.Campaign.State == "leave_jail1_gate_gallery" {
 		return p.jail1MissedCabLanding(s, cmd)
 	}
-	if area <= 0 || drop < 24 || drop > 205 || quake.Horizontal(s.Self, target) > 42 {
+	// At the palace the one-way ledge descends to static ground east
+	// of the trap. Only commit after observing the gate switch and
+	// verifying the landing, with a reserve for the street crossing.
+	street := s.Map == "city1" && area == 3600 && r[0].Kind == 7 && r[1].Kind == 7 &&
+		p.palace.StreetGateEnabled && p.campaignDestination == "city2" && drop > 445 && drop < 450 &&
+		target[0] > -890 && target[0] < -840 && math.Abs(target[1]+1920) < 70
+	if area <= 0 || drop < 24 || drop > 205 && !street || quake.Horizontal(s.Self, target) > 42 {
 		return cmd, false
 	}
 	damage := estimatedDropDamage(drop, s.SelfVelocity[2], s.Gravity)
 	vent := s.Map == "ware1" && s.Ducked && area == 2318 && math.Abs(target[1]+1455) < 2
-	if !affordableDrop(s.Health, damage) && !(vent && damage <= 6 && int(s.Health) > damage+1) {
+	if !affordableDrop(s.Health, damage) && !(vent && damage <= 6 && int(s.Health) > damage+1) &&
+		!(street && damage <= 29 && int(s.Health)-damage >= 30) {
 		return cmd, false
 	}
 	plan := campaignDryLanding{level: s.Map, start: s.Frame, until: s.Frame + 10, area: area, target: target}
+	if street {
+		plan.until = s.Frame + 12
+	}
 	angle := math.Atan2(dir[1]-s.Self[1], dir[0]-s.Self[0])
 	for _, delta := range []float64{0, -30, 30, -60, 60, -90, 90} {
 		a := angle + delta*math.Pi/180
@@ -242,6 +271,9 @@ func (p *Planner) tryDryLanding(s quake.Snapshot, cmd quake.UserCmd) (quake.User
 				move.Up = -200
 			}
 			if end, ok := p.forecastLanding(s, move, plan); ok {
+				if street && (end[0] < -907 || p.Nav.ExactAreaFor(end) != area) {
+					continue
+				}
 				p.dryLanding = &plan
 				p.recordDryLanding(end)
 				return move, true

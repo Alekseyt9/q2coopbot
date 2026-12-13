@@ -1723,6 +1723,7 @@ func (c *Client) run(ctx context.Context) error {
 				if c.travelRecovery {
 					cmd = c.planner.holdCampaignLift(c.planner.World.Snapshot, cmd)
 					cmd = c.planner.guardJail5RockEdge(c.planner.World.Snapshot, cmd)
+					cmd = c.planner.city1StreetCrossing(c.planner.World.Snapshot, cmd)
 					cmd = c.planner.campaignBreathe(c.planner.World.Snapshot, cmd)
 				}
 			}

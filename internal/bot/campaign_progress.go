@@ -318,6 +318,12 @@ func (c *Client) recoverTravel(cmd quake.UserCmd) quake.UserCmd {
 			return move
 		}
 	}
+	if w.last-w.moved >= 80 && (w.last-w.moved-80)%30 == 0 &&
+		(reason == "static_hull_blocked" || reason == "no_verified_landing" || reason == "at_waypoint") {
+		if move, ok := c.planner.tryLowerRoute(f.Snapshot, cmd); ok {
+			return move
+		}
+	}
 	if (cmd.Forward != 0 || cmd.Side != 0) && cmd.Up == 0 && (w.last-w.moved)%5 == 0 {
 		if move, ok := c.planner.breakBlockedWalk(f.Snapshot, cmd); ok {
 			c.planner.cornerDetour = nil

@@ -7,7 +7,7 @@ param(
     [string]$CandidateWeights,
     [ValidateNotNullOrEmpty()][int[]]$StartVisits = @(0),
     [ValidateNotNullOrEmpty()][int[]]$Seeds = @(103),
-    [ValidateSet('u1','candidate','rules','spacing','escape')][string[]]$Arms = @('u1'),
+    [ValidateSet('u1','candidate','rules','spacing','escape','resupply')][string[]]$Arms = @('u1'),
     [ValidateRange(1,16)][int]$Parallelism = 3,
     [ValidateRange(1024,65535)][int]$FirstPort = 32700,
     [ValidateRange(20,3000000)][int]$Frames = 18000,
@@ -89,6 +89,7 @@ function Start-Trial($Trial) {
     foreach ($key in $plan.environment.Keys) { $Trial.environment[$key] = $plan.environment[$key] }
     $Trial.environment.Q2_CAMPAIGN_CLOSE_SPACING = if ($Trial.arm -eq 'spacing') {'1'} else {'0'}
     $Trial.environment.Q2_CAMPAIGN_COMBAT_WALL = if ($Trial.arm -eq 'escape') {'1'} else {'0'}
+    $Trial.environment.Q2_CAMPAIGN_RESPAWN_SUPPLIES = if ($Trial.arm -eq 'resupply') {'1'} else {'0'}
     $envMap = @{}
     # Avoid inheriting experiment switches from an earlier interactive run.
     foreach ($key in [Environment]::GetEnvironmentVariables().Keys) {

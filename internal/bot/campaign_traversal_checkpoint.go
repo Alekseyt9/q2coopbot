@@ -74,6 +74,7 @@ type Bunk1Checkpoint struct {
 	ForcefieldCrossed  bool `json:"forcefield_crossed,omitempty"`
 	ForcefieldEgressed bool `json:"forcefield_egressed,omitempty"`
 	CrateLaneReached   bool `json:"crate_lane_reached,omitempty"`
+	SupplyFrames       int  `json:"supply_frames,omitempty"`
 	CrateRoomReached   bool `json:"crate_room_reached,omitempty"`
 	CrateLiftOpened    bool `json:"crate_lift_opened,omitempty"`
 	DescentDoorOpened  bool `json:"descent_door_opened,omitempty"`
@@ -95,6 +96,7 @@ func (p *Planner) captureTraversal(name string) *CampaignTraversalCheckpoint {
 			ForcefieldCleared: p.bunk1ForcefieldCleared, ForcefieldCrossed: p.bunk1ForcefieldCrossed,
 			ForcefieldEgressed: p.bunk1ForcefieldEgressed, CrateRoomReached: p.bunk1CrateRoomReached,
 			CrateLaneReached: p.bunk1CrateLaneReached,
+			SupplyFrames:     max(0, p.bunk1SupplyUntil-p.World.Snapshot.Frame),
 			CrateLiftOpened:  p.bunk1CrateLiftOpened, DescentDoorOpened: p.bunk1DescentDoorOpened,
 			DescentLanded: p.bunk1DescentLanded, LavaBridgeCrossed: p.bunk1LavaBridgeCrossed,
 			PoolButtonPressed: p.bunk1PoolButtonPressed, PoolLiftLanded: p.bunk1PoolLiftLanded,
@@ -171,7 +173,7 @@ func (t *CampaignTraversalCheckpoint) validate(name, destination string) error {
 		t.Ware2 != nil && (name != "ware2" || destination != "jail1" || t.Ware2.Cubes < 0 || t.Ware2.Cubes > 255) ||
 		t.Warehouse != nil && (name != "bunk1" || destination != "ware2" || t.Warehouse.Cubes < 0 || t.Warehouse.Cubes > 255) ||
 		t.Jail1 != nil && (name != "jail1" || destination != "jail2" || t.Jail1.TurbineStopped && !t.Jail1.FuseSeen) ||
-		t.Bunk1 != nil && (name != "bunk1" || destination != "ware1") {
+		t.Bunk1 != nil && (name != "bunk1" || destination != "ware1" || t.Bunk1.SupplyFrames < 0 || t.Bunk1.SupplyFrames > bunk1SupplyWindow) {
 		return fmt.Errorf("campaign traversal checkpoint identity mismatch")
 	}
 	seen := map[int]bool{}
@@ -249,6 +251,10 @@ func (p *Planner) restoreTraversal(t *CampaignTraversalCheckpoint, s quake.Snaps
 		p.bunk1ForcefieldCleared, p.bunk1ForcefieldCrossed = b.ForcefieldCleared, b.ForcefieldCrossed
 		p.bunk1ForcefieldEgressed, p.bunk1CrateRoomReached = b.ForcefieldEgressed, b.CrateRoomReached
 		p.bunk1CrateLaneReached = b.CrateLaneReached
+		p.bunk1SupplyUntil = 0
+		if b.SupplyFrames > 0 {
+			p.bunk1SupplyUntil = s.Frame + b.SupplyFrames
+		}
 		p.bunk1CrateLiftOpened, p.bunk1DescentDoorOpened = b.CrateLiftOpened, b.DescentDoorOpened
 		p.bunk1DescentLanded, p.bunk1LavaBridgeCrossed = b.DescentLanded, b.LavaBridgeCrossed
 		p.bunk1PoolButtonPressed, p.bunk1PoolLiftLanded = b.PoolButtonPressed, b.PoolLiftLanded

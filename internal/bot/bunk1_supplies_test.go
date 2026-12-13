@@ -28,6 +28,47 @@ func TestBunk1SupershotgunReserveAndBridgeEquip(t *testing.T) {
 	}
 }
 
+func TestBunk1TimedRespawnSupplyWindow(t *testing.T) {
+	t.Setenv("Q2_BUNK1_LIFT_RETURN", "1")
+	t.Setenv("Q2_BUNK1_SUPERSHOTGUN_ROUTE", "1")
+	t.Setenv("Q2_CAMPAIGN_RESPAWN_SUPPLIES", "0")
+	g, n := loadMatrixLevel(t, "bunk1")
+	s := quake.Snapshot{Map: "bunk1", Frame: 3900, Health: 100, InventoryKnown: true, OnGround: true, Self: quake.Vec3{208, -864, 24.125}}
+	p := Planner{Campaign: true, Nav: n, campaignDestination: "ware1", World: World{Map: s.Map, Geometry: g, Goal: "reach_level_exit", Campaign: &CampaignDecision{}, Snapshot: s}}
+	p.bunk1StartSupplyWindow(s)
+	if _, ok := p.bunk1SupershotgunGoal(s); ok {
+		t.Fatal("altered default")
+	}
+	t.Setenv("Q2_CAMPAIGN_RESPAWN_SUPPLIES", "1")
+	p.bunk1StartSupplyWindow(s)
+	if _, ok := p.bunk1SupershotgunGoal(s); !ok {
+		t.Fatal("did not revisit pickup after respawn")
+	}
+	p.World.Snapshot.Frame += 87
+	c := p.captureTraversal("bunk1")
+	if c == nil || c.Bunk1 == nil || c.Bunk1.SupplyFrames != 113 || c.validate(s.Map, "ware1") != nil {
+		t.Fatal("lost timer", c)
+	}
+	s.Frame = 1000
+	p.restoreTraversal(c, s)
+	if p.bunk1SupplyUntil != 1113 {
+		t.Fatal("incorrect relative time", p.bunk1SupplyUntil)
+	}
+	c.Bunk1.SupplyFrames = bunk1SupplyWindow + 1
+	if c.validate(s.Map, "ware1") == nil {
+		t.Fatal("unbounded diversion")
+	}
+	s.Inventory = []quake.InventoryItem{{Name: "Super Shotgun", Count: 1}}
+	if _, ok := p.bunk1SupershotgunGoal(s); ok {
+		t.Fatal("pickup already owned")
+	}
+	s.Inventory = nil
+	s.Frame = 1113
+	if _, ok := p.bunk1SupershotgunGoal(s); ok {
+		t.Fatal("detour after cutoff")
+	}
+}
+
 func TestBunk1LateVisibleSupershotgunWithShells(t *testing.T) {
 	const root = "../../workspace/runtime/q2go/baseq2"
 	t.Setenv("Q2_BUNK1_LIFT_RETURN", "1")

@@ -7,6 +7,19 @@ import (
 	"q2coopbot/internal/quake"
 )
 
+const bunk1SupplyWindow = 200
+
+// In co-op the player respawns with the level-entry inventory. A pickup
+// made during that visit may be available at the start again. Give each
+// new life a limited chance to recover it, without changing inventory.
+func (p *Planner) bunk1StartSupplyWindow(s quake.Snapshot) {
+	p.bunk1SupplyUntil = 0
+	if p.Campaign && s.Map == "bunk1" && p.campaignDestination == "ware1" && s.Teammate == nil &&
+		s.Frame > 0 && s.Health > 0 && os.Getenv("Q2_CAMPAIGN_RESPAWN_SUPPLIES") == "1" {
+		p.bunk1SupplyUntil = s.Frame + bunk1SupplyWindow
+	}
+}
+
 func bunk1LiftCombatWeapon(s quake.Snapshot) bool {
 	return s.Weapon == "Blaster" || os.Getenv("Q2_BUNK1_SUPERSHOTGUN_LIFTS") == "1" &&
 		policy.EquippedWeaponName(s.Weapon) == "Super Shotgun"
@@ -28,7 +41,9 @@ func (p *Planner) bunk1SupershotgunGoal(s quake.Snapshot) (quake.Vec3, bool) {
 			// Aim for the standing hull center at the item, which is below
 			// the authored walk-off reach. The normal route checks the drop.
 			at := quake.Vec3{512, -1152, -103.875}
-			if s.Frame > 480 && !p.bunk1LateSupershotgunPickup(s, at) {
+			recovering := s.Frame < p.bunk1SupplyUntil && s.Frame >= p.bunk1SupplyUntil-bunk1SupplyWindow &&
+				s.Frame >= p.pickupBanned[at] && quake.Distance(s.Self, at) < 510
+			if s.Frame > 480 && !recovering && !p.bunk1LateSupershotgunPickup(s, at) {
 				return quake.Vec3{}, false
 			}
 			p.World.Campaign.State = "collect_bunk1_supershotgun"

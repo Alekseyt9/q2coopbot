@@ -94,3 +94,75 @@ func (p *Planner) city1LeaveTrapLedge(s quake.Snapshot, cmd quake.UserCmd) (quak
 	p.World.Command.MoveSource = "city1_trap_ledge_walk"
 	return move, true
 }
+
+// The AAS walk edge runs down the centre of a pair of trap doors.
+// The upright north leaf provides a narrow shelf. Observe its full
+// rotation before using it, then rejoin the street on the far side.
+func (p *Planner) city1StreetCrossing(s quake.Snapshot, cmd quake.UserCmd) quake.UserCmd {
+	g := p.World.Geometry
+	if !p.Campaign || s.Map != "city1" || p.campaignDestination != "city2" ||
+		!p.palace.StreetGateEnabled || !g.MovementComplete() || s.Health <= 0 || !s.OnGround ||
+		s.Teammate != nil || cmd.Msec != 100 || p.jump != nil || p.elevator != nil || p.button != nil {
+		return cmd
+	}
+	x, y, z := s.Self[0], s.Self[1], s.Self[2]
+	if x < -1254 || x > -811 || y < -2010 || y > -1825 || z < 83 || z > 114 {
+		return cmd
+	}
+	upright := false
+	for _, m := range s.Movers {
+		if m.Model == 83 && m.SolidKnown && m.Solid == 31 && m.Angles[2] == 90 && m.Origin == (quake.Vec3{-964, -1840, 72}) {
+			upright = true
+		}
+	}
+	var goal quake.Vec3
+	switch {
+	case x >= -1002:
+		goal = quake.Vec3{-913, -1855, 104.125}
+		if math.Abs(y+1855) < 10 && upright && math.Abs(s.SelfVelocity[1]) < 88 {
+			goal = quake.Vec3{-1050, -1855, 84.125}
+		}
+	case x < -1200 && z > 100:
+		goal = quake.Vec3{-1233, -1920, 104.125}
+		if math.Abs(y+1920) < 12 {
+			goal = quake.Vec3{-1310, -1920, 104.125}
+		}
+	case upright && x > -1150 && math.Abs(y+1855) < 18:
+		// Side steps during combat can push the player off the narrow
+		// support. Finish crossing it while keeping control of the view.
+		goal = quake.Vec3{-1165, -1855, 84.125}
+	default:
+		return cmd
+	}
+	move := cmd
+	move.Forward, move.Side, move.Up = 0, 0, 0
+	if s.PMTime > 0 && s.PMFlags&16 != 0 && x > -930 {
+		p.World.Command.MoveSource = "city1_street_landing"
+		return move
+	}
+	dist := quake.Horizontal(s.Self, goal)
+	if dist > 2 {
+		move = worldMove(move, s, goal[0]-x, goal[1]-y, math.Min(145, dist*6), true)
+	}
+	probe := s
+	if upright && z == 84 && x < -1000 && math.Abs(y+1855) < 18 {
+		// The upright leaf can report the hull exactly on its plane.
+		// Raise only the collision probe by one network coordinate unit.
+		probe.Self[2] += .125
+	}
+	f, why := g.ForecastDryMove(nil, probe, move)
+	if why != "" {
+		return cmd
+	}
+	below := f.Position
+	below[2] -= 32
+	floor := g.TracePlayerWithEntities(f.Position, below, false, s.Movers, nil)
+	if !floor.Valid || floor.StartSolid || floor.Fraction >= 1 || floor.Normal[2] < .7 ||
+		g.PlayerTouchesHazard(f.Position) || g.LaserMoveHazard(s.Self, f.Position) {
+		move.Forward, move.Side = 0, 0
+	}
+	p.World.Command.MoveSource = "city1_trap_approach"
+	p.World.Command.MovePoint = &goal
+	p.World.Command.MoveLimitReason = ""
+	return move
+}

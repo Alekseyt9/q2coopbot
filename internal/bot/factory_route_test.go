@@ -837,6 +837,39 @@ func TestFact2FirstMachineWaitsForRaisedPlatformAndAlignsEast(t *testing.T) {
 	}
 }
 
+func TestFact2ReturnToConveyorAfterLateRespawn(t *testing.T) {
+	t.Setenv("Q2_FACT2_ENTRY_ROUTE", "1")
+	g, n := loadMatrixLevel(t, "fact2")
+	for _, i := range []int{4, 5, 6, 7} {
+		p := Planner{Nav: n, World: World{Geometry: g}, fact2EntryLasersDisabled: true, fact2EntryLiftRidden: true, fact2EntryButtons: (1 << i) - 1}
+		s := quake.Snapshot{Map: "fact2", Health: 100, OnGround: true, Self: quake.Vec3{605, -686.375, -167.875}}
+		d := &CampaignDecision{}
+		if goal, ok := p.fact2EntryGoal(s, d); !ok || goal != fact2EntryLiftDock || d.State != "ride_fact2_entry_lift" {
+			t.Fatal(i, goal, d.State)
+		}
+		s.Self = quake.Vec3{641.875, -686.125, 24.125}
+		goal, ok := p.fact2EntryGoal(s, d)
+		if !ok || d.State != "rejoin_fact2_first_machine" {
+			t.Fatal(i, goal, d.State)
+		}
+		if _, ok := n.Route(s.Self, goal); !ok {
+			t.Fatal("unreachable lane", goal)
+		}
+		s.Self = goal
+		if at, ok := p.fact2EntryGoal(s, d); !ok || d.State != "approach_fact2_second_machine" || at != fact2Controls[i].stand {
+			t.Fatal(i, at, d.State)
+		}
+		s.Self = quake.Vec3{1290, -1453, -39.875}
+		at, ok := p.fact2EntryGoal(s, d)
+		if !ok || at != fact2Controls[i].stand {
+			t.Fatal(i, at)
+		}
+		if _, ok := n.Route(s.Self, at); !ok {
+			t.Fatal(i, "no onward route")
+		}
+	}
+}
+
 func TestFact2RejoinsFirstMachineAfterRespawn(t *testing.T) {
 	t.Setenv("Q2_FACT2_ENTRY_ROUTE", "1")
 	p := Planner{fact2EntryLasersDisabled: true, fact2EntryLiftRidden: true, fact2EntryButtons: 7}

@@ -122,6 +122,7 @@ type Planner struct {
 	bunk1ForcefieldCrossed      bool
 	bunk1ForcefieldEgressed     bool
 	bunk1CrateLaneReached       bool
+	bunk1SupplyUntil            int
 	bunk1CrateRoomReached       bool
 	bunk1CrateLiftOpened        bool
 	bunk1DescentDoorOpened      bool
@@ -384,6 +385,7 @@ func (p *Planner) setMap(name, root string) {
 	p.bunk1ForcefieldCleared = false
 	p.bunk1PoolButtonPressed = false
 	p.bunk1PoolSubmergedAt = 0
+	p.bunk1SupplyUntil = 0
 	p.airRecovery = campaignAirRecovery{}
 	p.shoreExit = nil
 	p.resetBunk1Ware1Traversal()
@@ -555,6 +557,7 @@ func (p *Planner) update(s quake.Snapshot, root string) {
 		p.routeKnown = false
 	}
 	if previous.Frame > 0 && previous.Health <= 0 && s.Health > 0 {
+		p.bunk1StartSupplyWindow(s)
 		p.fact2EntryLiftRidden = false
 		p.fact1GalleryReached = false
 		p.fact1ExitBridgeApproached = false
